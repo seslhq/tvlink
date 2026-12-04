@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
 Description=tvlink TV power: always on, on-hours, motion wake, manual or manual+motion
 After=local-fs.target

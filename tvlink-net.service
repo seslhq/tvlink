@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
 Description=tvlink Wi-Fi networks from tvlink.conf
 After=NetworkManager.service

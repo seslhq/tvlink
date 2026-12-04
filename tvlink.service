@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
 Description=tvlink board kiosk
 # No network-online wait: the splash shows at once and hands over when the board answers.

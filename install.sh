@@ -11,10 +11,10 @@ cd "$(dirname "$0")"
 BOOT=/boot/firmware
 CONF=$BOOT/tvlink.conf
 
-apt-get update
+apt-get -o DPkg::Lock::Timeout=300 update
 # --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this.
-apt-get install -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades curl python3-gpiozero \
-  python3-lgpio sudo dnsmasq-base # dnsmasq: addresses for the setup hotspot (NetworkManager's shared mode)
+apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
+  curl python3-gpiozero python3-lgpio sudo dnsmasq-base # dnsmasq: setup hotspot addresses (NetworkManager shared mode)
 
 # Daily security updates, plus the Raspberry Pi repo that ships Chromium, and Cloudflare's for cloudflared on units
 # with a tunnel (tvlink set TUNNEL_TOKEN adds it).

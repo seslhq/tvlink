@@ -8,11 +8,19 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    container: debian:trixie # the units' Python 3.13 and shellcheck
     timeout-minutes: 5
+    env:
+      LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
     steps:
-      - uses: actions/checkout@v5
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+      - name: 120 columns
+        run: "! grep -nE '.{121}' tvlink tvlink-* install.sh get.sh splash.html *.rules tests/* .github/*/*"
+      - name: No em dashes
+        run: "! grep -rnIP --exclude-dir=.git '\\x{2014}' ."
       - run: shellcheck tvlink install.sh get.sh tests/*.sh
       - run: tests/cli-test.sh
       - run: python3 tvlink-power test
