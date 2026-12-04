@@ -72,8 +72,9 @@ TV  <── HDMI + CEC ──  Raspberry Pi 5, Raspberry Pi OS Lite (Trixie)
                          /boot/firmware           tvlink.conf and the local content folder (FAT: any PC can edit it)
 ```
 
-Bash, Python 3 and systemd: no build step, no containers, nothing beyond Raspberry Pi OS packages. The only thing
-listening on the network is the console. The parts and the reasons behind them: [docs/design.md](docs/design.md).
+Bash, Python 3 and systemd: no build step, no containers, nothing beyond Raspberry Pi OS packages (plus cloudflared
+for a tunnel). The console is the only port tvlink opens. The parts and the reasons behind them:
+[docs/design.md](docs/design.md).
 
 ## Quick start
 
@@ -96,7 +97,7 @@ The full guide, including installing from a clone, TV settings and the CEC test:
 ## Try it in a VM
 
 On an Apple silicon Mac, `tests/vm.sh` installs tvlink in a Debian VM with stand-ins for the TV (CEC and IR), Wi-Fi,
-the motion sensor and a USB stick, and runs 290 checks against the real services; the VM's window shows the TV
+the motion sensor and a USB stick, and runs its checks against the real services; the VM's window shows the TV
 ([docs/testing.md](docs/testing.md#the-vm)).
 
 ## Documentation

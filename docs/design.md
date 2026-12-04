@@ -158,16 +158,14 @@ badge state in over the DevTools pipe instead.
   autostart), a managed policy blocking DevTools, browser pages, file dialogs and downloads. Root hands it requests
   through files in `/run/tvlink`, without a controlling terminal.
 - **A setup hotspot that takes turns with the Wi-Fi.** NetworkManager's own access point mode (`ipv4.method
-  shared`: its dnsmasq hands out addresses) in a profile held in RAM, so nothing new listens and the console, already
-  on every interface, is the only thing on it. One radio can't serve the hotspot and join a network at once, so the
-  hotspot makes way: when the unit is online again, at once when a Wi-Fi setting is saved (`tvlink set` restarts
-  `tvlink-hotspot`, and a restart is "try now"), and every 10 min while no one is joined, for a 45 s try of the known
-  networks, never while someone is setting it up. Offline means no default route and no NetworkManager connection
-  up, so a LAN without a gateway, where the console is reachable anyway, never starts it. A random password per
-  offline spell (12 characters without look-alikes, about 59 bits), shown only where someone at the TV or logged in
-  can see it: the splash, the badge and the console read `/run/tvlink-hotspot/state`; tvlink logs neither the name
-  nor the password; NetworkManager logs the name, as it does for any network it starts. The name is
-  `tvlink-<hostname>`: broadcast anyway, and the hostname is how people know the unit.
+  shared`: its dnsmasq hands out addresses) in a profile held in RAM, so nothing listens on it beyond its DHCP and
+  DNS and the console, already on every interface. One radio can't serve the hotspot and join a network at once, so
+  they take turns, never while someone is setting it up. Offline means no default route and no NetworkManager
+  connection up, so a LAN without a gateway, where the console is reachable anyway, never starts it. A random password
+  per offline spell (12 characters without look-alikes, about 59 bits), shown only to someone at the TV or logged in:
+  the splash, the badge and the console read `/run/tvlink-hotspot/state`. The name is `tvlink-<hostname>`: broadcast
+  anyway, and the hostname is how people know the unit. Timing and logs:
+  [setup hotspot](configuration.md#setup-hotspot).
 - **Watchdog and Wi-Fi.** systemd's hardware watchdog reboots a hung kernel; Wi-Fi power save is off.
 - **A console on every unit, on by default, claimed with a code.** Day-to-day management is the unit's own console;
   Raspberry Pi Connect or SSH stay as break-glass. It is on from the first install so a unit can be set up from a
@@ -175,7 +173,7 @@ badge state in over the DevTools pipe instead.
   printed by `sudo tvlink console claim`): being on the network is not enough to take a unit. The code lives in
   `/run/tvlink-console`, readable by the splash; it is no secret from anyone who can read the TV.
 - **Port 80, not 8080.** People type a unit's name, and a tunnel maps a hostname to it either way. The console binds
-  port 80 as an unprivileged user through `AmbientCapabilities=CAP_NET_BIND_SERVICE`; nothing else on the unit
+  port 80 as an unprivileged user through `AmbientCapabilities=CAP_NET_BIND_SERVICE`; nothing else tvlink runs
   listens. Plain HTTP on the LAN; HTTPS is the tunnel's job.
 - **Privilege model.** The console runs as `tvlink-console` in a systemd sandbox (read-only system, private `/tmp`, no
   home directories, other users' processes hidden). Root is reachable only through `/etc/sudoers.d/tvlink-console`: an

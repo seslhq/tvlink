@@ -4,7 +4,8 @@ Three levels, from seconds to a real TV.
 
 ## Checks
 
-Run before every change; CI runs the same on every push and pull request:
+Run before every change; CI runs the same on Debian Trixie, plus a 120-column and no-em-dash check, on every push and
+pull request:
 
 ```bash
 shellcheck tvlink install.sh get.sh tests/*.sh
@@ -52,9 +53,12 @@ brew install lima
 tests/vm.sh
 ```
 
-- **First run:** makes the VM and installs, about 10 min. It downloads Debian 13's generic arm64 image (about
-  0.5 GB) and the packages, including Chromium. A window shows the VM's screen (tty1, where cage runs).
+- **First run:** makes the VM and installs (about 10 min), then runs the checks as below. It downloads Debian 13's
+  generic arm64 image (about 0.5 GB) and the packages, including Chromium. A window shows the VM's screen (tty1, where
+  cage runs).
 - **Later runs:** reinstall from this checkout and run the checks again, in about 12 min.
+- **Some sections only:** `tests/vm.sh kiosk wifi`; the names are `all=` in `tests/vm-test.sh`. A failed check shows
+  the command, its output and the section's unit log.
 - **Exploring:** `limactl shell tvlink` opens a shell in the VM. The repo is mounted read-only at the same path.
 - **Starting over:** `limactl delete -f tvlink`.
 

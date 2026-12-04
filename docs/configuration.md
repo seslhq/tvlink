@@ -44,7 +44,7 @@ ever read, never run, and a bad value falls back to its default.
 | `LAST_GOOD` | `0` | `1`: keep a screenshot of the live page, hourly; a start with no network and no local content shows it, marked `Offline, from` when it was taken. |
 | `BROWSER_RESTART` | (blank) | Restart the browser daily at this time, eg `04:00`; not in the first hour after boot. Blank: never. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
-| `UPDATE_DAY` | (blank) | Blank: security updates every night (canary units). `Mon` to `Sun`: weekly on that day, after the canaries. Applied by rerunning install.sh. |
+| `UPDATE_DAY` | (blank) | Blank: security updates every night (canary units). `Mon` to `Sun`: weekly on that day, after the canaries. Hand edit only (not `tvlink set` or the console), then rerun install.sh. |
 
 Settings that change `cmdline.txt` or `config.txt` (`RESOLUTION`, `HDMI_FORCE_HOTPLUG`, `POWER_METHOD`, the IR
 pins) say `Reboot to apply` when they do; `tvlink set` writes those files the same safe way as the settings file.
@@ -117,9 +117,8 @@ Every power mode works with every method; only what the Pi can learn about the T
   and after a power cut (standby re-sent for 10 min, `manual` wakes retried for 10 min), as for a TV that never
   answers CEC. There is no 5-minute re-wake: the Pi can't see a TV turned off by hand.
 - `ir` codes: built-in discrete codes for `lg`, `samsung`, `sony` and `toshiba` (sources in `tvlink`), sent three
-  times 40 ms apart. Other brands, or a model that ignores them, use learned codes: `sudo tvlink ir learn on`, then
-  `off`, pressing the TV remote's discrete power on and off buttons (a universal or service remote has them; a
-  single power toggle can't work, as the Pi can't tell which way it went). `sudo tvlink ir test on` sends once.
+  times 40 ms apart. Other brands, or a model that ignores them, use learned codes
+  ([learning](setup.md#ir-transmitter-and-receiver)). `sudo tvlink ir test on` sends once.
   Panasonic (Kaseikyo, which `ir-ctl` can't encode), Philips, Hisense and TCL have no built-in codes: learn them.
 - `signal`: the Pi knows only what it sent. A signal turned off from the console in on-time comes back within 5 min;
   a TV turned off with its own remote still has a signal, so the Pi can't wake it. The signal also comes on whenever
@@ -180,7 +179,8 @@ is always one whole set.
 `CONTENT_SYNC_MIN` minutes, downloads what changed into a new set beside the live one, checks each file's size and
 SHA-256, and swaps the new set in with one rename. Anything wrong (no network, an HTTP error, a file that is larger
 than listed or does not match its checksum, more than 1 GiB in all) keeps the set it had and tries again after 2, 4,
-8 then 16 minutes. Unchanged files are not fetched again; an unchanged manifest writes nothing to the card.
+8 then 16 minutes, never later than `CONTENT_SYNC_MIN`. Unchanged files are not fetched again; an unchanged manifest
+writes nothing to the card.
 
 ```json
 {"files": [
