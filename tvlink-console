@@ -313,13 +313,13 @@ def power_method(sch):
 
 def status(brief=False):
     """The unit's state; brief: without doctor's health lines, which can take seconds (the fleet page)."""
-    s, sch = read_status(), schema()
-    _, tv, _ = tvlink("status", timeout=30)
-    _, tunnel, _ = tvlink("tunnel", root=False, timeout=10)
-    _, sync, _ = tvlink("content", "status", root=False, timeout=10)
-    _, held, _ = tvlink("override", timeout=30)
-    _, ro, _ = tvlink("overlay", "status", root=False, timeout=30)
-    _, doctor, err = (True, "", "") if brief else tvlink("doctor", timeout=60)
+    jobs = [POOL.submit(f) for f in (  # at once; status then doctor in one job, so the two CEC queries never overlap
+        schema, lambda: (tvlink("status", timeout=30), (True, "", "") if brief else tvlink("doctor", timeout=60)),
+        lambda: tvlink("tunnel", root=False, timeout=10), lambda: tvlink("content", "status", root=False, timeout=10),
+        lambda: tvlink("override", timeout=30), lambda: tvlink("overlay", "status", root=False, timeout=30))]
+    s = read_status()
+    sch, ((_, tv, _), (_, doctor, err)), (_, tunnel, _), (_, sync, _), (_, held, _), (_, ro, _) = [
+        j.result() for j in jobs]
     _, shot = screen()
     label = STATES.get(s.get("state", ""), s.get("state", "") or "Unknown")
     if s.get("code") and s.get("code") != "000" and s.get("state") in ("waiting", "folder"):
@@ -365,7 +365,7 @@ def networks():
 
 
 def logs(which=LOGS):
-    return {w: (lambda r: r[1] or r[2])(tvlink("logs", w)) for w in which}
+    return dict(zip(which, POOL.map(lambda w: (lambda r: r[1] or r[2])(tvlink("logs", w)), which)))
 
 
 def action(name):
@@ -755,7 +755,7 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: .6
   overflow-x: auto; font-size: .8rem; line-height: 1.45; max-height: 28rem; }
 label { display: block; font-weight: 600; margin-bottom: .25rem; }
 .field { margin-bottom: 1rem; }
-input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--line);
+input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--muted);
   border-radius: .4rem; padding: .5rem .6rem; }
 input:focus, select:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--paper);
   outline-offset: 1px; }
@@ -764,7 +764,7 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible { outline
 [aria-invalid] { border-color: var(--bad); } .error { color: var(--bad); font-size: .85rem; margin: .25rem 0 0; }
 button, summary.button { font: inherit; font-weight: 600; color: var(--ink); background: var(--paper); border: 0;
   border-radius: .4rem; padding: .5rem 1rem; cursor: pointer; display: inline-block; }
-button.quiet { color: var(--paper); background: transparent; border: 1px solid var(--line); }
+button.quiet, summary.quiet { color: var(--paper); background: transparent; border: 1px solid var(--line); }
 button.danger, summary.danger { background: var(--bad); color: var(--ink); }
 summary { list-style: none; } summary::-webkit-details-marker { display: none; }
 summary .open, details[open] summary .closed { display: none; } details[open] summary .open { display: inline; }
@@ -781,7 +781,7 @@ details form { margin-top: .5rem; }
 .pill::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--warn); }
 .pill.live::before { background: var(--live); } .pill.bad::before { background: var(--bad); }
 table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: .45rem .5rem;
-  border-bottom: 1px solid var(--line); } th { color: var(--muted); font-weight: 400; }
+  border-bottom: 1px solid var(--line); } th { color: var(--muted); font-weight: 400; } td { overflow-wrap: anywhere; }
 main:has(> .narrow) { max-width: 26rem; margin-top: 2rem; }
 .secret { font-family: ui-monospace, monospace; }
 a.button { color: var(--ink); background: var(--paper); border-radius: .4rem; padding: .5rem 1rem; font-weight: 600;
@@ -804,8 +804,10 @@ def field(k, value=None, error=""):
     """One settings input from the schema; value: what was just posted, to show it again with its error."""
     key, kind = k["key"], k["type"]
     value = k.get("value", "") if value is None else value
-    attrs = f'name="{e(key)}" id="{e(key)}"' + (f' aria-invalid="true" aria-describedby="{e(key)}-error"'
-                                                  if error else "")
+    hint = k.get("hint", "") + (f' Default: {k["default"]}.' if k.get("default") and kind != "secret" else "")
+    ids = " ".join(i for i, on in ((f"{key}-error", error), (f"{key}-hint", hint)) if on)
+    attrs = f'name="{e(key)}" id="{e(key)}"' + (' aria-invalid="true"' if error else "") + (
+        f' aria-describedby="{e(ids)}"' if ids else "")
     if kind == "choice":
         options = list(k.get("choices", []))
         if value not in options:
@@ -821,10 +823,9 @@ def field(k, value=None, error=""):
         mode = {"number": ' inputmode="numeric"', "url": ' inputmode="url"', "time": ' placeholder="HH:MM"'}
         lst = ' list="ssids"' if key.endswith("_SSID") else ""
         inp = f'<input type="text" {attrs} value="{e(value)}"{mode.get(kind, "")}{lst} autocomplete="off">'
-    hint = k.get("hint", "") + (f' Default: {k["default"]}.' if k.get("default") and kind != "secret" else "")
     err = f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else ""
     return (f'<div class="field"><label for="{e(key)}">{e(k["label"])}</label>{inp}{err}'
-            f'<p class="hint">{e(hint)}</p></div>')
+            f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p></div>')
 
 
 def form_changes(keys, form):
@@ -1028,7 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.nav = [(self.base + href, label) for href, label in NAV if href != "/tokens"]
                 handler, path = unit.get(m[2]), m[2]
         else:
-            handler = {**unit, "/tokens": self.tokens_page}.get(path)
+            handler = {**unit, "/tokens": self.tokens_page, "/tokens/new": self.token_new_page}.get(path)
         handler = self.logout if path == "/logout" and not self.base else handler
         if not handler:
             return self.reply(404, self.page("Not Found", '<p><a href="/">Back</a></p>'))
@@ -1270,20 +1271,10 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, self.page("Update", body, "/update", flash, bad))
 
     def tokens_page(self, method, form):
-        flash, bad, made = "", False, ""
         if method == "POST":
-            if form.get("revoke"):
-                ok = self.tokens.revoke(form["revoke"])
-                return self.flash_back("/tokens", f"Revoked {form['revoke']}" if ok else "No such token", not ok)
-            try:
-                token = self.tokens.create(form.get("name", ""))
-                made = (f'<section><label for="token">Token for {e(form["name"].strip())}</label>'
-                        f'<input id="token" class="secret" value="{e(token)}" readonly>'
-                        f'<p class="hint">Copy it now: it is shown only once.</p></section>')
-            except ValueError as err:
-                flash, bad = str(err), True
-        else:
-            flash, bad = self.take_flash()
+            ok = self.tokens.revoke(form.get("revoke", ""))
+            return self.flash_back("/tokens", f"Revoked {form['revoke']}" if ok else "No such token", not ok)
+        flash, bad = self.take_flash()
         csrf = csrf_input(self.sess)
         rows = "".join(
             f'<tr><td>{e(t["name"])}</td><td>{e(t["created"])}</td><td><details><summary class="button quiet">'
@@ -1292,19 +1283,34 @@ class Handler(BaseHTTPRequestHandler):
             f'name="revoke" value="{e(t["name"])}">Revoke {e(t["name"])}</button></form></details></td></tr>'
             for t in self.tokens.list()) or '<tr><td colspan="3">None yet</td></tr>'
         body = (f'<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
-                f'can do anything the console can.</p>{made}<h2>Tokens</h2><section><table><thead><tr><th>Name</th>'
-                f'<th>Created</th><th></th></tr></thead><tbody>{rows}</tbody></table></section>'
-                f'<h2>New Token</h2><form method="post" action="/tokens" class="card">{csrf}<div class="field">'
+                f'can do anything the console can.</p><p><a class="button" href="/tokens/new">New Token</a></p>'
+                f'<section><table><thead><tr><th>Name</th><th>Created</th><th></th></tr></thead><tbody>{rows}</tbody>'
+                f'</table></section>')
+        self.reply(200, self.page("API Tokens", body, "/tokens", flash, bad))
+
+    def token_new_page(self, method, form):
+        flash = ""
+        if method == "POST":
+            try:
+                token = self.tokens.create(form.get("name", ""))
+                body = (f'<section><label for="token">Token for {e(form["name"].strip())}</label>'
+                        f'<input id="token" class="secret" value="{e(token)}" readonly>'
+                        f'<p class="hint">Copy it now: it is shown only once.</p></section>'
+                        f'<p><a href="/tokens">Back to API Tokens</a></p>')
+                return self.reply(200, self.page("New Token", body, "/tokens"))
+            except ValueError as err:
+                flash = str(err)
+        body = (f'<form method="post" action="/tokens/new" class="card">{csrf_input(self.sess)}<div class="field">'
                 f'<label for="name">Name</label><input id="name" name="name" maxlength="40" placeholder="fleet" '
-                f'required></div><button>Create Token</button></form>')
-        self.reply(400 if bad and method == "POST" else 200, self.page("API Tokens", body, "/tokens", flash, bad))
+                f'value="{e(form.get("name", ""))}" required></div><button>Create Token</button></form>')
+        self.reply(400 if flash else 200, self.page("New Token", body, "/tokens", flash, bool(flash)))
 
     # Fleet mode
 
     def fleet_page(self, method, form):
         units = self.units.load()
         if not units:
-            return self.reply(200, self.page("Fleet", '<p>No units yet. <a href="/units/new">Add the first one</a>: '
+            return self.reply(200, self.page("Overview", '<p>No units yet. <a href="/units/new">Add the first one</a>: '
                                              'its address and an API token made in its console.</p>', "/"))
         cards = []
         for name, (s, err) in sorted(poll(units).items()):
@@ -1321,7 +1327,7 @@ class Handler(BaseHTTPRequestHandler):
                          f'<span class="pill {level}">{e(label)}</span>'
                          + (f'<p class="hint">{e(err)}</p>' if err else "")
                          + "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl></a>")
-        self.reply(200, self.page("Fleet", f'<div class="units">{"".join(cards)}</div>', "/"))
+        self.reply(200, self.page("Overview", f'<div class="units">{"".join(cards)}</div>', "/"))
 
     def units_page(self, method, form):
         if method == "POST":
@@ -1395,11 +1401,10 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg, key = save({str(k): v for k, v in data.items()})
             return self.json(200 if ok else 400, {"ok": True, "message": msg} if ok else {"error": msg, "key": key})
         if route == ("POST", "/api/action"):
-            action = data.get("action")
-            if action not in ACTIONS:
+            if data.get("action") not in ACTIONS:
                 return self.json(400, {"error": f"action is one of {', '.join(ACTIONS)}"})
-            ok, out, err = tvlink(action, timeout=60)
-            return self.json(200 if ok else 500, {"ok": ok, "message": out or err})
+            ok, msg = action(data["action"])
+            return self.json(200 if ok else 500, {"ok": ok, "message": msg})
         if path == "/api/screenshot" and method in ("GET", "POST"):
             if method == "POST":
                 ok, out, err = tvlink("screenshot", timeout=60)
@@ -1421,8 +1426,8 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = overlay(data.get("overlay"))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("POST", "/api/update"):
-            ok, out, err = tvlink("update", str(data.get("url", "")), str(data.get("sha256", "")), timeout=330)
-            return self.json(200 if ok else 400, {"ok": ok, "message": out or err})
+            ok, msg = update(str(data.get("url", "")), str(data.get("sha256", "")))
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg})
         if route == ("GET", "/api/tokens"):
             return self.json(200, {"tokens": self.tokens.list()})
         if route == ("POST", "/api/tokens"):

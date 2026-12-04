@@ -190,6 +190,7 @@ def sync(url, root=SYNC):
         with open(os.path.join(new, MANIFEST), "w") as f:
             json.dump(want, f)
         os.chmod(new, 0o755)
+        os.sync()  # the set's files on the card before current points at them
         link = os.path.join(root, ".current")
         if os.path.lexists(link):
             os.remove(link)

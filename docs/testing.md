@@ -25,19 +25,20 @@ exists (Linux), two `tvlink set`s at once both saved.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`), the power
 modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no
-re-wake loop with IR), overrides (over each mode through a day, their end by length, time or the next on-hours boundary
-across clock changes, the root-only file, the console's arguments), the read-only root's state from the next boot, the
-badge and the dark-screen check, and the console's password hashing, sessions, CSRF tokens, login rate limit (and the
-visitor's address through a tunnel; over HTTP, parallel guesses get no further, and a negative Content-Length is refused
-at once), status.js read safely (no link, FIFO or more than 1 MiB), settings forms, power methods and API tokens; the
-daily browser restart's timing (once on the day clocks go back, an hour late when they go forward, never in the first
-hour after boot or while dark); synced content's manifest checks, https-only redirects, and syncs against a stand-in
-server (only changed files fetched, the rest linked; a bad checksum, an oversized or missing file refused with the live
-set kept; older sets pruned; a server that trickles bytes refused at the deadline) and `manifest`; the setup hotspot's
-start, stop and retry timing, its name and passwords, what counts as online, and the badge's setup line; and the fleet
-console's unit checks, its calls to stand-in units (the tokens it sends, redirects refused, each failure's message), the
-overview not waiting on a slow or dead unit, its badges, and a unit that sends wrong types (typed before any page sees
-them).
+re-wake loop with IR), manual modes' wake after a power cut (it stops once a wake gets through), overrides (over each
+mode through a day, their end by length, time or the next on-hours boundary across clock changes, the root-only file,
+the console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as
+broken, at most one a minute, the browser restarted after more than 3 in 10 min) and the dark-screen check, and the
+console's password hashing, sessions, CSRF tokens, login rate limit (and the visitor's address through a tunnel; over
+HTTP, parallel guesses get no further, and a negative Content-Length is refused at once), status.js read safely (no
+link, FIFO or more than 1 MiB), settings forms, power methods and API tokens; the daily browser restart's timing (once
+on the day clocks go back, an hour late when they go forward, never in the first hour after boot or while dark); synced
+content's manifest checks, https-only redirects, and syncs against a stand-in server (only changed files fetched, the
+rest linked; a bad checksum, an oversized or missing file refused with the live set kept; older sets pruned; a server
+that trickles bytes refused at the deadline) and `manifest`; the setup hotspot's start, stop and retry timing, its name
+and passwords, what counts as online, and the badge's setup line; and the fleet console's unit checks, its calls to
+stand-in units (the tokens it sends, redirects refused, each failure's message), the overview not waiting on a slow or
+dead unit, its badges, and a unit that sends wrong types (typed before any page sees them).
 
 ## The VM
 

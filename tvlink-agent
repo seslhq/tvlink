@@ -215,6 +215,17 @@ def next_restart(at, now):
     return when
 
 
+def recover(recoveries, now, crashed, hung, href, code, state):
+    """(recoveries, what): what is None, recover or restart; at most one a minute, more than 3 in 10 min restart."""
+    # An empty 404 or 410 also shows as Chromium's error page: Board not found, not a failure to recover from.
+    broken = crashed or hung or (href.startswith("chrome-error:") and code not in (404, 410)) or (
+        code >= 500 and state == "ready")
+    if not broken or (recoveries and now - recoveries[-1] < 60):
+        return recoveries, None
+    recoveries = [t for t in recoveries if now - t < 600] + [now]
+    return recoveries, "restart" if len(recoveries) > 3 else "recover"
+
+
 LOADED = "[document.readyState, location.href, performance.getEntriesByType('navigation')[0]?.responseStatus || 0]"
 
 
@@ -409,9 +420,8 @@ def run(argv, conf):
         if not crashed and now >= next_health:
             next_health = now + HEALTH
             try:
-                href, page_status = browser.send("Runtime.evaluate", {"returnByValue": True, "expression":
-                    "[location.href, performance.getEntriesByType('navigation')[0]?.responseStatus || 0]"},
-                    session)["result"]["value"]
+                href, page_status = browser.send("Runtime.evaluate", {"returnByValue": True, "expression": LOADED},
+                                                 session)["result"]["value"][1:]
                 href, page_status = str(href), page_status if type(page_status) is int else 0  # the page can lie
                 misses = 0
             except queue.Empty:  # no answer; a slow load also blocks it, so only two in a row count as frozen
@@ -419,15 +429,12 @@ def run(argv, conf):
             except (RuntimeError, KeyError, TypeError, ValueError):
                 pass  # eg the page was mid-navigation
             hung = misses >= 2
-        # An empty 404 or 410 also shows as Chromium's error page: Board not found, not a failure to recover from.
-        broken = crashed or hung or (href.startswith("chrome-error:") and page_status not in (404, 410)) or (
-            page_status >= 500 and status.get("state") == "ready")
-        if broken and (not recoveries or now - recoveries[-1] >= 60):
-            recoveries = [t for t in recoveries if now - t < 600] + [now]
-            if len(recoveries) > 3:
-                print("Page keeps failing: restarting the browser", flush=True)
-                browser.proc.terminate()
-                return 1
+        recoveries, do = recover(recoveries, now, crashed, hung, href, page_status, status.get("state"))
+        if do == "restart":
+            print("Page keeps failing: restarting the browser", flush=True)
+            browser.proc.terminate()
+            return 1
+        if do:
             why = "crashed" if crashed else "frozen" if hung else f"HTTP {page_status}" if page_status else "error page"
             print(f"Recovering the page ({why})", flush=True)  # not href: the board link carries its key
             try:
@@ -510,6 +517,14 @@ def test():
     assert restart_due(None, 9e9, 9e9, False) is None and restart_due(100, 99, 9e9, False) is None
     assert restart_due(100, 100, 3600, False) == "restart" and restart_due(100, 160, 3599, False) == "skip"
     assert restart_due(100, 160, 9e9, True) is None  # dark: later, once the signal is back
+    err = "chrome-error://chromewebdata/"
+    assert recover([], 0, False, False, err, 404, "ready") == ([], None)  # Board not found: no fault
+    assert recover([], 0, False, False, err, 410, "ready")[1] is None
+    assert recover([], 0, False, False, "https://board.example.com/", 503, "ready") == ([0], "recover")
+    assert recover([], 0, False, False, "https://board.example.com/", 503, "waiting")[1] is None
+    assert recover([0], 59, True, False, "", 0, "ready") == ([0], None)  # at most one a minute
+    assert recover([0, 60, 120], 180, False, True, "", 0, "ready") == ([0, 60, 120, 180], "restart")
+    assert recover([0, 60, 120], 600, False, False, err, 0, "ready") == ([60, 120, 600], "recover")  # 0 aged out
     for day, month in ((5, 4), (4, 10)):
         runs, now = [], at(2026, month, day - 1, 12)
         while now < at(2026, month, day + 1, 12):  # minute by minute, as the agent's loop sees it
