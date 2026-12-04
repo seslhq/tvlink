@@ -103,42 +103,30 @@ echo 0 >/run/pir17
 tvlink set POWER_MODE=schedule IDLE_MIN=15 >/dev/null
 
 echo "== Overrides (schedule, CEC)"
-# A status query while tvlink-power sends can make the send fail (both use the adapter): let it act first
-acted() { sleep 5; }
 tvlink override clear >/dev/null # left by an earlier run
-acted
 tvlink set TV_ON="$(hm '+1 hour')" TV_OFF="$(hm '-1 hour')" >/dev/null # off-hours now
-acted
 check "off-hours: standby" within 20 tv_is standby
 out=$(tvlink override on 1m); check "override on for 1 min: says until when" says '^Override: TV on until '
-acted
 check "... wakes the TV in off-hours" within 15 tv_is on
 check "... tvlink override shows it" grep -q '^on until ' <(tvlink override)
 check "... stored root only" test "$(stat -c '%U %a' /var/lib/tvlink/override)" = "root 600"
 since=$(date '+%F %T')
 systemctl restart tvlink-power
 check "... survives a tvlink-power restart" within 10 power_said 'Override: TV on until'
-acted
 check "... the TV still on" tv_is on
 check "... expires back to standby" within 90 power_said 'Override over: back to POWER_MODE=schedule'
-acted
 check "... standby" within 15 tv_is standby
 check "... and tvlink override says none" test "$(tvlink override)" = none
 tvlink override on 30m >/dev/null
-acted
 check "override on again" within 15 tv_is on
 out=$(tvlink override clear); check "clear" says 'Override cleared'
-acted
 check "... back to standby" within 15 tv_is standby
 tvlink set TV_ON="$(hm '-1 hour')" TV_OFF="$(hm '+1 hour')" >/dev/null # on-hours now
-acted
 check "on-hours: on" within 20 tv_is on
 tvlink override off until "$(hm '+30 min')" >/dev/null
-acted
 check "override off until a time in on-hours: standby" within 15 tv_is standby
 out=$(tvlink override on 4x 2>&1); check "a bad length refused" says 'Give how long'
 tvlink override clear >/dev/null
-acted
 check "... cleared: on again" within 15 tv_is on
 tvlink set POWER_MODE=always >/dev/null
 out=$(tvlink override off 2>&1); check "always: no default end, a length needed" says 'has no on-hours'

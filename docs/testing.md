@@ -8,12 +8,20 @@ Run before every change; CI runs the same on every push and pull request:
 
 ```bash
 shellcheck tvlink install.sh get.sh tests/*.sh
+tests/cli-test.sh
 python3 tvlink-power test
 python3 tvlink-agent test
 python3 tvlink-console test
 python3 tvlink-content test
 python3 tvlink-hotspot test
 ```
+
+`tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl` and `sync` (no root,
+Pi or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$` and spaces saved and read back as
+given, duplicate or spaced keys merged into one line, bad values and unknown keys refused, nothing left beside the
+file), hand-edited values falling back to defaults, `tvlink boot`'s `cmdline.txt` and `config.txt` rewrites (once, the
+original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key, escaping) and, where `flock`
+exists (Linux), two `tvlink set`s at once both saved.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`), the power
 modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no

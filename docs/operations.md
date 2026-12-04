@@ -74,6 +74,9 @@ sudo tvlink update https://github.com/seslhq/tvlink/archive/<commit>.tar.gz <sha
 It refuses a wrong checksum, then runs that commit's install.sh as its own unit, so a dropped session can't stop it
 halfway: `journalctl -u tvlink-update -f`.
 
+Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) names the commit, eg
+`0.1.0+66cd5b5`; a copied folder shows `0.1.0` alone.
+
 ## Troubleshooting
 
 - The splash says what it is waiting for, and the kiosk log has the same: `journalctl -t tvlink -b`.

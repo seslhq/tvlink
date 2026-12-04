@@ -36,16 +36,16 @@ import sys
 import time
 from datetime import datetime, time as dtime, timedelta
 
-CLI = os.environ.get("TVLINK_CLI", "/usr/local/bin/tvlink")
+CLI = "/usr/local/bin/tvlink"
 MODES = ("always", "schedule", "motion", "manual", "manual+motion")
 POLL = 300  # seconds between power checks during on-time
 # tmpfs: present means this boot already ran, eg a restart after `tvlink set`
-STARTED = os.environ.get("TVLINK_STARTED", "/run/tvlink-power")
-PLANNED = os.environ.get("TVLINK_PLANNED", "/boot/firmware/.tvlink-planned-reboot")  # left by the nightly reboot
+STARTED = "/run/tvlink-power"
+PLANNED = "/boot/firmware/.tvlink-planned-reboot"  # left by the nightly reboot
 SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd creates it once NTP has synced this boot
 RTC = "/sys/class/rtc/rtc0/since_epoch"  # Pi 5 RTC: kept across a warm reboot, across a power cut only with a battery
 CLOCK_FLOOR = 1793491200  # 2026-11-01: an RTC reading before this has lost power
-OVERRIDE = os.environ.get("TVLINK_OVERRIDE", "/var/lib/tvlink/override")  # root only: {"power": "on", "until": epoch}
+OVERRIDE = "/var/lib/tvlink/override"  # root only: {"power": "on", "until": epoch}
 MAX_OVERRIDE = 31 * 86400
 
 

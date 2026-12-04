@@ -32,9 +32,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-CLI = os.environ.get("TVLINK_CLI", "/usr/local/bin/tvlink")
-SYNC = os.environ.get("TVLINK_SYNC", "/var/lib/tvlink/content")
-STATE = os.environ.get("TVLINK_SYNC_STATE", "/run/tvlink-content/state.json")
+CLI = "/usr/local/bin/tvlink"
+SYNC = "/var/lib/tvlink/content"
+STATE = "/run/tvlink-content/state.json"
 MAX_TOTAL = 1 << 30  # 1 GiB of files in all: the card holds the set before and the one being fetched too
 MAX_FILES = 1000
 MAX_MANIFEST = 1 << 20
