@@ -157,6 +157,22 @@ def follow_up(action, seen, answered):
     return None
 
 
+def check_at(action, now, cur):
+    """When the next power check is due after action: POLL after on or a check, 30 s after off or a settle."""
+    return now + POLL if action in ("on", "check") else now + 30 if action in ("off", "settle") else cur
+
+
+def wake_after_cut(tv, sleep=time.sleep, tries=20):
+    """Manual modes after a power cut: wake the TV, which may still be starting up; stop once a wake got through."""
+    woke = False
+    for _ in range(tries):
+        seen = tv("status")
+        if seen == "on" or (woke and seen != "standby"):  # no input grabbing once it is on
+            break
+        woke = "woken" in tv("on")
+        sleep(30)
+
+
 def next_at(now, times):
     """The first instant after now (naive local) at one of the times of day: today or tomorrow, as on-hours count."""
     ts = now.timestamp()
@@ -257,13 +273,8 @@ def main():
         print(f"POWER_MODE={mode} by {method}: "
               + ("power cut, waking the TV" if power_cut and not forced else "leaving the TV alone"),
               flush=True)
-        woke = False
-        for _ in range(20 if power_cut and not forced else 0):  # the TV may still be starting up after the same cut
-            seen = tv("status")
-            if seen == "on" or (woke and seen != "standby"):  # stop once a wake got through: no input grabbing
-                break
-            woke = "woken" in tv("on")
-            time.sleep(30)
+        if power_cut and not forced:
+            wake_after_cut(tv)
         if pir is not None:
             print(f"Motion wake after {idle // 60} min with nobody seen", flush=True)
     else:
@@ -311,11 +322,7 @@ def main():
                 tv(send)
         elif action:
             tv(action)
-        if action in ("on", "check"):
-            next_check = now + POLL
-        elif action in ("off", "settle"):
-            next_check = now + 30
-        prev = want
+        next_check, prev = check_at(action, now, next_check), want
         time.sleep(1)
 
 
@@ -380,11 +387,7 @@ def test():
                 if send:
                     sent.append((now.hour, send))
                     power = send
-                if action in ("on", "check"):
-                    next_check = t + POLL
-                elif action in ("off", "settle"):
-                    next_check = t + 30
-                prev = want
+                next_check, prev = check_at(action, t, next_check), want
             ons = [h for h, a in sent if a == "on"]
             offs = [h for h, a in sent if a == "off" and h != 3]
             assert offs == ([] if mode == "always" else [22]), (mode, method, sent)
@@ -394,6 +397,13 @@ def test():
             else:  # one standby after the cut, which the TV reports; the 12:00 standby undone at the next check
                 assert ons == ([3, 12] if mode == "always" else [6, 12]), (mode, method, sent)
                 assert sent.count((3, "off")) == (0 if mode == "always" else 1), (mode, method, sent)
+    # Manual modes after a power cut: wake until a wake gets through, then leave the TV alone
+    for seen, wakes in ((["on"], 0), (["standby", "on"], 1), (["unknown", "unknown", "unknown"], 1),
+                        (["standby", "standby", "on"], 2), (["standby"] * 20, 20)):
+        calls, log = iter(seen), []
+        fake = lambda a: log.append(a) or (next(calls, "standby") if a == "status" else "HDMI: TV woken")
+        wake_after_cut(fake, lambda s: None)
+        assert log.count("on") == wakes, (seen, log)
     # Overrides through a day in each mode: on from 23:00 to 01:00, off from 12:00 to 14:00. Each mode takes over again
     # when one ends; manual modes send nothing then. Until the clock can be trusted they wait.
     for mode in MODES:

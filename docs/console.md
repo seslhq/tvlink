@@ -31,7 +31,7 @@ and prints a new code. API tokens keep working.
 | Logs | The last 200 lines of the kiosk, TV power and Wi-Fi network logs |
 | Wi-Fi | The `WIFI*` and `HOTSPOT*` settings, the networks the unit can see, and while the setup hotspot is up its name, password and address ([setup hotspot](configuration.md#setup-hotspot)) |
 | Update | `tvlink update` with an archive URL and its SHA-256 ([operations](operations.md#updates)) |
-| API Tokens | Create, list and revoke tokens for the API |
+| API Tokens | The API tokens; New Token makes one (shown once), Revoke removes one (asks first, on the page) |
 
 ![The Settings page: a form with one field per setting, each with its hint and default](images/console-settings.png)
 

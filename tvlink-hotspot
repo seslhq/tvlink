@@ -68,8 +68,9 @@ def connected(route, active):
 
 
 def online():
-    return connected(run("ip", "-4", "route", "show", "default")[1],
-                     run("nmcli", "-t", "-f", "NAME,TYPE,STATE", "connection", "show", "--active")[1])
+    route = run("ip", "-4", "route", "show", "default")[1]  # nmcli only without a route: it decides alone
+    return connected(route, "" if route.strip() else run("nmcli", "-t", "-f", "NAME,TYPE,STATE", "connection", "show",
+                                                         "--active")[1])
 
 
 def decide(up, on, offline_s, up_s, joined, wait_s):
