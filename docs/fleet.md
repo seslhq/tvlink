@@ -1,9 +1,9 @@
 # Fleet console
 
 Every unit runs its own console, and that is all a unit needs. For many units, the fleet console puts them in one
-place: the same console code in fleet mode (`tvlink-console --fleet`), on any Linux box with Python 3.9 or later, no
-Pi needed. It holds a list of units and reaches each through its console's API, with the unit's API token and, behind
-Cloudflare Access, a service token.
+place: the same console code in fleet mode (`tvlink-console --fleet`), on any Linux box, no Pi needed. It holds a
+list of units and reaches each through its console's API, with the unit's API token and, behind Cloudflare Access, a
+service token.
 
 ![The fleet overview: each unit's screen, badge, TV state, last seen and version](images/fleet-overview.png)
 
@@ -20,7 +20,7 @@ the page, and a slow answer shows on the next look. API tokens of a unit are man
 
 ## Install
 
-On Debian or Ubuntu (any systemd Linux with Python 3):
+On Debian or Ubuntu (any systemd Linux with Python 3.9 or later):
 
 ```bash
 git clone https://github.com/seslhq/tvlink && cd tvlink

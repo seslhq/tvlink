@@ -75,7 +75,7 @@ It refuses a wrong checksum, then runs that commit's install.sh as its own unit,
 halfway: `journalctl -u tvlink-update -f`.
 
 Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) names the commit, eg
-`0.1.0+66cd5b5`; a copied folder shows `0.1.0` alone.
+`0.1.0+66cd5b5`; install.sh run from a clone or copied folder shows `0.1.0` alone.
 
 ## Troubleshooting
 
