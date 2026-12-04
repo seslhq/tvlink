@@ -1,15 +1,22 @@
 #!/bin/bash
 # tvlink's checks in the tests/vm.sh VM, as root: reinstall from this checkout, bring up the stand-ins (TV, Wi-Fi,
 # board), then drive the real services. One line per check; exits 1 if any fail.
+# Usage: tests/vm-test.sh [section...], eg kiosk wifi (each a t_<section> below, each setting up what it needs)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+# shellcheck disable=SC2329 # section helpers run through check and within
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
-fails=0
+failed=() logs=() # logs: journalctl matches for the section's units, shown on a FAIL
 check() { # name command...
   local name=$1
   shift
-  if "$@"; then echo "ok    $name"; else echo "FAIL  $name" && fails=$((fails + 1)); fi
+  if "$@"; then echo "ok    $name" && return; fi
+  echo "FAIL  $name"
+  echo "      ran: $*"
+  [[ " $* " != *" says "* ]] || tail -5 <<<"${out:-}" | sed 's/^/      out: /'
+  [ ${#logs[@]} = 0 ] || journalctl -q -n 10 --no-pager "${logs[@]}" | sed 's/^/      log: /'
+  failed+=("$name")
 }
 within() { # seconds command...: retry until it passes
   local n=$1
@@ -19,6 +26,8 @@ within() { # seconds command...: retry until it passes
 says() { grep -q "$1" <<<"$out"; }
 no() { ! "$@"; }
 quiet() { "$@" >/dev/null 2>&1; }
+hush() { "$@" >/dev/null; } # errors still shown
+http_code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
 tv_is() { [ "$(tvlink status)" = "$1" ]; }
 on_wifi() { nmcli -t -f DEVICE,STATE,CONNECTION device | grep -qx "wlan0:connected:$1"; }
 logged() { journalctl -q -t tvlink --since "$since" | grep "$1" >/dev/null; } # kiosk lines come from its login session
@@ -41,32 +50,19 @@ with open(sys.argv[1], "wb", buffering=0) as out:
         time.sleep(0.002)' "$1"
 }
 
-echo "== Install and self-tests"
-command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
-./install.sh >/var/log/tvlink-test-install.log 2>&1 || { tail -20 /var/log/tvlink-test-install.log; exit 1; }
-check "tvlink-power test" quiet python3 tvlink-power test
-check "tvlink-agent test" quiet python3 tvlink-agent test
-check "tvlink-console test" quiet python3 tvlink-console test
-check "tvlink-content test" quiet python3 tvlink-content test
-check "tvlink-hotspot test" quiet python3 tvlink-hotspot test
-# Settings the checks change, as an earlier run that stopped midway may have left them
-modprobe -r g_mass_storage 2>/dev/null
-tvlink set POWER_METHOD=cec POWER_MODE=schedule IR_CODES=learned HDMI_FORCE_HOTPLUG=0 SOURCE=auto USB_CONTENT=0 \
-  CONTENT_URL= LAST_GOOD=0 BROWSER_RESTART= BOARD_URL= >/dev/null
-for u in tvlink tvlink-power tvlink-net tvlink-console; do
-  check "$u running" within 10 systemctl -q is-active "$u"
-done
-
-echo "== TV over HDMI-CEC"
 # vivid's HDMI input is the TV and its HDMI output the Pi, cabled together; cec-follower answers as the TV. The TV
 # side's node moves out of /dev/cec*, so tvlink only sees the Pi's.
-if [ ! -e /dev/tvside ]; then
-  modprobe vivid n_devs=1 node_types=0x101 num_inputs=1 input_types=3 num_outputs=1 output_types=1
-  mv "$(cec-ctl -D vivid -a vivid-000-vid-cap0 -A)" /dev/tvside
-fi
-for d in /sys/class/video4linux/video*; do [ "$(cat "$d/name")" = vivid-000-vid-cap ] && cap=/dev/${d##*/}; done
-v4l2-ctl -d "$cap" --set-ctrl=hdmi_000_0_is_connected_to=2
-[ -e /run/tv-edid.hex ] || v4l2-ctl -d "$cap" --get-edid pad=0,file=/run/tv-edid.hex
+tv_up() { # the TV stand-in; cap is vivid's capture node
+  local d
+  if [ ! -e /dev/tvside ]; then
+    modprobe vivid n_devs=1 node_types=0x101 num_inputs=1 input_types=3 num_outputs=1 output_types=1
+    mv "$(cec-ctl -D vivid -a vivid-000-vid-cap0 -A)" /dev/tvside
+  fi
+  for d in /sys/class/video4linux/video*; do [ "$(cat "$d/name")" = vivid-000-vid-cap ] && cap=/dev/${d##*/}; done
+  v4l2-ctl -d "$cap" --set-ctrl=hdmi_000_0_is_connected_to=2
+  [ -e /run/tv-edid.hex ] || v4l2-ctl -d "$cap" --get-edid pad=0,file=/run/tv-edid.hex
+  pgrep -x cec-follower >/dev/null || tv --show-state
+}
 tv() { # cec-follower options for the TV, or "unplugged" (nothing on the bus answers)
   pkill -x cec-follower && sleep 0.5
   cec-ctl -d /dev/tvside --clear >/dev/null
@@ -75,6 +71,135 @@ tv() { # cec-follower options for the TV, or "unplugged" (nothing on the bus ans
   cec-follower -d /dev/tvside "$@" >>/run/tv.log 2>&1 &
   sleep 1
 }
+# Three hwsim radios: wlan0 is the Pi's; wlan1 and wlan2 move to their own namespace as the site's access points.
+wifi_up() { # the site's access points
+  if ! ip netns list | grep -qw ap; then
+    modprobe mac80211_hwsim radios=3
+    ip netns add ap
+    for i in 1 2; do iw phy "$(cat /sys/class/net/wlan$i/phy80211/name)" set netns name ap; done
+    printf 'interface=wlan1\ndriver=nl80211\nssid=tvlink-open\nhw_mode=g\nchannel=1\n' >/run/ap1.conf
+    printf 'interface=wlan2\ndriver=nl80211\nssid=tvlink-hidden\nhw_mode=g\nchannel=6\nignore_broadcast_ssid=1
+wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=correct-horse-2\n' >/run/ap2.conf
+    ip netns exec ap ip addr add 192.0.2.1/24 dev wlan1
+    ip netns exec ap ip addr add 198.51.100.1/24 dev wlan2
+    ip netns exec ap hostapd -B -P /run/ap1.pid /run/ap1.conf >/dev/null
+    ip netns exec ap hostapd -B -P /run/ap2.pid /run/ap2.conf >/dev/null
+    ip netns exec ap dnsmasq --conf-file=/dev/null --pid-file=/run/ap-dnsmasq.pid --bind-interfaces \
+      --interface=wlan1 --interface=wlan2 --dhcp-range=192.0.2.50,192.0.2.99 --dhcp-range=198.51.100.50,198.51.100.99
+  fi
+}
+# The board's own script (or a third party's on it) tries to reach the badge and identify: tvlink's global, and the
+# shadow roots they make. It reports what it sees, when that changes, as a request to the board's server.
+board_up() { # the test board on 127.0.0.1:8080, and BOARD_URL at it
+  mkdir -p /run/board
+  cat >/run/board/index.html <<'EOF'
+<!doctype html><title>Board</title><body style="background:#123;color:#fff;font:80px sans-serif">BOARD<script>
+const roots = [], attach = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); roots.push(r); return r; };
+let said = "";
+setInterval(() => {
+  const seen = `fn=${typeof window.__tvlinkOverlay}&badge=${+!!document.querySelector("tvlink-overlay")}` +
+    `&identify=${+!!document.querySelector("tvlink-identify")}&roots=${roots.length}`;
+  if (seen !== said) fetch("/probe?" + (said = seen)).catch(() => {});
+}, 1000);
+</script>
+EOF
+  systemctl -q is-active tvlink-test-board ||
+    systemd-run -q --unit tvlink-test-board python3 -m http.server 8080 --bind 127.0.0.1 --directory /run/board
+  grep -qx BOARD_URL=http://127.0.0.1:8080/ <(tvlink show) || tvlink set BOARD_URL=http://127.0.0.1:8080/ >/dev/null
+}
+c=/run/tvlink-test-console
+mkdir -p "$c"
+web() { # [curl options...] path: the HTTP code; body in $c/body, cookies in $c/jar
+  curl -s -o "$c/body" -w '%{http_code}' -b "$c/jar" -c "$c/jar" "${@:1:$#-1}" "http://127.0.0.1${!#}"
+}
+csrf() { sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$c/body" | head -n 1; }
+field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$c/body" "$1"; }
+login() { # a console session, claiming it first on a new unit; t is its CSRF token
+  if [ ! -e /var/lib/tvlink-console/password ]; then
+    web /claim >/dev/null
+    web -d "csrf=$(csrf)" -d "code=$(tvlink console claim | sed -n 's/.*Code: //p')" -d password=vm-test-password \
+      -d repeat=vm-test-password /claim >/dev/null
+  fi
+  command rm -f "$c/jar"
+  web /login >/dev/null && web -d "csrf=$(csrf)" -d password=vm-test-password /login >/dev/null
+  web / >/dev/null && t=$(csrf)
+}
+session() { [ -n "${t:-}" ] || login; } # once a run: the console's own checks log in, and get.sh's again
+# Well formed (account, tunnel and secret), but no such tunnel: cloudflared reaches Cloudflare and is refused.
+fake=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(head -c 32 /dev/zero |
+  base64)" | base64 -w0)
+arg() { tr ' ' '\n' </boot/firmware/cmdline.txt | grep -cx "$1"; } # times a kernel argument is there
+png() { # RRGGBB: a small PNG of that colour, on stdout
+  python3 -c 'import struct, sys, zlib
+w, h, rgb = 64, 36, bytes.fromhex(sys.argv[1])
+chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+raw = b"".join(b"\0" + rgb * w for _ in range(h))
+sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                       + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))' "$1"
+}
+# A JPEG's colour at x y (negative: from the right or bottom), as RRGGBB; with a colour, whether the box from there to
+# the corner is all near it. near: two colours within JPEG's error. shows: a new screenshot has the colour mid-screen.
+img() {
+  python3 -c 'import sys
+from PIL import Image
+im, x, y = Image.open(sys.argv[1]).convert("RGB"), int(sys.argv[2]), int(sys.argv[3])
+box = im.crop((x % im.width, y % im.height, im.width, im.height)).getdata()
+if len(sys.argv) == 4:
+    print("%02x%02x%02x" % box[0])
+else:
+    sys.exit(max(abs(a - b) for p in box for a, b in zip(p, bytes.fromhex(sys.argv[4]))) > 24)' "$@"
+}
+near() { python3 -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(max(abs(i - j) for i, j in
+  zip(a, b)) > 24)' "$1" "$2"; }
+shows() { tvlink screenshot >/dev/null 2>&1 && near "$(img /run/tvlink/screen.jpg 960 540)" "$1"; }
+from() { grep -q "\"source\":\"$1\"" /run/tvlink/status.js; }
+pids() { echo "$(pgrep -u kiosk -o -x cage) $(pgrep -u kiosk -o -x chromium)"; }
+board=112233 # the test board's background
+d=/run/tvlink-test-content
+content_up() { # the https content server on 127.0.0.1:8443, its CA in $d, trusted by tvlink-content
+  mkdir -p "$d/src" && command rm -f "$d"/src/*
+  [ -e "$d/ca.pem" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
+    -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout "$d/key.pem" -out "$d/ca.pem" 2>/dev/null
+  systemctl -q is-active tvlink-test-content-server || systemd-run -q --unit tvlink-test-content-server python3 -c '
+import http.server, ssl, sys
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 8443),
+    lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=sys.argv[1] + "/src"))
+c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+c.load_cert_chain(sys.argv[1] + "/ca.pem", sys.argv[1] + "/key.pem")
+s.socket = c.wrap_socket(s.socket, server_side=True)
+s.serve_forever()' "$d"
+  # Python checks certificates against SSL_CERT_FILE when it is set: the test's CA, for this service only
+  mkdir -p /etc/systemd/system/tvlink-content.service.d
+  printf '[Service]\nEnvironment=SSL_CERT_FILE=%s/ca.pem\n' "$d" >/etc/systemd/system/tvlink-content.service.d/vm.conf
+  systemctl daemon-reload
+}
+
+all="cec motion override ir wifi kiosk console tunnel fleet signal hdmi content get ro hotspot" # in order
+for s in "$@"; do [[ " $all " == *" $s "* ]] || { echo "No section $s. Sections: $all" >&2; exit 2; }; done
+echo "== Install and self-tests"
+command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
+./install.sh >/var/log/tvlink-test-install.log 2>&1 || { tail -20 /var/log/tvlink-test-install.log; exit 1; }
+check "tvlink-power test" hush python3 tvlink-power test
+check "tvlink-agent test" hush python3 tvlink-agent test
+check "tvlink-console test" hush python3 tvlink-console test
+check "tvlink-content test" hush python3 tvlink-content test
+check "tvlink-hotspot test" hush python3 tvlink-hotspot test
+python3 -c 'import PIL' 2>/dev/null || # reads the screenshots
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-pil >/dev/null 2>&1
+# Settings the checks change, as an earlier run that stopped midway may have left them
+modprobe -r g_mass_storage 2>/dev/null
+networkctl reconfigure eth0 >/dev/null 2>&1 # Ethernet's route, if the Wi-Fi or hotspot checks stopped with it gone
+tvlink set POWER_METHOD=cec POWER_MODE=schedule IR_CODES=learned HDMI_FORCE_HOTPLUG=0 SOURCE=auto USB_CONTENT=0 \
+  CONTENT_URL= LAST_GOOD=0 BROWSER_RESTART= BOARD_URL= HOTSPOT=0 HOTSPOT_MIN=5 >/dev/null
+for u in tvlink tvlink-power tvlink-net tvlink-console; do
+  check "$u running" within 10 systemctl -q is-active "$u"
+done
+
+t_cec() {
+echo "== TV over HDMI-CEC"
+logs=(-u tvlink-power)
+tv_up
 systemctl stop tvlink-power # it would wake the TV mid-check
 tv --show-state
 check "status: on" within 10 tv_is on
@@ -91,8 +216,12 @@ v4l2-ctl -d "$cap" --clear-edid pad=0 # a TV that drops hotplug in standby
 out=$(tvlink on); check "hotplug low: on still wakes the TV" says 'TV woken'
 v4l2-ctl -d "$cap" --set-edid pad=0,file=/run/tv-edid.hex
 check "hotplug back: status on" within 15 tv_is on
+}
 
+t_motion() {
 echo "== Motion sensor (manual+motion, mock GPIO17)"
+logs=(-u tvlink-power)
+tv_up
 tvlink off >/dev/null
 tvlink set POWER_MODE=manual+motion IDLE_MIN=1 >/dev/null
 sleep 62
@@ -101,8 +230,12 @@ echo 1 >/run/pir17
 check "motion after the quiet minute wakes the TV" within 15 tv_is on
 echo 0 >/run/pir17
 tvlink set POWER_MODE=schedule IDLE_MIN=15 >/dev/null
+}
 
+t_override() {
 echo "== Overrides (schedule, CEC)"
+logs=(-u tvlink-power)
+tv_up
 tvlink override clear >/dev/null # left by an earlier run
 tvlink set TV_ON="$(hm '+1 hour')" TV_OFF="$(hm '-1 hour')" >/dev/null # off-hours now
 check "off-hours: standby" within 20 tv_is standby
@@ -131,8 +264,11 @@ check "... cleared: on again" within 15 tv_is on
 tvlink set POWER_MODE=always >/dev/null
 out=$(tvlink override off 2>&1); check "always: no default end, a length needed" says 'has no on-hours'
 tvlink set POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 >/dev/null
+}
 
+t_ir() {
 echo "== TV power by infrared (rc-loopback for the IR LED, the receiver and the TV)"
+logs=(-u tvlink-power)
 # What is sent on rc-loopback's /dev/lirc0 comes back on it, and the kernel decodes it to scancodes on its input
 # device: heard lists those, so a check sees what reached the TV, as a TV would decode it.
 modprobe rc-loopback
@@ -185,23 +321,12 @@ check "IR learned: off" test "$(heard tvlink ir test off)" = 0x1235
 check "tvlink-power with IR: always sends on at start" test "$(heard tvlink set POWER_MODE=always)" = 0x1234
 tvlink set POWER_METHOD=cec POWER_MODE=schedule >/dev/null
 check "back to CEC: the IR overlays go" quiet test "$(grep -c gpio-ir /boot/firmware/config.txt)" = 0
+}
 
+t_wifi() {
 echo "== Wi-Fi"
-# Three hwsim radios: wlan0 is the Pi's; wlan1 and wlan2 move to their own namespace as the site's access points.
-if ! ip netns list | grep -qw ap; then
-  modprobe mac80211_hwsim radios=3
-  ip netns add ap
-  for i in 1 2; do iw phy "$(cat /sys/class/net/wlan$i/phy80211/name)" set netns name ap; done
-  printf 'interface=wlan1\ndriver=nl80211\nssid=tvlink-open\nhw_mode=g\nchannel=1\n' >/run/ap1.conf
-  printf 'interface=wlan2\ndriver=nl80211\nssid=tvlink-hidden\nhw_mode=g\nchannel=6\nignore_broadcast_ssid=1
-wpa=2\nwpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=correct-horse-2\n' >/run/ap2.conf
-  ip netns exec ap ip addr add 192.0.2.1/24 dev wlan1
-  ip netns exec ap ip addr add 198.51.100.1/24 dev wlan2
-  ip netns exec ap hostapd -B -P /run/ap1.pid /run/ap1.conf >/dev/null
-  ip netns exec ap hostapd -B -P /run/ap2.pid /run/ap2.conf >/dev/null
-  ip netns exec ap dnsmasq --conf-file=/dev/null --pid-file=/run/ap-dnsmasq.pid --bind-interfaces \
-    --interface=wlan1 --interface=wlan2 --dhcp-range=192.0.2.50,192.0.2.99 --dhcp-range=198.51.100.50,198.51.100.99
-fi
+logs=(-u tvlink-net -u NetworkManager)
+wifi_up
 tvlink set WIFI_COUNTRY=AU WIFI1_SSID=tvlink-open WIFI1_PSK= WIFI2_SSID=tvlink-hidden WIFI2_PSK=correct-horse-2 \
   >/dev/null
 check "joins WIFI1 (open)" within 60 on_wifi tvlink-wifi1
@@ -219,27 +344,13 @@ kill "$(cat /run/ap1.pid)"
 check "WIFI1 gone: falls back to WIFI2 (hidden, WPA)" within 90 on_wifi tvlink-wifi2
 ip netns exec ap hostapd -B -P /run/ap1.pid /run/ap1.conf >/dev/null
 nmcli -w 60 connection up tvlink-wifi1 >/dev/null # back as it was, for a rerun
+}
 
+t_kiosk() {
 echo "== Kiosk"
-mkdir -p /run/board
-# The board's own script (or a third party's on it) tries to reach the badge and identify: tvlink's global, and the
-# shadow roots they make. It reports what it sees, when that changes, as a request to the board's server.
-cat >/run/board/index.html <<'EOF'
-<!doctype html><title>Board</title><body style="background:#123;color:#fff;font:80px sans-serif">BOARD<script>
-const roots = [], attach = Element.prototype.attachShadow;
-Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); roots.push(r); return r; };
-let said = "";
-setInterval(() => {
-  const seen = `fn=${typeof window.__tvlinkOverlay}&badge=${+!!document.querySelector("tvlink-overlay")}` +
-    `&identify=${+!!document.querySelector("tvlink-identify")}&roots=${roots.length}`;
-  if (seen !== said) fetch("/probe?" + (said = seen)).catch(() => {});
-}, 1000);
-</script>
-EOF
-systemctl -q is-active tvlink-test-board ||
-  systemd-run -q --unit tvlink-test-board python3 -m http.server 8080 --bind 127.0.0.1 --directory /run/board
+logs=(-t tvlink)
 since=$(date '+%F %T')
-tvlink set BOARD_URL=http://127.0.0.1:8080/ >/dev/null
+board_up
 check "splash hands over to the board" within 60 logged 'Splash: ready'
 check "badge shows live" within 60 logged 'Badge: live'
 probe() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1 "; }
@@ -262,15 +373,13 @@ check "kiosk can't plant a user unit in its home" quiet test "$(runuser -u kiosk
   mkdir -p /home/kiosk/.config/systemd/user >/dev/null 2>&1; echo $?)" != 0
 check "the session wrote nothing to the kiosk's home" test -z "$(ls -A /home/kiosk)"
 check "/run/tvlink stays under 40 MB" test "$(du -sm /run/tvlink | cut -f1)" -lt 40
-
-echo "== Unit console"
-c=/run/tvlink-test-console
-mkdir -p "$c" && rm -f "$c"/*
-web() { # [curl options...] path: the HTTP code; body in $c/body, cookies in $c/jar
-  curl -s -o "$c/body" -w '%{http_code}' -b "$c/jar" -c "$c/jar" "${@:1:$#-1}" "http://127.0.0.1${!#}"
 }
-csrf() { sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$c/body" | head -n 1; }
-field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$c/body" "$1"; }
+
+t_console() {
+echo "== Unit console"
+logs=(-u tvlink-console)
+board_up
+rm -f "$c"/*
 splash_claim() { grep -q "\"claim\":\"$1\"" /run/tvlink/status.js; }
 tvlink console reset >/dev/null # back to claim mode, as on a new unit
 code=$(tvlink console claim | sed -n 's/.*Code: //p')
@@ -294,7 +403,7 @@ t=$(csrf)
 check "a form without its CSRF token is refused" test "$(web -d action=identify /actions)" = 403
 check "API with a session but no CSRF header is refused" test "$(web -d '{"action":"identify"}' /api/action)" = 403
 check "API with neither session nor token is refused" \
-  test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/api/status)" = 401
+  test "$(http_code http://127.0.0.1/api/status)" = 401
 check "the console user can't run other commands as root" \
   quiet test "$(runuser -u tvlink-console -- sudo -n /usr/local/bin/tvlink show >/dev/null 2>&1; echo $?)" != 0
 check "... nor tvlink set with settings as arguments (stdin only)" quiet test "$(runuser -u tvlink-console -- \
@@ -358,20 +467,21 @@ tvlink set OVERLAY_CORNER=bottom-right >/dev/null
 hdr=(-H 'Cf-Access-Authenticated-User-Email: someone@example.com' -H 'Cf-Access-Jwt-Assertion: x.y.z'
   -H 'X-Forwarded-For: 192.0.2.9' -H 'X-Forwarded-User: admin')
 check "Access and proxy headers alone don't authenticate (API)" \
-  test "$(curl -s -o /dev/null -w '%{http_code}' "${hdr[@]}" http://127.0.0.1/api/status)" = 401
-check "... nor pages" test "$(curl -s -o /dev/null -w '%{http_code}' "${hdr[@]}" http://127.0.0.1/settings)" = 303
+  test "$(http_code "${hdr[@]}" http://127.0.0.1/api/status)" = 401
+check "... nor pages" test "$(http_code "${hdr[@]}" http://127.0.0.1/settings)" = 303
 cookie() { curl -s -D - -o /dev/null "$@" http://127.0.0.1/login | grep -i '^set-cookie:'; }
 check "cookie Secure behind a tunnel (Cf-Visitor)" grep -q '; Secure' <(cookie -H 'Cf-Visitor: {"scheme":"https"}')
 check "cookie Secure behind a proxy (X-Forwarded-Proto)" grep -q '; Secure' <(cookie -H 'X-Forwarded-Proto: https')
 check "cookie not Secure on plain HTTP" quiet test -z "$(cookie | grep '; Secure')"
+}
 
+t_tunnel() {
 echo "== Tunnel (cloudflared with a made-up token)"
+logs=(-u tvlink-tunnel -u tvlink-console)
+session
 tvlink set TUNNEL_TOKEN= >/dev/null # left by an earlier run; and cloudflared goes, so the install is checked each run
 apt-get purge -y -q cloudflared >/dev/null 2>&1
 rm -f /etc/apt/sources.list.d/cloudflared.list
-# Well formed (account, tunnel and secret), but no such tunnel: cloudflared reaches Cloudflare and is refused.
-fake=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(head -c 32 /dev/zero |
-  base64)" | base64 -w0)
 since=$(date '+%F %T')
 check "a malformed token is refused" test "$(web -H "X-CSRF-Token: $t" -d '{"TUNNEL_TOKEN": "not-a-token"}' \
   /api/settings)/$(field key)" = 400/TUNNEL_TOKEN
@@ -401,8 +511,13 @@ check "... stops the tunnel" quiet test "$(systemctl is-active tvlink-tunnel)/$(
   2>/dev/null)" = inactive/disabled
 check "... removes the token file" test ! -e /etc/tvlink/tunnel-token
 check "... state: off" test "$(tvlink tunnel)" = off
+}
 
+t_fleet() {
 echo "== Fleet console (port 8081, pointed at this unit's console)"
+logs=(-u tvlink-fleet)
+board_up
+session
 install -m 644 tvlink-fleet.service /etc/systemd/system/
 mkdir -p /etc/systemd/system/tvlink-fleet.service.d
 printf '[Service]\nEnvironment=TVLINK_CONSOLE_PORT=8081\n' >/etc/systemd/system/tvlink-fleet.service.d/vm.conf
@@ -451,8 +566,13 @@ rm -f "$c/fjar"
 check "fleet: refused without a login" test "$(fweb /u/vm-unit/)" = 303
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-fleet >/dev/null
 systemctl stop tvlink-fleet
+}
 
+t_signal() {
 echo "== TV power by HDMI signal (cage's output off and on)"
+logs=(-u tvlink-power)
+board_up
+session
 enabled() { # outputs cage has on
   runuser -u kiosk -- env XDG_RUNTIME_DIR="/run/user/$(id -u kiosk)" WAYLAND_DISPLAY=wayland-0 wlr-randr |
     grep -c 'Enabled: yes'
@@ -487,9 +607,12 @@ check "... the output is on" within 10 signal_is 1
 check "... status on" tv_is on
 out=$(tvlink screenshot); check "... and the page shows" says Saved
 tvlink set POWER_METHOD=cec POWER_MODE=schedule >/dev/null
+}
 
+t_hdmi() {
 echo "== HDMI: forced hotplug and a captured EDID"
-arg() { tr ' ' '\n' </boot/firmware/cmdline.txt | grep -cx "$1"; } # times a kernel argument is there
+logs=()
+tv_up
 out=$(tvlink set HDMI_FORCE_HOTPLUG=1); check "force hotplug: reboot to apply" says 'Reboot to apply: cmdline.txt'
 check "... vc4.force_hotplug=1, once" test "$(arg vc4.force_hotplug=1)" = 1
 check "... the rest of cmdline.txt kept" test "$(arg root=/dev/vda1)$(arg quiet)" = 11
@@ -522,37 +645,13 @@ out=$(tvlink edid clear); check "EDID clear" says 'EDID cleared'
 check "... file gone" test ! -e /lib/firmware/edid/tvlink-HDMI-A-1.bin
 check "... cmdline.txt without it" quiet test "$(grep -c edid_firmware /boot/firmware/cmdline.txt)" = 0
 check "... initramfs without it" quiet test "$(initrd | grep -c tvlink-HDMI)" = 0
+}
 
+t_content() {
 echo "== Content and screen"
-python3 -c 'import PIL' 2>/dev/null || # reads the screenshots
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-pil >/dev/null 2>&1
-png() { # RRGGBB: a small PNG of that colour, on stdout
-  python3 -c 'import struct, sys, zlib
-w, h, rgb = 64, 36, bytes.fromhex(sys.argv[1])
-chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
-raw = b"".join(b"\0" + rgb * w for _ in range(h))
-sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-                       + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))' "$1"
-}
-# A JPEG's colour at x y (negative: from the right or bottom), as RRGGBB; with a colour, whether the box from there to
-# the corner is all near it. near: two colours within JPEG's error. shows: a new screenshot has the colour mid-screen.
-img() {
-  python3 -c 'import sys
-from PIL import Image
-im, x, y = Image.open(sys.argv[1]).convert("RGB"), int(sys.argv[2]), int(sys.argv[3])
-box = im.crop((x % im.width, y % im.height, im.width, im.height)).getdata()
-if len(sys.argv) == 4:
-    print("%02x%02x%02x" % box[0])
-else:
-    sys.exit(max(abs(a - b) for p in box for a, b in zip(p, bytes.fromhex(sys.argv[4]))) > 24)' "$@"
-}
-near() { python3 -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(max(abs(i - j) for i, j in
-  zip(a, b)) > 24)' "$1" "$2"; }
-shows() { tvlink screenshot >/dev/null 2>&1 && near "$(img /run/tvlink/screen.jpg 960 540)" "$1"; }
-from() { grep -q "\"source\":\"$1\"" /run/tvlink/status.js; }
-pids() { echo "$(pgrep -u kiosk -o -x cage) $(pgrep -u kiosk -o -x chromium)"; }
-board=112233 # the test board's background
-
+logs=(-u tvlink-content)
+board_up
+session
 echo "-- Link switch without a restart"
 echo '<!doctype html><title>B</title><body style="background:#a13;color:#fff;font:80px sans-serif">B' \
   >/run/board/b.html
@@ -570,22 +669,7 @@ check "... without a restart" test "$(pids)" = "$was"
 check "... on screen" within 10 shows "$board"
 
 echo "-- Synced content (an https server with its own CA)"
-d=/run/tvlink-test-content
-mkdir -p "$d/src" && command rm -f "$d"/src/*
-[ -e "$d/ca.pem" ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 30 \
-  -subj /CN=127.0.0.1 -addext subjectAltName=IP:127.0.0.1 -keyout "$d/key.pem" -out "$d/ca.pem" 2>/dev/null
-systemctl -q is-active tvlink-test-content-server || systemd-run -q --unit tvlink-test-content-server python3 -c '
-import http.server, ssl, sys
-s = http.server.ThreadingHTTPServer(("127.0.0.1", 8443),
-    lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=sys.argv[1] + "/src"))
-c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-c.load_cert_chain(sys.argv[1] + "/ca.pem", sys.argv[1] + "/key.pem")
-s.socket = c.wrap_socket(s.socket, server_side=True)
-s.serve_forever()' "$d"
-# Python checks certificates against SSL_CERT_FILE when it is set: the test's CA, for this service only
-mkdir -p /etc/systemd/system/tvlink-content.service.d
-printf '[Service]\nEnvironment=SSL_CERT_FILE=%s/ca.pem\n' "$d" >/etc/systemd/system/tvlink-content.service.d/vm.conf
-systemctl daemon-reload
+content_up
 png 3311aa >"$d/src/01-synced.png"
 tvlink content manifest "$d/src" >"$d/manifest.json" && mv "$d/manifest.json" "$d/src/"
 check "tvlink content manifest lists the folder" grep -q '"name": "01-synced.png"' "$d/src/manifest.json"
@@ -677,8 +761,13 @@ check "... the page comes back" within 60 shows "$board"
 command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf
 systemctl daemon-reload
 tvlink set BROWSER_RESTART= >/dev/null
+}
 
+t_get() {
 echo "== One-line installer (get.sh, its archives from the content server's https stand-in)"
+logs=()
+content_up
+session
 # GitHub-style archives of this checkout (one top folder) at https://127.0.0.1:8443/archive/<ref>.tar.gz; the commit's
 # says its version is -get, so the check sees which one installed. curl trusts the test's CA through CURL_CA_BUNDLE.
 a=$d/src/archive
@@ -725,8 +814,12 @@ login_page() { [ "$(web /login)" = 200 ]; }
 check "... the console back" within 20 login_page
 check "... log in again" test "$(web -d "csrf=$(csrf)" -d password=vm-test-password /login)" = 303
 web / >/dev/null && t=$(csrf)
+}
 
+t_ro() {
 echo "== Read-only root (raspi-config; the overlay boot simulated in a chroot)"
+logs=()
+session
 # As on Pi OS: the real raspi-config, from the Raspberry Pi repo (the script alone: its nonint calls need nothing else)
 command -v raspi-config >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q raspi-config-core \
   >/dev/null 2>&1
@@ -774,8 +867,14 @@ check "... nightly upgrades skipped" quiet test "$(ro sh -c "$cond"; echo $?)/$(
 out=$(ro tvlink override on 30m); check "... an override says it won't last" says 'lasts until the next reboot'
 check "... and is gone with the overlay" test "$(tvlink override)" = none
 command rm -rf "$o"
+}
 
+t_hotspot() {
 echo "== Setup hotspot (hwsim: the unit's Wi-Fi loses its network; wlan2 in the ap namespace is a phone)"
+logs=(-u tvlink-hotspot -u NetworkManager)
+wifi_up
+board_up
+session
 client_off() { # the phone leaves; wlan2 is the hidden network's access point again
   local pid
   pid=$(cat /run/tvlink-test-phone.pid 2>/dev/null) && kill "$pid" 2>/dev/null
@@ -846,6 +945,11 @@ command rm -f /run/tvlink-test-phone.conf
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-hotspot >/dev/null
 tvlink set HOTSPOT=0 HOTSPOT_MIN=5 WIFI2_SSID=tvlink-hidden WIFI2_PSK=correct-horse-2 >/dev/null
 networkctl reconfigure "$nic"
+}
 
-echo "== $fails failed"
-[ "$fails" = 0 ]
+[ $# -gt 0 ] || { read -ra sections <<<"$all" && set -- "${sections[@]}"; }
+for s in "$@"; do "t_$s"; done
+
+echo "== ${#failed[@]} failed"
+[ ${#failed[@]} = 0 ] || printf '  %s\n' "${failed[@]}"
+[ ${#failed[@]} = 0 ]

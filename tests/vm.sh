@@ -1,7 +1,8 @@
 #!/bin/bash
 # tvlink in a Lima VM on a Mac, no Pi needed. Makes the VM once (tests/vm.yaml, tests/vm-setup.sh), then runs
 # tests/vm-test.sh, which reinstalls from this checkout first. See docs/testing.md.
-# Usage: tests/vm.sh    Look round: limactl shell tvlink    Start over: limactl delete -f tvlink
+# Usage: tests/vm.sh [section...] (eg kiosk wifi; see tests/vm-test.sh)
+# Look round: limactl shell tvlink    Start over: limactl delete -f tvlink
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 set -euo pipefail
@@ -14,4 +15,4 @@ if ! limactl list -q | grep -qx tvlink; then
 elif [ "$(limactl list -f '{{.Status}}' tvlink)" != Running ]; then
   limactl start tvlink
 fi
-limactl shell --workdir "$PWD" tvlink sudo tests/vm-test.sh
+limactl shell --workdir "$PWD" tvlink sudo tests/vm-test.sh "$@"
