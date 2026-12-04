@@ -4,7 +4,7 @@
 # Usage: tests/vm-test.sh [section...], eg kiosk wifi (each a t_<section> below, each setting up what it needs)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
-# shellcheck disable=SC2329 # section helpers run through check and within
+# shellcheck disable=SC2317,SC2329 # section helpers run through check and within (0.10 and 0.11 codes)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 failed=() logs=() # logs: journalctl matches for the section's units, shown on a FAIL
