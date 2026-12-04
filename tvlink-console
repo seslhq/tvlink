@@ -314,7 +314,7 @@ def power_method(sch):
 def status(brief=False):
     """The unit's state; brief: without doctor's health lines, which can take seconds (the fleet page)."""
     jobs = [POOL.submit(f) for f in (  # at once; status then doctor in one job, so the two CEC queries never overlap
-        schema, lambda: (tvlink("status", timeout=30), (True, "", "") if brief else tvlink("doctor", timeout=60)),
+        schema, lambda: (tvlink("status", timeout=45), (True, "", "") if brief else tvlink("doctor", timeout=60)),
         lambda: tvlink("tunnel", root=False, timeout=10), lambda: tvlink("content", "status", root=False, timeout=10),
         lambda: tvlink("override", timeout=30), lambda: tvlink("overlay", "status", root=False, timeout=30))]
     s = read_status()

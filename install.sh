@@ -11,7 +11,8 @@ cd "$(dirname "$0")"
 BOOT=/boot/firmware
 CONF=$BOOT/tvlink.conf
 
-apt-get -o DPkg::Lock::Timeout=300 update
+# DPkg::Lock::Timeout doesn't cover the package lists' lock, which apt-daily holds at first boot: retry for 5 min.
+for i in {1..30}; do apt-get -o DPkg::Lock::Timeout=300 update && break; ((i < 30)) || exit 1; sleep 10; done
 # --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this.
 apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
   curl python3-gpiozero python3-lgpio sudo dnsmasq-base # dnsmasq: setup hotspot addresses (NetworkManager shared mode)
