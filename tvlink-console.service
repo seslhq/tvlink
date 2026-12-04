@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
 Description=tvlink unit console: web pages and JSON API on port 80
 After=network.target
