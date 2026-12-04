@@ -7,7 +7,7 @@ Before a pull request, run the checks in [docs/testing.md](docs/testing.md#check
 changes listed there (Apple silicon only: if you can't, say so in the pull request and the maintainer will).
 
 Style: bash and Python 3, no new dependencies; lines up to 120 columns; short comments; tests are each program's
-assert-based `test` command.
+assert-based `test` command and tests/cli-test.sh.
 
 Contributions are under the repo's licence (Apache-2.0, section 5); there is no CLA. Redact page keys, IP addresses
 and Wi-Fi names in anything you post.

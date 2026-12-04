@@ -775,7 +775,10 @@ command rm -rf "$a" && mkdir -p "$a/stage" "$a/bare/tvlink-bare"
 tar -C "$PWD/.." -cf - --exclude=.git --exclude=__pycache__ "${PWD##*/}" | tar -C "$a/stage" -xf -
 tar -C "$a/stage" -czf "$a/main.tar.gz" --transform "s,^${PWD##*/},tvlink-main," "${PWD##*/}"
 sed -i 's/^VERSION=\(.*\)/VERSION=\1-get/' "$a/stage/${PWD##*/}/tvlink"
-tar -C "$a/stage" -czf "$a/abc1234.tar.gz" --transform "s,^${PWD##*/},tvlink-abc1234," "${PWD##*/}"
+# With the pax comment GitHub's archives carry, so the installed version gets the commit stamped on
+python3 -I -c 'import sys, tarfile; t = tarfile.open(sys.argv[1], "w:gz", format=tarfile.PAX_FORMAT,
+  pax_headers={"comment": "abc1234" + "0" * 33}); t.add(sys.argv[2], "tvlink-abc1234"); t.close()' \
+  "$a/abc1234.tar.gz" "$a/stage/${PWD##*/}"
 echo '# not tvlink' >"$a/bare/tvlink-bare/README.md" && tar -C "$a/bare" -czf "$a/bare.tar.gz" tvlink-bare
 cp get.sh "$a/"
 version=$(sed -n 's/^VERSION=//p' tvlink)
@@ -799,8 +802,8 @@ out=$(other_os --force 0000000); check "... --force goes on" says 'Download fail
 out=$(get 0000000); check "a missing commit: download failed" says 'Download failed'
 check "... nothing left behind" no leftover
 out=$(get bare); check "an archive without install.sh refused" says 'No install.sh in the archive'
-out=$(get abc1234); check "a commit installs" says "^Installed tvlink $version-get"
-check "... that commit's tvlink" grep -qx "VERSION=$version-get" <(tvlink show)
+out=$(get abc1234); check "a commit installs" says "^Installed tvlink $version-get+abc1234"
+check "... that commit's tvlink, stamped" grep -qx "VERSION=$version-get+abc1234" <(tvlink show)
 check "... its temp folder gone" no leftover
 out=$(get); check "rerun with main: an update" says "^Installed tvlink ${version}[.] "
 check "... main's tvlink" grep -qx "VERSION=$version" <(tvlink show)
