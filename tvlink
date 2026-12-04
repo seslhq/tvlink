@@ -471,7 +471,7 @@ ir() {
       echo "Point the TV remote at the receiver and press its power $2 button (30 s)"
       # One press, the first message only; pulses and spaces, ending on a pulse, as ir-ctl --send takes them.
       timeout 30 ir-ctl -d "$dev" -r -1 --mode2 | awk '/^(pulse|space) [0-9]+$/' | sed '${/^space/d}' >"$f.tmp"
-      [ "$(grep -c . "$f.tmp")" -ge 16 ] && [ "$(head -c 5 "$f.tmp")" = pulse ] ||
+      [[ $(grep -c . "$f.tmp") -ge 16 && $(head -c 5 "$f.tmp") = pulse ]] ||
         { rm -f "$f.tmp"; die "Nothing usable received: try again, closer to the receiver"; }
       mv -f "$f.tmp" "$f" || die "Can't write $f"
       echo "Learned power $2: $(grep -c . "$f") pulses and spaces in $f. Use them: sudo tvlink set IR_CODES=learned"

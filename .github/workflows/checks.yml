@@ -18,9 +18,11 @@ jobs:
         with:
           persist-credentials: false
       - name: 120 columns
-        run: "grep -nE '.{121}' tvlink tvlink-* install.sh get.sh splash.html *.rules tests/* .github/*/*; test $? = 1"
+        run: |
+          grep -nE '.{121}' tvlink tvlink-* install.sh get.sh splash.html *.rules tests/* .github/*/* &&
+            exit 1 || test $? = 1
       - name: No em dashes
-        run: "grep -rnIP --exclude-dir=.git '\\x{2014}' .; test $? = 1"
+        run: "grep -rnIP --exclude-dir=.git '\\x{2014}' . && exit 1 || test $? = 1"
       - run: shellcheck tvlink install.sh get.sh tests/*.sh
       - run: tests/cli-test.sh
       - run: python3 tvlink-power test
