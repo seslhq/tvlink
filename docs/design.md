@@ -188,6 +188,8 @@ badge state in over the DevTools pipe instead.
   profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a root-only file.
   Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human output; the
   settings form is built from `tvlink keys --json`, so a new key shows up by itself.
+  tvlink-power, tvlink-net and tvlink-hotspot run as root with no sandbox by design: cec-ctl, ir-ctl, nmcli and the
+  kiosk's Wayland socket (`/run/user`) need it. `tvlink` has no `set -e`: its loops outlive a failed command.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and

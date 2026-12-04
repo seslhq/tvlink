@@ -21,8 +21,8 @@ import sys
 import tempfile
 import time
 
-CLI = os.environ.get("TVLINK_CLI", "/usr/local/bin/tvlink")
-STATE = os.environ.get("TVLINK_HOTSPOT_STATE", "/run/tvlink-hotspot/state")
+CLI = "/usr/local/bin/tvlink"
+STATE = "/run/tvlink-hotspot/state"
 NAME, DEV, ADDR = "tvlink-hotspot", "wlan0", "10.42.0.1"  # the NetworkManager profile (in RAM only), radio, address
 RETRY, TRY, TICK = 600, 45, 10  # seconds: up with nobody joined before a try, that try's limit, between looks
 CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # no i, l, o, 0 or 1: read off a TV, typed on a phone

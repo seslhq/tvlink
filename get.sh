@@ -37,7 +37,11 @@ main() {
   mkdir "$dir/src"
   tar -xzf "$dir/tvlink.tar.gz" -C "$dir/src" --strip-components=1 --no-same-owner || die "Can't unpack the archive"
   [ -x "$dir/src/install.sh" ] || die "No install.sh in the archive"
+  # The commit, from the pax header GitHub's archives carry: install.sh puts it in the version
+  local commit
+  commit=$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", ""))' \
+    "$dir/tvlink.tar.gz" 2>/dev/null) || commit=''
   # Unpacked whole: now install. stdin is this script's pipe, so nothing below may read it.
-  DEBIAN_FRONTEND=noninteractive "$dir/src/install.sh" </dev/null
+  DEBIAN_FRONTEND=noninteractive TVLINK_COMMIT=$commit "$dir/src/install.sh" </dev/null
 }
 main "$@"

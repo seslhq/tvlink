@@ -45,6 +45,9 @@ visudo -cqf tvlink-console.sudoers || { echo "tvlink-console.sudoers does not pa
 install -m 440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
 
 install -m 755 tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot /usr/local/bin/
+# The commit, from get.sh or tvlink update, goes in the version (eg 0.1.0+66cd5b5); a copied folder keeps the plain one.
+[[ ! ${TVLINK_COMMIT:-} =~ ^[0-9a-f]{40}$ ]] ||
+  sed -i "s/^VERSION=\(.*\)/VERSION=\1+${TVLINK_COMMIT:0:7}/" /usr/local/bin/tvlink
 install -m 644 tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
   tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
   tvlink-lastgood.timer tvlink-hotspot.service /etc/systemd/system/
@@ -108,4 +111,5 @@ systemctl try-restart tvlink.service tvlink-power.service tvlink-net.service tvl
   tvlink-content.service tvlink-hotspot.service
 systemctl restart tvlink-console.service
 
-echo "Installed tvlink $(./tvlink show | sed -n 's/^VERSION=//p'). First install: set BOARD_URL if needed, then reboot."
+echo "Installed tvlink $(/usr/local/bin/tvlink show | sed -n 's/^VERSION=//p')." \
+  "First install: set BOARD_URL if needed, then reboot."

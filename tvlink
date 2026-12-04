@@ -7,9 +7,10 @@
 #        set --stdin; install.sh boot)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+# No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
 VERSION=0.1.0
 CONF=${TVLINK_CONF:-/boot/firmware/tvlink.conf}
-CONTENT=${TVLINK_CONTENT:-/boot/firmware/tvlink}
+CONTENT=/boot/firmware/tvlink
 # Keys tvlink set may change. UPDATE_DAY is read too; install.sh applies it. CEC is read only as the old switch: CEC=0
 # with no POWER_METHOD means none.
 KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
@@ -18,18 +19,18 @@ KEYS+=" HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MI
 # shellcheck disable=SC2034
 WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN=''
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
-TUNNEL=${TVLINK_TUNNEL:-/etc/tvlink/tunnel-token}
+TUNNEL=/etc/tvlink/tunnel-token
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
-IR=${TVLINK_IR:-/var/lib/tvlink/ir}             # learned IR codes, on and off: root only
-SIGNAL=${TVLINK_SIGNAL:-/run/tvlink-display}    # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
+IR=/var/lib/tvlink/ir # learned IR codes, on and off: root only
+SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
 BOOT=${TVLINK_BOOT:-/boot/firmware}             # cmdline.txt and config.txt
 EDID=${TVLINK_EDID:-/lib/firmware/edid}         # captured EDIDs, tvlink-<connector>.bin
 DRM=${TVLINK_DRM:-/sys/class/drm/card*-HDMI-A-*} # connectors tvlink edid capture reads (the VM test widens it)
-USB=${TVLINK_USB:-/run/tvlink-usb}              # a USB stick, mounted read-only (USB_CONTENT=1)
-SYNC=${TVLINK_SYNC:-/var/lib/tvlink/content}    # synced content (CONTENT_URL): current links to the live set
-SYNC_STATE=/run/tvlink-content/state.json       # the last sync's result, from tvlink-content
-LAST=${TVLINK_LAST:-/var/lib/tvlink/last.jpg}   # the last good screen (LAST_GOOD=1): root's copy of the kiosk's
-HOTSPOT_STATE=${TVLINK_HOTSPOT_STATE:-/run/tvlink-hotspot/state} # the setup hotspot's name, password, address
+USB=/run/tvlink-usb # a USB stick, mounted read-only (USB_CONTENT=1)
+SYNC=/var/lib/tvlink/content # synced content (CONTENT_URL): current links to the live set
+SYNC_STATE=/run/tvlink-content/state.json # the last sync's result, from tvlink-content
+LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy of the kiosk's
+HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
 BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 IDLE_MIN=15
 # shellcheck disable=SC2034
@@ -83,6 +84,16 @@ SPEC=${SPEC//$'\\\n'/} SPEC=${SPEC/|BRANDS /|$IR_BRANDS } # lines ending in \ go
 
 die() { echo "$*" >&2; exit 1; }
 
+# Write file from a command's output: beside, flush, rename, flush, so a power cut leaves the old file or the new one.
+atomic() { # file command...
+  local f=$1
+  shift
+  if ! "$@" >"$f.tmp" || ! sync "$f.tmp" || ! mv -f "$f.tmp" "$f" || ! sync -f "$f"; then
+    rm -f "$f.tmp"
+    die "Can't write $f"
+  fi
+}
+
 # From the console, sudo starts us inside its sandbox (read-only system, private /tmp): rerun in a fresh unit, as from
 # a root shell. A fixed description: the command line would be logged. Arguments as given: no $ expansion.
 [ "${SUDO_USER:-}" != tvlink-console ] || [ "$(id -u)" != 0 ] ||
@@ -117,7 +128,9 @@ check_conf() {
   # A bad hand edit falls back to the default instead of breaking the screen; tvlink set refuses the same values.
   [[ -z $BOARD_URL || $BOARD_URL =~ ^https?://[^[:space:][:cntrl:]]+$ ]] ||
     { echo "BOARD_URL ignored: not an http(s) link" >&2; BOARD_URL=''; }
+  [[ $SOURCE =~ ^(auto|folder)$ ]] || SOURCE=auto
   [[ $SLIDE_SECONDS =~ ^[1-9][0-9]{0,4}$ ]] || SLIDE_SECONDS=10
+  [[ $FIT =~ ^(contain|cover)$ ]] || FIT=contain
   [[ $CEC =~ ^[01]$ ]] || CEC=1
   [[ $POWER_METHOD =~ ^(cec|ir|signal|none)$ ]] || { POWER_METHOD=cec; [ "$CEC" = 1 ] || POWER_METHOD=none; }
   [[ " $IR_BRANDS learned " == *" $IR_CODES "* ]] || IR_CODES=learned
@@ -148,11 +161,21 @@ show() {
   done
 }
 
+# BOARD_URL's host, without scheme, path or user.
+board_host() { local h=${BOARD_URL#*://}; h=${h%%[/?#]*}; echo "${h##*@}"; }
+
+# Whether root last asked for the HDMI signal off.
+signal_off() { [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" = off ]; }
+
 # One probe: BOARD_URL answers below 500. Sets code.
 board_up() { code=$(curl -sS -o /dev/null -I -m 10 -w '%{http_code}' "$BOARD_URL") && [ "$code" -lt 500 ]; }
 
-# A JSON string: quotes, backslashes and tabs escaped, other control characters dropped.
-js() { local s=${1//\\/\\\\}; s=${s//\"/\\\"} && s=${s//$'\t'/\\t} && printf '"%s"' "${s//[[:cntrl:]]/}"; }
+# A JSON string: quotes, backslashes and tabs escaped, other control characters dropped. Into variable $2 if given.
+# shellcheck disable=SC2059 # the format is fixed; ${2:+...} adds -v NAME
+js() {
+  local s=${1//\\/\\\\}
+  s=${s//\"/\\\"} && s=${s//$'\t'/\\t} && printf ${2:+-v "$2"} '"%s"' "${s//[[:cntrl:]]/}"
+}
 
 # The settings schema with current values and defaults, as JSON for the console. Secrets give only whether they are set.
 keys() {
@@ -165,14 +188,15 @@ keys() {
     IFS='|' read -r t label hint <<<"$spec"
     v=${!k} d=DEF_$k cs=''
     if [[ $t == *' '* ]]; then
-      for c in $t; do cs+="${cs:+,}$(js "$c")"; done
+      for c in $t; do js "$c" c && cs+="${cs:+,}$c"; done # no subshells: keys runs on every console page
       t=choice
     fi
     if [ "$t" = secret ]; then v='' && cs="\"set\":$([ -n "${!k}" ] && echo true || echo false)"
     elif [ "$t" = choice ]; then cs="\"choices\":[$cs]"
     fi
+    js "$label" label && js "$hint" hint && js "$v" v && js "${!d}" d
     printf '%s{"key":"%s","type":"%s","label":%s,"hint":%s,"value":%s,"default":%s%s}' "$sep" "$k" "$t" \
-      "$(js "$label")" "$(js "$hint")" "$(js "$v")" "$(js "${!d}")" "${cs:+,$cs}"
+      "$label" "$hint" "$v" "$d" "${cs:+,$cs}"
     sep=,
   done
   printf ']}\n'
@@ -180,18 +204,17 @@ keys() {
 
 # Splash state as JSONP for splash.html, written then renamed so it is never read half done. It carries the full URL
 # to navigate to; the splash only ever shows the host.
-STATUS=${TVLINK_STATUS:-/run/tvlink/status.js}
-CLAIM=${TVLINK_CLAIM:-/run/tvlink-console/claim} # the console's claim code, there until a password is set
+STATUS=/run/tvlink/status.js
+CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
 put_status() { # state [http code] [files json] [source]
-  local host=${BOARD_URL#*://} claim='' last=0 hs=null ssid psk at
+  local claim='' last=0 hs=null ssid psk at
   read -r claim 2>/dev/null <"$CLAIM"
   { read -r ssid && read -r psk && read -r at; } 2>/dev/null <"$HOTSPOT_STATE" &&
     hs="{\"ssid\":$(js "$ssid"),\"password\":$(js "$psk"),\"url\":$(js "$at")}"
   [ "$LAST_GOOD" != 1 ] || last=$(stat -c %Y "$LAST" 2>/dev/null) || last=0
-  host=${host%%[/?#]*} host=${host##*@}
   printf 'tvlink({"state":"%s","code":"%s","host":%s,"url":%s,"name":"%s","ip":"%s","version":"%s",' \
-    "$1" "${2:-}" "$(js "$host")" "$(js "$BOARD_URL")" "$(hostname)" "$(hostname -I 2>/dev/null | cut -d' ' -f1)" \
-    "$VERSION" >"$STATUS.tmp" &&
+    "$1" "${2:-}" "$(js "$(board_host)")" "$(js "$BOARD_URL")" "$(hostname)" \
+    "$(hostname -I 2>/dev/null | cut -d' ' -f1)" "$VERSION" >"$STATUS.tmp" &&
     printf '"files":[%s],"source":"%s","secs":%d,"fit":"%s","claim":"%s","last":%d,"corner":"%s","hotspot":%s})\n' \
       "${3:-}" "${4:-}" "$SLIDE_SECONDS" "${FIT//[^a-z]/}" "${claim//[^A-Z0-9-]/}" "$last" \
       "${OVERLAY_CORNER//[^a-z-]/}" "$hs" >>"$STATUS.tmp" &&
@@ -262,7 +285,7 @@ set_mode() {
   local out outs mode=$RESOLUTION rate='' sig=on heads
   [[ $mode != *@* ]] || { mode+=Hz && rate=${RESOLUTION#*@}; }
   command -v wlr-randr >/dev/null && heads=$(wlr-randr) || return 0
-  [ "$POWER_METHOD" != signal ] || [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" != off ] || sig=off
+  [ "$POWER_METHOD" != signal ] || ! signal_off || sig=off
   outs=$(awk '/^[^ ]/ {print $1}' <<<"$heads")
   for out in $outs; do
     if awk -v o="$out" '/^[^ ]/ {on = $1 == o} on && /Enabled: no/ {f = 1} END {exit !f}' <<<"$heads"; then
@@ -273,9 +296,10 @@ set_mode() {
       continue
     fi
     [ "$RESOLUTION" != auto ] || continue
-    # Already at this size and (rounded) rate: leave it, so a 59.94 Hz TV is not reset every pass.
-    wlr-randr | awk -v o="$out" -v m="${RESOLUTION%@*}" -v r="$rate" '/^[^ ]/ {on = $1 == o}
-      on && /current/ && $1 == m && (r == "" || int($3 + 0.5) == r) {f = 1} END {exit !f}' && continue
+    # Already at this size and (rounded) rate: leave it, so a 59.94 Hz TV is not reset every pass. From the read above:
+    # stale only right after --on, and the next pass catches that.
+    awk -v o="$out" -v m="${RESOLUTION%@*}" -v r="$rate" '/^[^ ]/ {on = $1 == o}
+      on && /current/ && $1 == m && (r == "" || int($3 + 0.5) == r) {f = 1} END {exit !f}' <<<"$heads" && continue
     if wlr-randr --output "$out" --mode "$mode"; then
       [ -z "${1:-}" ] || echo "Set $out back to $mode"
     elif [ -z "${1:-}" ]; then
@@ -306,6 +330,9 @@ cec_devs() {
   compgen -G '/dev/cec*' || { echo "No CEC adapter, skipping" >&2; return 1; }
 }
 
+# One CEC user at a time: a status query reconfigures the adapter and can make a send fail. Held until exit; root only.
+cec_lock() { { exec 8>>/run/tvlink-cec.lock; } 2>/dev/null && flock -w 30 8; }
+
 # One CEC message; true only when the TV took it. cec-ctl exits 0 either way, so read its report: a Sequence line
 # (sent) and no Tx or Rx error line under it.
 cec_send() { cec-ctl "$@" 2>&1 | awk '/Sequence:/ {s = 1} /^\t[TR]x/ {f = 1} END {exit !(s && !f)}'; }
@@ -315,6 +342,7 @@ cec_send() { cec-ctl "$@" 2>&1 | awk '/Sequence:/ {s = 1} /^\t[TR]x/ {f = 1} END
 tv_cec() {
   local devs dev pa
   devs=$(cec_devs) || return 0
+  cec_lock
   for dev in $devs; do
     cec-ctl -d "$dev" --playback >/dev/null 2>&1
     if [ "$1" = off ]; then
@@ -346,10 +374,11 @@ tv() {
 status() {
   local devs dev state
   if [ "$POWER_METHOD" = signal ]; then
-    [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" = off ] && echo off || echo on
+    if signal_off; then echo off; else echo on; fi
     return
   fi
   devs=$(cec_devs 2>/dev/null) || { echo unknown; return; }
+  cec_lock
   for dev in $devs; do
     cec-ctl -d "$dev" --playback >/dev/null 2>&1 || continue
     state=$(cec-ctl -d "$dev" --to 0 --give-device-power-status 2>/dev/null | awk '/pwr-state:/ {print $2; exit}')
@@ -529,8 +558,8 @@ overlay() {
 
 # Health on one screen, for remote support and the hardware checklist. Read-only; sudo adds the CEC and IR answers.
 doctor() {
-  local host=${BOARD_URL#*://} dev hp pend edids src files
-  host=${host%%[/?#]*} host=${host##*@}
+  local host dev hp pend edids src files
+  host=$(board_host)
   echo "tvlink $VERSION on $(hostname), $(uptime -p 2>/dev/null), IP $(hostname -I 2>/dev/null)"
   if [ -z "$BOARD_URL" ]; then echo "Board: none (SOURCE=$SOURCE)"
   elif board_up; then echo "Board: $host answers HTTP $code"
@@ -675,14 +704,10 @@ lastgood() {
   fi
 }
 
-# A boot file, only when it changes: beside, flush, rename, flush, so a cut mid-write never leaves one the Pi can't
-# boot from.
+# A boot file, only when it changes, written atomic: a cut mid-write never leaves one the Pi can't boot from.
 boot_write() { # file content
   [ "$2" != "$(cat "$1" 2>/dev/null)" ] || return 0
-  if ! printf '%s\n' "$2" >"$1.tmp" || ! sync "$1.tmp" || ! mv -f "$1.tmp" "$1" || ! sync -f "$1"; then
-    rm -f "$1.tmp"
-    die "Can't write $1"
-  fi
+  atomic "$1" printf '%s\n' "$2"
   echo "Reboot to apply: ${1##*/} changed"
 }
 
@@ -733,6 +758,7 @@ edid_ok() {
 edid() {
   local d c n=0
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink edid capture|clear"
+  write_lock
   case ${1:-} in
     capture)
       install -d -m 755 "$EDID" || die "Can't make $EDID"
@@ -790,7 +816,7 @@ screenshot() {
 # Update from a release tarball: download, check its sha256, unpack, then run its install.sh as a transient unit,
 # so a dropped remote shell can't stop it halfway. Follow it with journalctl -u tvlink-update.
 update() {
-  local url=${1:-} sum=${2:-} dir inst
+  local url=${1:-} sum=${2:-} dir inst commit
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink update URL SHA256"
   ! overlay_on || die "The read-only root is on, so an update would be gone at the next reboot: turn it off" \
     "(sudo tvlink overlay off), reboot, update, then turn it on and reboot"
@@ -803,7 +829,10 @@ update() {
   tar -xzf "$dir/release.tar.gz" -C "$dir" || die "Can't unpack the release"
   inst=$(find "$dir" -maxdepth 2 -name install.sh | head -n 1)
   [ -n "$inst" ] || die "No install.sh in the release"
-  systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" "$inst" >/dev/null ||
+  commit=$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", ""))' \
+    "$dir/release.tar.gz" 2>/dev/null) # as get.sh
+  systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" -E TVLINK_COMMIT="$commit" "$inst" \
+    >/dev/null ||
     die "Can't start the install (another update still running?)"
   trap - EXIT
   echo "Installing from $dir: journalctl -u tvlink-update -f"
@@ -823,7 +852,7 @@ logs() {
 
 # The unit console's claim code, shown on the splash until a password is set; reset goes back to claim mode.
 console() {
-  local f=/run/tvlink-console/claim pw=/var/lib/tvlink-console/password code=''
+  local f=$CLAIM pw=/var/lib/tvlink-console/password code=''
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink console ${1:-claim}"
   case ${1:-} in
     claim) ;;
@@ -859,10 +888,15 @@ board_switch() {
   esac
 }
 
+# One settings or boot file writer at a time (console tabs, the fleet, SSH): a lock on this script, which any user
+# can open, held until exit. Not in boot: tvlink set runs it as a child.
+write_lock() { { exec 9<"$0" && flock -w 300 9; } || die "Another tvlink set is running: try again"; }
+
 # Change settings in the conf (eg over a remote shell), then restart what uses them. --stdin: KEY=value lines from
 # stdin instead (the console's way), so secrets are never on a command line.
 set_conf() {
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink set KEY=value"
+  write_lock
   if [ "${1:-}" = --stdin ]; then
     [ $# = 1 ] || die "Usage: tvlink set --stdin, with KEY=value lines on stdin"
     local line lines=()
@@ -919,15 +953,12 @@ set_conf() {
   for kv in "$@"; do
     key=${kv%%=*} value=${kv#*=}
     if [ "$key" = TUNNEL_TOKEN ]; then tunnel=$value && continue; fi # not in the conf: below
-    # Write beside it, flush, rename, flush: a power cut leaves the old or the new conf (FAT has no journal, so
-    # in practice, not in theory). Values pass through ENVIRON, so backslashes stay literal.
+    # atomic: a power cut leaves the old or the new conf (FAT has no journal, so in practice, not in theory). Values
+    # pass through ENVIRON, so backslashes stay literal.
     # Keys match as read_conf reads them (spaces ignored), and every line for the key becomes one.
-    if ! k=$key v="$key='$value'" awk '{l = $0; sub(/=.*/, "", l); gsub(/[[:space:]]/, "", l)}
-      /=/ && l == ENVIRON["k"] {if (!f++) print ENVIRON["v"]; next} {print} END {if (!f) print ENVIRON["v"]}' \
-      "$CONF" >"$CONF.tmp" || ! sync "$CONF.tmp" || ! mv -f "$CONF.tmp" "$CONF" || ! sync -f "$CONF"; then
-      rm -f "$CONF.tmp"
-      die "Can't write $CONF"
-    fi
+    # shellcheck disable=SC2016 # awk's own $0
+    k=$key v="$key='$value'" atomic "$CONF" awk '{l = $0; sub(/=.*/, "", l); gsub(/[[:space:]]/, "", l)}
+      /=/ && l == ENVIRON["k"] {if (!f++) print ENVIRON["v"]; next} {print} END {if (!f) print ENVIRON["v"]}' "$CONF"
     if [[ $key == *_PSK && -n $value ]]; then echo "$key=(set)"; else echo "$key=$value"; fi
     case $key in
       # A new link alone, with the kiosk up: swapped in without a restart (board_switch)
@@ -995,7 +1026,7 @@ case $1 in
   boot) boot ;;
   reboot) # planned, so POWER_MODE=manual does not wake the TV after it; in 3 s, so the console can answer first
     [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink reboot"
-    touch /boot/firmware/.tvlink-planned-reboot
+    touch "$BOOT/.tvlink-planned-reboot"
     systemd-run --quiet --collect --on-active=3 /bin/systemctl reboot && echo "Rebooting in 3 s" ;;
   *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update URL SHA256|\
 set KEY=value...|console claim|reset|ir learn|test on|off|edid capture|clear|content sync|status|manifest DIR|\

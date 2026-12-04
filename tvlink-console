@@ -36,14 +36,14 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-CLI = os.environ.get("TVLINK_CLI", "/usr/local/bin/tvlink")
-SUDO = os.environ.get("TVLINK_SUDO", "/usr/bin/sudo")
+CLI = "/usr/local/bin/tvlink"
+SUDO = "/usr/bin/sudo"
 FLEET = sys.argv[1:2] == ["--fleet"]
 _mode = "fleet" if FLEET else "console"
-STATE = os.environ.get("TVLINK_CONSOLE_STATE", f"/var/lib/tvlink-{_mode}")  # password, tokens or units: ours only
-RUN = os.environ.get("TVLINK_CONSOLE_RUN", f"/run/tvlink-{_mode}")  # the claim code, read by the splash on a unit
-STATUS = os.environ.get("TVLINK_STATUS", "/run/tvlink/status.js")
-HOTSPOT = os.environ.get("TVLINK_HOTSPOT_STATE", "/run/tvlink-hotspot/state")  # name, password, address; while up
+STATE = f"/var/lib/tvlink-{_mode}"  # password, tokens or units: ours only
+RUN = f"/run/tvlink-{_mode}"  # the claim code, read by the splash on a unit
+STATUS = "/run/tvlink/status.js"
+HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
 PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")

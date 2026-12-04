@@ -36,15 +36,15 @@ import threading
 import time
 from datetime import datetime, time as dtime, timedelta
 
-CLI = os.environ.get("TVLINK_CLI", "/usr/local/bin/tvlink")
-STATUS = os.environ.get("TVLINK_STATUS", "/run/tvlink/status.js")
-SPLASH = os.environ.get("TVLINK_SPLASH", "file:///usr/share/tvlink/splash.html")
+CLI = "/usr/local/bin/tvlink"
+STATUS = "/run/tvlink/status.js"
+SPLASH = "file:///usr/share/tvlink/splash.html"
 REQUEST = os.path.join(os.path.dirname(STATUS), "request")  # one word from `tvlink identify|screenshot|reload`
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
 LAST = os.path.join(os.path.dirname(STATUS), "last.jpg")  # LAST_GOOD=1: the live page, root keeps it hourly
 UPTIME = os.environ.get("TVLINK_UPTIME", "/proc/uptime")  # as tvlink check reads it (the VM test stands one in)
-SIGNAL = os.environ.get("TVLINK_SIGNAL", "/run/tvlink-display")  # root's: off while POWER_METHOD=signal has it off
-SYNCED = os.environ.get("TVLINK_SYNCED", "/run/systemd/timesync/synchronized")  # timesyncd: NTP synced this boot
+SIGNAL = "/run/tvlink-display"  # root's: off while POWER_METHOD=signal has it off
+SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd: NTP synced this boot
 RTC = "/sys/class/rtc/rtc0/since_epoch"
 CLOCK_FLOOR = 1793491200  # 2026-11-01, as in tvlink-power
 TICK, PUSH, HEALTH, MODE = 1, 15, 30, 30  # seconds: event poll, badge refresh, page health check, HDMI mode check
