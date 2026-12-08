@@ -1,7 +1,8 @@
 # tvlink-console (the unit console) may run these tvlink commands as root, and nothing else. Installed by install.sh
 # as /etc/sudoers.d/tvlink-console after visudo checks it. Settings go on stdin (set --stdin), never as arguments: they
 # can be secrets. Not logged anyway, and no PAM session, which would log two lines per command. A * takes any
-# arguments: update, override and overlay check their own.
+# arguments: update, override and overlay check their own. update takes only commit archives from tvlink's GitHub
+# URL, but GitHub serves fork commits there too, and it runs their install.sh as root: as wide as an admin login.
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 Defaults:tvlink-console !log_allowed, !pam_session

@@ -30,7 +30,7 @@ and prints a new code. API tokens keep working.
 | Actions | Reload Page, Identify, Take Screenshot, TV On and TV Off (by the power method, which the page names), Reboot (asks first, on the page), and Override: Force On or Force Off for a length (or until the next TV On or TV Off) or until a time, and Clear Override ([overrides](configuration.md#overrides)); the read-only root's Turn On or Turn Off (asks first, on the page; takes a reboot) ([operations](operations.md#read-only-root-optional)) |
 | Logs | The last 200 lines of the kiosk, TV power and Wi-Fi network logs |
 | Wi-Fi | The `WIFI*` and `HOTSPOT*` settings, the networks the unit can see, and while the setup hotspot is up its name, password and address ([setup hotspot](configuration.md#setup-hotspot)) |
-| Update | `tvlink update` with an archive URL and its SHA-256 ([operations](operations.md#updates)) |
+| Update | `tvlink update` with a commit's archive URL (or the commit alone) and its SHA-256; the Status page then shows how the install went ([operations](operations.md#updates)) |
 | API Tokens | The API tokens; New Token makes one (shown once), Revoke removes one (asks first, on the page) |
 
 ![The Settings page: a form with one field per setting, each with its hint and default](images/console-settings.png)
@@ -45,7 +45,11 @@ keeps the current one, and Clear removes it.
   fixed list of `tvlink` commands in `/etc/sudoers.d/tvlink-console` (`status`, `doctor`, `on`, `off`, `identify`,
   `reload`, `screenshot`, `reboot`, `logs`, `set --stdin`, `update`, `override`, `overlay`). Settings go on stdin,
   never as arguments, since they can be secrets; arguments go to sudo as a list, never through a shell, and sudo does
-  not log them.
+  not log them. `update` runs a commit's install.sh as root, so it is the widest. It takes only a commit through this
+  repo's GitHub archive URL (not another site, a branch or a tag), but GitHub serves a commit pushed to any fork of
+  the repo through that same URL, and old commits too. A console login or API token can therefore run any code anyone
+  pushes to a fork as root on the unit: treat the password and tokens as root access to the unit, not as a
+  fenced-off role.
 - **Login.** One password per unit, stored as a PBKDF2-SHA256 hash (600,000 rounds) readable only by the console user.
   Sessions are in memory (a restart logs everyone out) and expire after 12 hours. The cookie is `HttpOnly` and
   `SameSite=Strict`, and `Secure` when the request came through an HTTPS tunnel or proxy (`Cf-Visitor` says
@@ -78,7 +82,7 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `POST /api/screenshot` | | Takes one, then answers as GET |
 | `GET /api/logs?part=kiosk` | | `{"kiosk": "..."}`; without `part`: kiosk, power and net |
 | `GET /api/wifi` | | `networks`: `ssid`, `signal` (%), `security` |
-| `POST /api/update` | `{"url": "https://...", "sha256": "..."}` | `ok` and `message` |
+| `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone | `ok` and `message` (the install started), or `400` |
 | `GET /api/tokens` | | `tokens`: `name`, `created` |
 | `POST /api/tokens` | `{"name": "fleet"}` | `name` and `token`, shown only this once |
 | `DELETE /api/tokens/NAME` | | `{"ok": true}`, or `404` |

@@ -31,6 +31,8 @@ SYNC=/var/lib/tvlink/content # synced content (CONTENT_URL): current links to th
 SYNC_STATE=/run/tvlink-content/state.json # the last sync's result, from tvlink-content
 LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy of the kiosk's
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
+LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
+LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
 BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 IDLE_MIN=15
 # shellcheck disable=SC2034
@@ -84,11 +86,14 @@ SPEC=${SPEC//$'\\\n'/} SPEC=${SPEC/|BRANDS /|$IR_BRANDS } # lines ending in \ go
 
 die() { echo "$*" >&2; exit 1; }
 
-# Write file from a command's output: beside, flush, rename, flush, so a power cut leaves the old file or the new one.
+# file.tmp over file: flush, rename, flush, so a power cut leaves the old file or the new one.
+settle() { sync "$1.tmp" && mv -f "$1.tmp" "$1" && sync -f "$1"; }
+
+# Write file from a command's output, beside then settled.
 atomic() { # file command...
   local f=$1
   shift
-  if ! "$@" >"$f.tmp" || ! sync "$f.tmp" || ! mv -f "$f.tmp" "$f" || ! sync -f "$f"; then
+  if ! "$@" >"$f.tmp" || ! settle "$f"; then
     rm -f "$f.tmp"
     die "Can't write $f"
   fi
@@ -331,7 +336,9 @@ cec_devs() {
 }
 
 # One CEC user at a time: a status query reconfigures the adapter and can make a send fail. Held until exit; root only.
-cec_lock() { { exec 8>>/run/tvlink-cec.lock; } 2>/dev/null && flock -w 30 8; }
+cec_lock() {
+  { lockfile /run/tvlink-cec.lock && exec 8>>/run/tvlink-cec.lock; } 2>/dev/null && flock -w 30 8
+}
 
 # One CEC message; true only when the TV took it. cec-ctl exits 0 either way, so read its report: a Sequence line
 # (sent) and no Tx or Rx error line under it.
@@ -473,7 +480,7 @@ ir() {
       timeout 30 ir-ctl -d "$dev" -r -1 --mode2 | awk '/^(pulse|space) [0-9]+$/' | sed '${/^space/d}' >"$f.tmp"
       [[ $(grep -c . "$f.tmp") -ge 16 && $(head -c 5 "$f.tmp") = pulse ]] ||
         { rm -f "$f.tmp"; die "Nothing usable received: try again, closer to the receiver"; }
-      mv -f "$f.tmp" "$f" || die "Can't write $f"
+      settle "$f" || die "Can't write $f"
       echo "Learned power $2: $(grep -c . "$f") pulses and spaces in $f. Use them: sudo tvlink set IR_CODES=learned"
       ! overlay_on || echo "The read-only root is on: learned codes are gone at the next reboot" ;;
     test) ir_send "$2" ;;
@@ -529,8 +536,9 @@ overlay() {
   case ${1:-status} in
     on | off)
       [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink overlay $1"
+      write_lock # raspi-config edits cmdline.txt
       command -v raspi-config >/dev/null || die "No raspi-config: the read-only root needs Raspberry Pi OS"
-      out=$(raspi-config nonint "$([ "$1" = on ] && echo enable || echo disable)_overlayfs" 2>&1) ||
+      out=$(raspi-config nonint "$([ "$1" = on ] && echo enable || echo disable)_overlayfs" 2>&1 9>&-) ||
         die "raspi-config can't turn it $1: $out"
       # enable_overlayfs installs overlayroot and carries on if it can't (eg offline): undo, rather than say on
       if [ "$1" = on ] && ! dpkg-query -W -f '${Status}' overlayroot 2>/dev/null | grep -q 'ok installed'; then
@@ -596,6 +604,7 @@ doctor() {
   echo "Tunnel: $(tunnel_state)"
   echo "Watchdog: $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null), read-only root $(overlay status \
     2>/dev/null)"
+  [ ! -s "$LAST_INSTALL" ] || echo "Last install: $(head -n 1 "$LAST_INSTALL")"
   echo "Versions: $(dpkg-query -W -f '${Package} ${Version}, ' cage chromium wlr-randr v4l-utils 2>/dev/null)"
 }
 
@@ -613,11 +622,12 @@ cloudflared_install() {
   local key=/usr/share/keyrings/cloudflare-main.gpg
   command -v cloudflared >/dev/null && return
   echo "Installing cloudflared from pkg.cloudflare.com"
-  curl -fsSL -m 60 -o "$key.tmp" https://pkg.cloudflare.com/cloudflare-main.gpg && mv -f "$key.tmp" "$key" &&
+  curl -fsSL --proto =https --proto-redir =https -m 60 -o "$key.tmp" https://pkg.cloudflare.com/cloudflare-main.gpg &&
+    settle "$key" &&
     echo "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" \
       >/etc/apt/sources.list.d/cloudflared.list &&
-    apt-get -q -o DPkg::Lock::Timeout=120 update >/dev/null &&
-    DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=120 install cloudflared >/dev/null
+    apt-get -q -o DPkg::Lock::Timeout=120 update >/dev/null 9>&- &&
+    DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=120 install cloudflared >/dev/null 9>&-
 }
 
 # Set the tunnel's token (written root only, beside then renamed) and (re)start the tunnel; blank: stop it for good.
@@ -628,10 +638,8 @@ tunnel_set() {
     return
   fi
   cloudflared_install || die "Can't install cloudflared: token not saved"
-  if ! install -d -m 755 "${TUNNEL%/*}" || ! (umask 077 && printf '%s\n' "$1" >"$TUNNEL.tmp") ||
-    ! mv -f "$TUNNEL.tmp" "$TUNNEL"; then
-    die "Can't write $TUNNEL"
-  fi
+  install -d -m 755 "${TUNNEL%/*}" || die "Can't make ${TUNNEL%/*}"
+  (umask 077 && atomic "$TUNNEL" printf '%s\n' "$1") || exit 1
   systemctl enable --quiet tvlink-tunnel || die "Can't enable tvlink-tunnel"
   systemctl restart tvlink-tunnel || die "Can't start tvlink-tunnel"
 }
@@ -696,7 +704,7 @@ lastgood() {
   install -d -m 755 "${LAST%/*}" || die "Can't make ${LAST%/*}"
   if runuser -u kiosk -- timeout 10 setsid -w head -c 8M -- "$src" >"$LAST.tmp" 2>/dev/null &&
     [ "$(od -An -tx1 -N3 "$LAST.tmp" | tr -d ' \n')" = ffd8ff ] && chmod 644 "$LAST.tmp" &&
-    touch -d "@$t" "$LAST.tmp" && mv -f "$LAST.tmp" "$LAST"; then
+    touch -d "@$t" "$LAST.tmp" && settle "$LAST"; then
     echo "Last good screen kept, from $(date -d "@$t" '+%F %H:%M')"
   else
     rm -f "$LAST.tmp"
@@ -718,6 +726,7 @@ IR_MARK='# tvlink: IR transmitter and receiver (POWER_METHOD=ir), rewritten by t
 boot() {
   local cmd ours f c edid='' cfg
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink boot"
+  write_lock
   [ -e "$BOOT/cmdline.txt.orig" ] || cp "$BOOT/cmdline.txt" "$BOOT/cmdline.txt.orig" || die "Can't copy cmdline.txt"
   ours='^(video=HDMI-A-[0-9]+:.*|consoleblank=.*|quiet|loglevel=.*|logo\.nologo|vt\.global_cursor_default=.*|'
   ours+='vc4\.force_hotplug=.*|drm\.edid_firmware=.*)$'
@@ -766,7 +775,7 @@ edid() {
         [ "$(cat "$d/status" 2>/dev/null)" = connected ] || continue
         c=${d##*/} && c=${c#card*-}
         cat "$d/edid" >"$EDID/tvlink-$c.bin.tmp" 2>/dev/null
-        if edid_ok "$EDID/tvlink-$c.bin.tmp" && mv -f "$EDID/tvlink-$c.bin.tmp" "$EDID/tvlink-$c.bin"; then
+        if edid_ok "$EDID/tvlink-$c.bin.tmp" && settle "$EDID/tvlink-$c.bin"; then
           echo "$c: EDID saved to $EDID/tvlink-$c.bin" && n=$((n + 1))
         else
           rm -f "$EDID/tvlink-$c.bin.tmp"
@@ -813,29 +822,43 @@ screenshot() {
   die "No screenshot after 30 s: see journalctl -t tvlink"
 }
 
-# Update from a release tarball: download, check its sha256, unpack, then run its install.sh as a transient unit,
-# so a dropped remote shell can't stop it halfway. Follow it with journalctl -u tvlink-update.
+# Update to a commit of tvlink: its archive from GitHub (or TVLINK_ARCHIVE, set from a root shell only), https all the
+# way, checked against the SHA-256 given and the commit the archive names, unpacked whole as get.sh does, then its
+# install.sh run as a transient unit, so a dropped remote shell can't stop it halfway. The console can't name another
+# host, but GitHub serves a commit pushed to any fork through this repo's URLs too, so this runs anyone's code as
+# root. install.sh keeps the version it replaces and puts it back if the install fails; tvlink doctor shows how it
+# went.
 update() {
-  local url=${1:-} sum=${2:-} dir inst commit
-  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink update URL SHA256"
+  local url=${1:-} sum=${2:-} archive=${TVLINK_ARCHIVE:-https://github.com/seslhq/tvlink/archive} ref dir commit
+  local usage="Usage: sudo tvlink update COMMIT|$archive/COMMIT.tar.gz SHA256"
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink update COMMIT SHA256"
   ! overlay_on || die "The read-only root is on, so an update would be gone at the next reboot: turn it off" \
     "(sudo tvlink overlay off), reboot, update, then turn it on and reboot"
-  [[ $url =~ ^https:// && $sum =~ ^[0-9a-f]{64}$ ]] || die "Usage: sudo tvlink update https://.../tvlink.tar.gz SHA256"
+  [[ $archive =~ ^https://[^[:space:]]+[^/]$ ]] || die "TVLINK_ARCHIVE must be an https link"
+  [[ $url =~ ^[0-9a-f]{7,40}$ ]] && url=$archive/$url.tar.gz # a commit alone
+  ref=${url#"$archive/"} && ref=${ref%.tar.gz}
+  [[ $url == "$archive/$ref.tar.gz" && $ref =~ ^[0-9a-f]{7,40}$ ]] ||
+    die "Not a commit of tvlink: $url (only $archive/COMMIT.tar.gz)"
+  [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "$usage"
+  ! installing || die "An install or settings change is running: try again when it is done"
   dir=$(mktemp -d /var/tmp/tvlink-update.XXXXXX) || die "Can't make a working folder"
   # shellcheck disable=SC2064 # expand now: dir is local and may be gone when the trap runs
-  trap "rm -rf '$dir'" EXIT # gone on any failure; the install unit removes it after a good run
-  curl -fsSL -m 300 -o "$dir/release.tar.gz" "$url" || die "Download failed: $url"
+  trap "rm -rf '$dir'" EXIT # gone on any failure; the install unit removes it after a run
+  curl -fsSL --proto =https --proto-redir =https -m 300 -o "$dir/release.tar.gz" "$url" || die "Download failed: $url"
   echo "$sum  $dir/release.tar.gz" | sha256sum -c --quiet || die "Checksum does not match: nothing installed"
-  tar -xzf "$dir/release.tar.gz" -C "$dir" || die "Can't unpack the release"
-  inst=$(find "$dir" -maxdepth 2 -name install.sh | head -n 1)
-  [ -n "$inst" ] || die "No install.sh in the release"
+  # The commit, from the pax header GitHub's archives carry: the one asked for (a mirror's may have none)
   commit=$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", ""))' \
-    "$dir/release.tar.gz" 2>/dev/null) # as get.sh
-  systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" -E TVLINK_COMMIT="$commit" "$inst" \
-    >/dev/null ||
+    "$dir/release.tar.gz" 2>/dev/null) || commit=''
+  [[ -z $commit || $commit == "$ref"* ]] || die "The archive is of commit $commit, not $ref: nothing installed"
+  { mkdir "$dir/src" && tar -xzf "$dir/release.tar.gz" -C "$dir/src" --strip-components=1 --no-same-owner; } ||
+    die "Can't unpack the release"
+  [ -x "$dir/src/install.sh" ] || die "No install.sh in the release"
+  systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" -E DEBIAN_FRONTEND=noninteractive \
+    -E TVLINK_COMMIT="$commit" "$dir/src/install.sh" >/dev/null ||
     die "Can't start the install (another update still running?)"
   trap - EXIT
-  echo "Installing from $dir: journalctl -u tvlink-update -f"
+  echo "Installing ${commit:-$ref}: the console restarts when it is done, and tvlink doctor (the Status page) says" \
+    "how it went. To follow it: journalctl -u tvlink-update -f"
 }
 
 # Recent log lines of a part, for the console.
@@ -888,9 +911,26 @@ board_switch() {
   esac
 }
 
-# One settings or boot file writer at a time (console tabs, the fleet, SSH): a lock on this script, which any user
-# can open, held until exit. Not in boot: tvlink set runs it as a child.
-write_lock() { { exec 9<"$0" && flock -w 300 9; } || die "Another tvlink set is running: try again"; }
+# Make a lock file only root can open: flock works on a read-only fd, so anyone who could read it could hold it (and
+# so stop reboots and updates). chmod mends one an older version made readable by all.
+lockfile() { (umask 077 && : >>"$1") && chmod 600 "$1"; }
+
+# One writer of the settings, boot files and installed files at a time (console tabs, the fleet, SSH, install.sh): a
+# lock on a file no install replaces, held until exit. Children (tvlink set runs tvlink boot) inherit it.
+write_lock() {
+  [ -z "${TVLINK_LOCKED:-}" ] || return 0
+  { lockfile "$LOCK" && exec 9>>"$LOCK" && flock -w 300 9; } 2>/dev/null ||
+    die "Another tvlink set or an install is running: try again"
+  export TVLINK_LOCKED=1
+}
+
+# Whether an install is running: install.sh holds the lock throughout, and tvlink update starts it as tvlink-update.
+installing() {
+  case $(systemctl is-active tvlink-update.service 2>/dev/null) in active | activating | reloading) return 0 ;; esac
+  [ -e "$LOCK" ] || return 1 # nobody holds it; flock would make it, readable by all
+  flock -n -E 75 "$LOCK" true 2>/dev/null
+  [ $? = 75 ]
+}
 
 # Change settings in the conf (eg over a remote shell), then restart what uses them. --stdin: KEY=value lines from
 # stdin instead (the console's way), so secrets are never on a command line.
@@ -989,11 +1029,13 @@ set_conf() {
 }
 
 case $1 in
-  check) # Nightly reboot gate: never in the first hour after boot (eg a timer fired by a clock jump). While a
-    # configured board is unreachable, skip for up to a week, so an outage keeps the last good board on screen.
+  check) # Nightly reboot gate: never in the first hour after boot (eg a timer fired by a clock jump), nor during an
+    # upgrade or install. While a configured board is unreachable, skip for up to a week, so an outage keeps the last
+    # good board on screen.
     read -r up _ <"${TVLINK_UPTIME:-/proc/uptime}"
     ((${up%.*} > 3600)) || exit 1
     [ "$(systemctl is-active apt-daily-upgrade.service 2>/dev/null)" != activating ] || exit 1 # upgrade running
+    ! installing || { echo "An install or settings change is running: no reboot tonight"; exit 1; }
     [ "$SOURCE" = folder ] || [ -z "$BOARD_URL" ] || ((${up%.*} > 604800)) || board_up ;;
   kiosk) kiosk ;;
   browser) browser ;;
@@ -1026,9 +1068,11 @@ case $1 in
   boot) boot ;;
   reboot) # planned, so POWER_MODE=manual does not wake the TV after it; in 3 s, so the console can answer first
     [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink reboot"
+    ! installing || die "An install or settings change is running: reboot once it is done" \
+      "(journalctl -u tvlink-update -f)"
     touch "$BOOT/.tvlink-planned-reboot"
     systemd-run --quiet --collect --on-active=3 /bin/systemctl reboot && echo "Rebooting in 3 s" ;;
-  *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update URL SHA256|\
+  *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update COMMIT SHA256|\
 set KEY=value...|console claim|reset|ir learn|test on|off|edid capture|clear|content sync|status|manifest DIR|\
 override [on|off [DURATION|until HH:MM]|clear]|overlay on|off|status" ;;
 esac

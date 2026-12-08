@@ -118,6 +118,11 @@ def write_file(path, text, mode=0o600):
         os.fsync(f.fileno())
     os.chmod(tmp, mode)  # whatever the umask
     os.replace(tmp, path)
+    fd = os.open(os.path.dirname(path) or ".", os.O_RDONLY)  # the rename too: a new file is not lost
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class Tokens:
@@ -1261,10 +1266,12 @@ class Handler(BaseHTTPRequestHandler):
         flash, bad = self.take_flash()
         csrf = csrf_input(self.sess)
         body = (f'<p>Installed: tvlink {e(self.unit.schema().get("version") or "")}. Install a commit of main by its '
-                f'archive URL and SHA-256; a wrong checksum installs nothing.</p><form method="post" '
+                f'archive URL (or the commit alone) and SHA-256; a wrong checksum installs nothing. It runs as root, '
+                f'and GitHub serves fork commits through the same URL: check the commit is on main. The console '
+                f'restarts once it is installed; the Status page then shows how it went.</p><form method="post" '
                 f'action="{self.base}/update" '
                 f'class="card">{csrf}<div class="field"><label for="url">Archive URL</label><input id="url" '
-                f'name="url" inputmode="url" placeholder="https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz" '
+                f'name="url" placeholder="https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz" '
                 f'required></div><div class="field"><label for="sha256">SHA-256</label><input id="sha256" '
                 f'name="sha256" autocomplete="off" pattern="[0-9a-fA-F]{{64}}" required><p class="hint">On your '
                 f'computer: <code>curl -sL URL | shasum -a 256</code></p></div><button>Install</button></form>')

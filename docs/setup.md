@@ -34,8 +34,9 @@ Image every unit fresh; never clone a configured card (clones share SSH host key
    ```
 
    It downloads `main` from GitHub over HTTPS into a temporary folder, unpacks it whole, runs its `install.sh` and
-   cleans up. `... | sudo bash -s -- <commit>` installs a commit (or a branch or tag) instead. Anything but Raspberry
-   Pi OS or Debian Trixie on arm64 is refused unless given `--force`. Or install from a clone on your computer:
+   cleans up. `... | sudo bash -s -- <commit>` installs a commit (or a branch or tag, eg `feature/x`) instead.
+   Anything but Raspberry Pi OS or Debian Trixie on arm64 is refused unless given `--force`. Or install from a clone
+   on your computer:
 
    ```bash
    git clone https://github.com/seslhq/tvlink

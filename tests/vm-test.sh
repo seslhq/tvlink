@@ -432,8 +432,8 @@ check "... and sudo did not log the command" quiet test "$(journalctl -q --since
 dollars='$$x${X}'
 out=$(runuser -u tvlink-console -- sudo -n /usr/local/bin/tvlink update "https://127.0.0.1:9/$dollars" \
   "$(printf %064d 0)" 2>&1)
-check "console's tvlink: arguments as given, \$ and all" grep -qF "Download failed: https://127.0.0.1:9/$dollars" \
-  <<<"$out"
+check "console's tvlink: arguments as given, \$ and all, and only tvlink's archives" \
+  grep -qF "Not a commit of tvlink: https://127.0.0.1:9/$dollars" <<<"$out"
 printf 'WIFI2_PSK=pa%s\n' "$dollars" | runuser -u tvlink-console -- sudo -n /usr/local/bin/tvlink set --stdin >/dev/null
 check "... and settings on stdin saved as given" grep -qxF "WIFI2_PSK='pa$dollars'" /boot/firmware/tvlink.conf
 vpsk=" vm \\psk\$\$ $RANDOM" # spaces, a backslash, dollars

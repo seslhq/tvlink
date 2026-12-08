@@ -31,11 +31,11 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink-content` (`tvlink-content.service`) | root, no capabilities | Optional: syncs the files `CONTENT_URL`'s manifest lists to `/var/lib/tvlink/content` |
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
-| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30 |
+| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs |
 | `tvlink boot` | root | Writes `cmdline.txt` and `config.txt` from the settings; run by install.sh, `tvlink set` and `tvlink edid` |
-| `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive, checks its SHA-256 and runs its install.sh |
+| `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
 | `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |
-| `install.sh` | root | Installs or updates everything; safe to rerun |
+| `install.sh` | root | Installs or updates everything, under the shared lock; whole files only, and the previous version back if it fails; safe to rerun |
 | `get.sh` | root | The one-line installer: downloads an archive of the repo over HTTPS, unpacks it whole, runs its install.sh |
 
 One prober feeds everyone: the splash reads `status.js` as JSONP from `file://`, and the agent reads the same file for
@@ -146,8 +146,23 @@ badge state in over the DevTools pipe instead.
   the repo over HTTPS only (redirects included) and runs its install.sh; the same line updates it. The script is one
   function called on its last line, so a download cut short runs nothing; the archive is unpacked whole into a
   root-only temporary folder before anything is installed, and install.sh is safe to rerun. HTTPS from GitHub is the
-  trust, as for `git clone`; `tvlink update` takes a SHA-256 where every unit must get the same bytes. The VM test
-  points it at its own https server through `TVLINK_ARCHIVE`, which takes https links only.
+  trust, as for `git clone`; `tvlink update` takes a SHA-256 where every unit must get the same bytes. Nothing signs
+  the code: a signing key and a release process to guard it are more than a project with no releases runs, so a
+  compromised repository or maintainer account reaches every unit updated after it ([operations](operations.md#updates)
+  says what to check). The VM test points it at its own https server through `TVLINK_ARCHIVE`, which takes https links
+  only; for `tvlink update` it can only be set from a root shell, never by the console. Fixing the URL does not fix
+  the code: GitHub serves a commit pushed to any fork through the repo's own archive URL, and telling a commit of the
+  repo's branches from a fork's needs GitHub's API (60 requests an hour per address, too few for a fleet behind one
+  NAT), so `tvlink update` runs whatever commit it is given.
+- **Installs land whole, one at a time, with the old version kept.** install.sh writes each file beside its target,
+  flushes, then renames it over (a power cut within the card's writeback window must not leave an empty program and
+  a black screen), and flushes again before restarting anything. It copies the installed files to
+  `/var/lib/tvlink/prev` first and puts them back if a step fails or the console does not stay up: the console is the
+  way back in, so a release that breaks it must not stay. One lock, `/run/tvlink.lock` (a file no install replaces,
+  root's alone since any user who can open it can hold it), serializes install.sh, `tvlink set`, `tvlink boot`,
+  `tvlink edid` and `tvlink overlay`; the nightly reboot and `tvlink reboot` wait while it is held or `tvlink-update`
+  runs. Not a versioned folder and a symlink: the programs
+  call each other by path, and a rename per file gives the same guarantee for far less.
 - **Staged updates.** unattended-upgrades for Debian and the Raspberry Pi repo at 02:30: canary units nightly, the
   rest weekly on `UPDATE_DAY`, so a bad package can be held before it reaches everyone.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
@@ -178,14 +193,17 @@ badge state in over the DevTools pipe instead.
 - **Privilege model.** The console runs as `tvlink-console` in a systemd sandbox (read-only system, private `/tmp`, no
   home directories, other users' processes hidden). Root is reachable only through `/etc/sudoers.d/tvlink-console`: an
   exact list of `/usr/local/bin/tvlink` subcommands, with `set --stdin` only, and wildcards only after `update`,
-  `override` and `overlay`, which check every argument themselves. sudo is setuid, so the unit can't use
-  `NoNewPrivileges` or the settings that imply it. A process started by sudo inherits the sandbox, so `tvlink` reruns
-  itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo starts it for the console: its
-  commands then run as from a root shell. sudo does not log these commands. Secrets stay off command lines, which any
-  local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager each Wi-Fi
-  profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a root-only file.
-  Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human output; the
-  settings form is built from `tvlink keys --json`, so a new key shows up by itself.
+  `override` and `overlay`, which check every argument themselves. `update` takes only a commit through this repo's
+  archive URL, but GitHub serves fork commits there too, and it runs their install.sh as root: console access, or a
+  console bug that can call `sudo tvlink update`, is root on the unit. The sudo list narrows the other commands, not
+  that one. sudo is
+  setuid, so the unit can't use `NoNewPrivileges` or the settings that imply it. A process started by sudo inherits the
+  sandbox, so `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo
+  starts it for the console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay
+  off command lines, which any local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives
+  NetworkManager each Wi-Fi profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to
+  nmcli in a root-only file. Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from
+  parsing human output; the settings form is built from `tvlink keys --json`, so a new key shows up by itself.
   tvlink-power, tvlink-net and tvlink-hotspot run as root with no sandbox by design: cec-ctl, ir-ctl, nmcli and the
   kiosk's Wayland socket (`/run/user`) need it. `tvlink` has no `set -e`: its loops outlive a failed command.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
