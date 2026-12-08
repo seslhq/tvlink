@@ -17,11 +17,18 @@ trap 'command rm -rf "$t"' EXIT
 # Stand-ins: root as far as tvlink asks, no services to restart, and no flush (macOS sync takes no file).
 mkdir "$t/bin" "$t/edid"
 printf '#!/bin/sh\necho 0\n' >"$t/bin/id"
-printf '#!/bin/sh\nexit 0\n' >"$t/bin/systemctl"
-cp "$t/bin/systemctl" "$t/bin/sync"
-command -v flock >/dev/null || cp "$t/bin/systemctl" "$t/bin/flock" # macOS: no lock, so no race check below
+printf '#!/bin/sh\nexit 0\n' >"$t/bin/sync"
+command -v flock >/dev/null || cp "$t/bin/sync" "$t/bin/flock" # macOS: no lock, so no lock checks below
+# systemctl is-active says $TL_ACTIVE; systemd-run and curl note their arguments, and curl "downloads" $TL_FILE.
+# shellcheck disable=SC2016 # the stubs' own $
+printf '#!/bin/sh\n[ "$1" != is-active ] || echo "$TL_ACTIVE"\n' >"$t/bin/systemctl"
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/run.args"\n' "$t" >"$t/bin/systemd-run"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/curl.args"\n[ -n "$TL_FILE" ] || exit 22
+while [ $# -gt 1 ]; do [ "$1" != -o ] || exec cp "$TL_FILE" "$2"; shift; done\n' "$t" >"$t/bin/curl"
 chmod 755 "$t"/bin/*
-export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid
+export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
+export TL_FILE=''
 tl() { "$PWD/tvlink" "$@" 2>&1; }
 setting() { grep -qxF "$1" <<<"$(tl show)"; }
 
@@ -78,6 +85,67 @@ if [ ! -e "$t/bin/flock" ]; then
   check "two sets at once both saved" setting SLIDE_SECONDS=23
   check "... the other too" setting TV_ON=03:00
 fi
+check "the lock is root's alone (any reader could hold it)" test "$(stat -c %a "$TVLINK_LOCK")" = 600
+chmod 644 "$TVLINK_LOCK" && tl set IDLE_MIN=8 >/dev/null
+check "... one made readable by all is mended" test "$(stat -c %a "$TVLINK_LOCK")" = 600
+
+echo "== Update and get.sh"
+# A GitHub-style archive: one top folder, the commit in the pax comment, files owned by someone else
+c1=$(printf 'c%.0s' {1..40}) c2=$(printf 'd%.0s' {1..40})
+mkdir "$t/src"
+# shellcheck disable=SC2016 # the install's own $
+printf '#!/bin/sh\necho "installed $TVLINK_COMMIT"\n' >"$t/src/install.sh" && chmod 755 "$t/src/install.sh"
+python3 -I -c 'import sys, tarfile
+t = tarfile.open(sys.argv[1], "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sys.argv[3]})
+t.add(sys.argv[2], "tvlink-x", filter=lambda i: setattr(i, "uid", 4321) or i); t.close()' "$t/a.tar.gz" "$t/src" "$c1"
+sum=$(sha256sum "$t/a.tar.gz" | cut -d' ' -f1)
+gh=https://github.com/seslhq/tvlink/archive
+out=$(tl update https://example.com/x.tar.gz "$sum"); check "update: another source refused" says 'Not a commit of'
+out=$(tl update "$gh/main.tar.gz" "$sum"); check "... a branch refused" says 'Not a commit of tvlink'
+out=$(tl update "$gh/$c1.tar.gz?x" "$sum"); check "... anything after the commit refused" says 'Not a commit of tvlink'
+out=$(tl update "$c1" nope); check "... a bad checksum refused" says 'Usage'
+out=$(TL_FILE=$t/a.tar.gz tl update "$c1" "$(printf %064d 0)"); check "... a wrong checksum installs nothing" \
+  says 'Checksum does not match'
+check "... https all the way" grep -qx -- --proto-redir "$t/curl.args"
+out=$(TL_FILE=$t/a.tar.gz tl update "$c2" "$sum"); check "... another commit's archive refused" says 'not dddd'
+rm -f "$t/run.args"
+out=$(TL_FILE=$t/a.tar.gz tl update "$gh/$c1.tar.gz" "$sum"); check "... a commit installs" says "Installing $c1"
+check "... from the archive's own URL" grep -qx "$gh/$c1.tar.gz" "$t/curl.args"
+inst=$(grep -x '/var/tmp/tvlink-update\..*/src/install.sh' "$t/run.args")
+check "... its install.sh, unpacked whole" test -x "$inst"
+check "... owned by us, not the archive's owner" test "$(stat -c %u "$inst")" = "$(/usr/bin/id -u)"
+check "... with the commit" grep -qx "TVLINK_COMMIT=$c1" "$t/run.args"
+check "... noninteractive" grep -qx DEBIAN_FRONTEND=noninteractive "$t/run.args"
+[ -z "$inst" ] || command rm -rf "${inst%/src/install.sh}"
+out=$(TL_ACTIVE=active tl update "$c1" "$sum"); check "... not while tvlink-update runs" says 'install or settings'
+printf '7200 0\n' >"$t/uptime"
+gate() { TL_ACTIVE=${1:-} TVLINK_UPTIME=$t/uptime "$PWD/tvlink" check >/dev/null 2>&1; } # [is-active says]
+check "nightly reboot: due" gate
+check "... not while tvlink-update runs" no gate activating
+mv "$TVLINK_LOCK" "$t/lock.was" && gate
+check "... checking makes no lock (it would be readable by all)" test ! -e "$TVLINK_LOCK"
+mv "$t/lock.was" "$TVLINK_LOCK"
+rm -f "$t/run.args"
+out=$(TL_ACTIVE=active tl reboot); check "tvlink reboot: not while tvlink-update runs" says 'install or settings'
+check "... no reboot" test ! -e "$t/run.args"
+if [ ! -e "$t/bin/flock" ]; then
+  flock "$TVLINK_LOCK" sleep 3 &
+  sleep 1
+  check "nightly reboot: not while install.sh holds the lock" no gate
+  out=$(tl reboot); check "tvlink reboot: not while it does" says 'install or settings change'
+  out=$(tl update "$c1" "$sum"); check "tvlink update: not while it does" says 'install or settings change'
+  tl set IDLE_MIN=9 >/dev/null
+  check "tvlink set waits for it, then saves" setting IDLE_MIN=9
+  wait
+fi
+get() { "$PWD/get.sh" "$@" 2>&1; }
+out=$(get --force feature/x-1.2)
+check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"
+check "... https all the way" grep -qx -- --proto-redir "$t/curl.args"
+for r in 'a/../b' 'a//b' 'a/.b' 'a/' 'a/-b' 'a b'; do
+  out=$(get --force "$r"); check "... $r refused" says 'Not a commit'
+done
+out=$(TL_FILE=$t/a.tar.gz get --force "$c1"); check "... a commit installs, with its commit" says "^installed $c1$"
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo "All passed"

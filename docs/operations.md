@@ -23,8 +23,8 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page |
-| `sudo tvlink update URL SHA256` | Installs a commit of `main` (below) |
-| `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it) |
+| `sudo tvlink update URL SHA256` | Installs a commit of `main` by its archive URL or the commit alone (below) |
+| `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it); refused while an install runs |
 | `sudo tvlink console claim`, `sudo tvlink console reset` | The console's claim code; back to claim mode after a lost password |
 | `sudo tvlink overlay on\|off`, `tvlink overlay status` | The read-only root, from the next boot (below) |
 | `tvlink tunnel` | The tunnel: `off`, `connected` or `not connected` |
@@ -64,18 +64,48 @@ the unit, or a new copy of the folder and its install.sh. Either restarts the se
 curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
 ```
 
-From the console's Update page or a remote shell, install a commit of `main` by its archive URL and SHA-256, so every
-unit gets exactly the same code (get the hash on your computer with `curl -sL <url> | shasum -a 256`):
+From the console's Update page or a remote shell, install a commit of `main` by its archive URL (or the commit
+alone) and SHA-256, so every unit gets exactly the same code (get the hash on your computer with
+`curl -sL <url> | shasum -a 256`):
 
 ```bash
 sudo tvlink update https://github.com/seslhq/tvlink/archive/<commit>.tar.gz <sha256>
 ```
 
-It refuses a wrong checksum, then runs that commit's install.sh as its own unit, so a dropped session can't stop it
-halfway: `journalctl -u tvlink-update -f`.
+It takes only a commit (7 to 40 hex digits; not a branch, a tag or another site) through this repo's GitHub archive
+URL, over HTTPS redirects included, and refuses a wrong checksum or an archive of another commit than the one named.
+It then unpacks the archive whole, as get.sh does, and runs its install.sh as its own unit, so a dropped session
+can't stop it halfway: `journalctl -u tvlink-update -f`. Another host (a mirror) works from a root shell only:
+`sudo TVLINK_ARCHIVE=https://<host>/<path>/archive tvlink update <commit> <sha256>`; the console can't name one.
+The URL does not limit the code, though: GitHub serves a commit pushed to any fork of tvlink through this repo's
+archive URL too, so whoever can run `tvlink update` (a console login or token included) can run any code as root.
+
+Either way the install is safe to cut short:
+
+- **One at a time.** install.sh holds a lock (`/run/tvlink.lock`) from start to end; `tvlink set`, `tvlink boot`,
+  `tvlink edid` and `tvlink overlay on|off` take the same one, so a settings change waits for an install and the
+  other way round. While an install runs, the nightly reboot skips that night, `tvlink reboot` (and the console's
+  Reboot) refuses, and a second `tvlink update` refuses. Only root can open the lock (mode 600), so another user
+  (the kiosk, say) cannot hold it to stop reboots and updates.
+- **Whole files.** Each program, unit, the sudoers file, the udev rule and the splash go in beside the old one, are
+  flushed to the card, then renamed over it, and everything is flushed again before a service restarts: a power cut
+  leaves the old file or the new one, never an empty one.
+- **The previous version kept.** install.sh first copies the installed files to `/var/lib/tvlink/prev`. If anything
+  after that fails, or the console does not come up and stay up, it puts them back and restarts the services on the
+  old version. To go back after an install that worked, install the earlier commit the same way.
+- **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
+  whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 0.1.0+66cd5b5`). The console restarts
+  at the end of a good install, so its Update page only says the install started.
 
 Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) names the commit, eg
 `0.1.0+66cd5b5`; install.sh run from a clone or copied folder shows `0.1.0` alone.
+
+What you trust: the code comes from GitHub over HTTPS, and nothing signs it. Whoever controls this repository, a
+maintainer's account or GitHub itself could ship code that runs as root on every unit installed or updated after
+that. The SHA-256 makes every unit get the same bytes, not good ones: check the commit (read its diff, or wait for CI)
+before you roll it out, and update by commit rather than `main` for a fleet. Check too that the commit is on `main`:
+GitHub shows a commit pushed to a fork under this repository's URL as well, with a note that it does not belong to any
+branch of it.
 
 ## Troubleshooting
 

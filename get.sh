@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install or update tvlink from GitHub in one line: main, or a commit, branch or tag of the repo.
+# Install or update tvlink from GitHub in one line: main, or a commit, branch (eg feature/x) or tag of the repo.
 #   curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash -s -- [--force] [COMMIT]
 # Downloads the archive over https into a root-only temp dir, unpacks it whole, then runs its install.sh; the temp
@@ -19,7 +19,9 @@ main() {
     esac
   done
   [ "$(id -u)" = 0 ] || die "Run as root: curl -fsSL .../get.sh | sudo bash"
-  [[ $ref =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Not a commit, branch or tag: $ref"
+  # Names as git allows them, a slash between parts (feature/x); no part starts with . or -, and no ..
+  [[ $ref =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ && $ref != *..* ]] ||
+    die "Not a commit, branch or tag: $ref"
   [[ $archive =~ ^https:// ]] || die "TVLINK_ARCHIVE must be an https link" # the test's stand-in, https too
   # shellcheck disable=SC1091
   [ ! -r /etc/os-release ] || { . /etc/os-release; id=${ID:-} code=${VERSION_CODENAME:-}; }

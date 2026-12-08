@@ -49,7 +49,7 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 ![The fleet overview: each unit's screen, badge, TV state, last seen and version](docs/images/fleet-overview.png)
 
 **Reliability**
-- Nightly reboot (skipped while the page is down), hardware watchdog, staged security updates.
+- Nightly reboot (skipped while the page is down or an install runs), hardware watchdog, staged security updates.
 - A boxed-in kiosk user, no browser writes to the card, and optionally a read-only root.
 
 ## How it works

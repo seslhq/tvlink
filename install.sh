@@ -10,12 +10,75 @@ set -euo pipefail
 cd "$(dirname "$0")"
 BOOT=/boot/firmware
 CONF=$BOOT/tvlink.conf
+PREV=/var/lib/tvlink/prev           # the installed files this install replaces, put back if it fails
+RESULT=/var/lib/tvlink/last-install # how the last install went, for tvlink doctor
+# One install, tvlink set or boot file writer at a time: tvlink's lock, held until exit (the nightly reboot and tvlink
+# reboot wait for it), and already held for the tvlink commands below. apt and its daemons don't get it (9>&-).
+# Root's alone (0600): flock works on a read-only fd, so any user who could open it could hold it.
+(umask 077 && : >>/run/tvlink.lock) && chmod 600 /run/tvlink.lock
+exec 9>>/run/tvlink.lock
+flock -w 600 9 || { echo "Another install or tvlink set is running: try again" >&2; exit 1; }
+export TVLINK_LOCKED=1
+
+# Each file goes in beside its target (a name sudo, systemd and udev skip), is flushed, then renamed over it: a power
+# cut leaves the old file or the new one, never an empty one. Mode, file here, target; three at a time.
+put=(440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
+  644 90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules 644 splash.html /usr/share/tvlink/splash.html)
+for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot; do
+  put+=(755 "$f" "/usr/local/bin/$f")
+done
+for f in tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
+  tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
+  tvlink-lastgood.timer tvlink-hotspot.service; do
+  put+=(644 "$f" "/etc/systemd/system/$f")
+done
+targets=() added=() placed=0
+for ((i = 2; i < ${#put[@]}; i += 3)); do targets+=("${put[i]}"); done
+version() { /usr/local/bin/tvlink show 2>/dev/null | sed -n 's/^VERSION=//p'; }
+result() { # line: when and how it went, for tvlink doctor
+  printf '%s %s\n' "$(date '+%F %H:%M')" "$1" >"$RESULT.tmp" && sync "$RESULT.tmp" && mv -f "$RESULT.tmp" "$RESULT"
+}
+# An update takes effect now; a first install starts at the next boot, except the console, so it can be claimed now.
+restart() {
+  systemctl try-restart tvlink.service tvlink-power.service tvlink-net.service tvlink-tunnel.service \
+    tvlink-content.service tvlink-hotspot.service
+  systemctl restart tvlink-console.service
+}
+# On a failure once files are replaced, the ones kept in $PREV go back (and files new to this install go), so a unit is
+# never left with half of each version; the services restart on the old one.
+finish() {
+  local rc=$?
+  set +e
+  trap - EXIT
+  rm -f "${targets[@]/%/.tvlink-new}"
+  if [ "$rc" = 0 ]; then
+    result "installed $(version)"
+  elif [ "$placed" = 1 ] && [ -d "$PREV" ]; then
+    echo "The install failed: putting back the version it replaced" >&2
+    rm -f "${added[@]}"
+    find "$PREV" -type f | while IFS= read -r f; do
+      f=${f#"$PREV"} && cp -a "$PREV$f" "$f.tvlink-new" && mv -f "$f.tvlink-new" "$f"
+    done
+    sync
+    TVLINK_CONF="$CONF" /usr/local/bin/tvlink boot
+    systemctl daemon-reload
+    restart
+    result "failed, put back $(version)"
+  elif [ "$placed" = 1 ]; then
+    result "failed, with no earlier version to put back: run the install again"
+  else
+    result "failed before changing tvlink"
+  fi
+  exit "$rc"
+}
+install -d -m 755 /var/lib/tvlink
+trap finish EXIT
 
 # DPkg::Lock::Timeout doesn't cover the package lists' lock, which apt-daily holds at first boot: retry for 5 min.
-for i in {1..30}; do apt-get -o DPkg::Lock::Timeout=300 update && break; ((i < 30)) || exit 1; sleep 10; done
+for i in {1..30}; do apt-get -o DPkg::Lock::Timeout=300 update 9>&- && break; ((i < 30)) || exit 1; sleep 10; done
 # --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this.
 apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
-  curl python3-gpiozero python3-lgpio sudo dnsmasq-base # dnsmasq: setup hotspot addresses (NetworkManager shared mode)
+  curl python3-gpiozero python3-lgpio sudo dnsmasq-base 9>&- # dnsmasq: setup hotspot addresses (NM shared mode)
 
 # Daily security updates, plus the Raspberry Pi repo that ships Chromium, and Cloudflare's for cloudflared on units
 # with a tunnel (tvlink set TUNNEL_TOKEN adds it).
@@ -43,21 +106,33 @@ grep -qx kiosk /etc/cron.deny 2>/dev/null || echo kiosk >>/etc/cron.deny
 # The unit console runs as its own user, with root only for the tvlink commands in its sudoers file.
 id tvlink-console >/dev/null 2>&1 || useradd --system -M -d /nonexistent -s /usr/sbin/nologin tvlink-console
 visudo -cqf tvlink-console.sudoers || { echo "tvlink-console.sudoers does not parse" >&2; exit 1; }
-install -m 440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
 
-install -m 755 tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot /usr/local/bin/
+# The installed version first, whole, so a failure below can put it back (none on a first install).
+rm -rf "$PREV.new"
+if [ -e /usr/local/bin/tvlink ]; then
+  install -d -m 700 "$PREV.new"
+  for f in "${targets[@]}"; do [ ! -e "$f" ] || cp -a --parents "$f" "$PREV.new"; done
+  sync
+fi
+rm -rf "$PREV"
+[ ! -d "$PREV.new" ] || mv "$PREV.new" "$PREV"
+# The new files beside their targets, then flushed, then renamed: the programs, the sudoers file, the units, the udev
+# rule for USB sticks (tvlink-usb@, USB_CONTENT) and the splash. /var/lib/tvlink (above) holds synced content and the
+# last good screen, which the kiosk reads.
+for ((i = 0; i < ${#put[@]}; i += 3)); do
+  mkdir -p "${put[i + 2]%/*}" && install -m "${put[i]}" "${put[i + 1]}" "${put[i + 2]}.tvlink-new"
+done
 # The commit, from get.sh or tvlink update, goes in the version (eg 0.1.0+66cd5b5); a copied folder keeps the plain one.
 [[ ! ${TVLINK_COMMIT:-} =~ ^[0-9a-f]{40}$ ]] ||
-  sed -i "s/^VERSION=\(.*\)/VERSION=\1+${TVLINK_COMMIT:0:7}/" /usr/local/bin/tvlink
-install -m 644 tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
-  tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
-  tvlink-lastgood.timer tvlink-hotspot.service /etc/systemd/system/
-# USB sticks go to tvlink-usb@ (USB_CONTENT); /var/lib/tvlink holds synced content and the last good screen, which
-# the kiosk reads.
-install -m 644 90-tvlink-usb.rules /etc/udev/rules.d/
+  sed -i "s/^VERSION=\(.*\)/VERSION=\1+${TVLINK_COMMIT:0:7}/" /usr/local/bin/tvlink.tvlink-new
+sync
+placed=1
+for f in "${targets[@]}"; do
+  [ -e "$f" ] || added+=("$f")
+  mv -f "$f.tvlink-new" "$f"
+done
+sync
 udevadm control --reload
-install -d -m 755 /var/lib/tvlink
-install -D -m 644 splash.html /usr/share/tvlink/splash.html
 [ -e "$CONF" ] || install -m 644 tvlink.conf.example "$CONF"
 install -d "$BOOT/tvlink" # local content, see SOURCE
 settings=$(TVLINK_CONF="$CONF" ./tvlink show)
@@ -104,13 +179,17 @@ chmod 755 /etc/initramfs-tools/hooks/tvlink-edid
 # Raspberry Pi Connect (preinstalled on Lite) runs as the admin user's service: keep it up without a login.
 [ -z "${SUDO_USER:-}" ] || loginctl enable-linger "$SUDO_USER"
 
+sync # all of it on the card before anything restarts
 systemctl daemon-reload
 systemctl enable tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.timer tvlink-console.service \
   tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service
-# An update takes effect now; a first install starts at the next boot, except the console, so it can be claimed now.
-systemctl try-restart tvlink.service tvlink-power.service tvlink-net.service tvlink-tunnel.service \
-  tvlink-content.service tvlink-hotspot.service
-systemctl restart tvlink-console.service
+restart
+# The console is the way back in: it must come up and stay up (the same process 5 s on), else the old version goes back.
+console_pid() { systemctl show -p MainPID --value tvlink-console.service; }
+sleep 3
+pid=$(console_pid)
+sleep 5
+[ "${pid:-0}" != 0 ] && [ "$(console_pid)" = "$pid" ] ||
+  { echo "tvlink-console does not stay up: journalctl -u tvlink-console" >&2; exit 1; }
 
-echo "Installed tvlink $(/usr/local/bin/tvlink show | sed -n 's/^VERSION=//p')." \
-  "First install: set BOARD_URL if needed, then reboot."
+echo "Installed tvlink $(version). First install: set BOARD_URL if needed, then reboot."

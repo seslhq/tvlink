@@ -17,12 +17,17 @@ python3 tvlink-content test
 python3 tvlink-hotspot test
 ```
 
-`tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl` and `sync` (no root,
-Pi or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$` and spaces saved and read back as
-given, duplicate or spaced keys merged into one line, bad values and unknown keys refused, nothing left beside the
-file), hand-edited values falling back to defaults, `tvlink boot`'s `cmdline.txt` and `config.txt` rewrites (once, the
-original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key, escaping) and, where `flock`
-exists (Linux), two `tvlink set`s at once both saved.
+`tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl`, `systemd-run`,
+`curl` and `sync` (no root, Pi, network or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$`
+and spaces saved and read back as given, duplicate or spaced keys merged into one line, bad values and unknown keys
+refused, nothing left beside the file), hand-edited values falling back to defaults, `tvlink boot`'s `cmdline.txt` and
+`config.txt` rewrites (once, the original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key,
+escaping), `tvlink update` (another site, a branch, a wrong checksum or another commit's archive refused; https
+redirects only; a commit's archive unpacked whole, not owned as in the archive, its install.sh started with the commit
+and noninteractive), the nightly reboot gate and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
+branch names (a slash allowed; `..`, an empty or dotted part refused) and a commit installed through it, and, where
+`flock` exists (Linux), two `tvlink set`s at once both saved and the install lock holding back the reboot gate,
+`tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`), the power
 modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no
@@ -183,7 +188,9 @@ or after a change that touches them, check on the bench with a fresh card and re
 
 **Install and boot**
 - The one-line installer on a fresh card installs; run again, it updates; a quiet boot to the live page.
-- `tvlink update` refuses a wrong checksum and installs a good commit.
+- `tvlink update` refuses a wrong checksum and installs a good commit; `tvlink doctor` then says `Last install: ...
+  installed`. A commit whose console fails to start is put back (`failed, put back ...`), and a power cut a few
+  seconds after an update leaves either version whole.
 
 **Screen**
 - Each splash state on the TV: setup, no network, waiting, empty, broken files, slideshow.
