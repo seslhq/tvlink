@@ -37,8 +37,8 @@ Connect for Organisations past a handful of units. Any other remote shell works 
   `sudo base64 /run/tvlink/screen.jpg`, copy all of its output, then on your computer run `base64 -d >screen.jpg`,
   paste and press Ctrl-D (on a Mac: `pbpaste | base64 -d >screen.jpg`).
 - Wi-Fi changing at a site: add the new network as the second one before the switch, and the Pi moves over by
-  itself: `sudo tvlink set WIFI2_SSID='New network' WIFI2_PSK='new password'`. A password containing `'` goes in the
-  file by hand, in double quotes.
+  itself. The password on stdin, so sudo's log and other accounts never see it:
+  `read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink set --stdin` (paste, then Enter).
 - Time zone: `sudo timedatectl set-timezone <zone>`, then `sudo systemctl restart tvlink tvlink-power`.
 - Restart with the console's Reboot, `sudo tvlink reboot` or `sudo reboot` only. Never `poweroff` or `halt`: the Pi
   then needs someone on site to cycle its power.

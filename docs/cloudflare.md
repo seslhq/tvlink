@@ -32,8 +32,10 @@ card is lost, and the dashboard shows each unit's connection.
 In the unit's console, Settings, paste the token into Tunnel Token and Save; or on the unit:
 
 ```bash
-read -rs t && sudo tvlink set TUNNEL_TOKEN="$t" # paste, then Enter: kept out of the shell's history
+read -rs t && printf 'TUNNEL_TOKEN=%s\n' "$t" | sudo tvlink set --stdin # paste, then Enter
 ```
+
+The token goes on stdin: kept out of the shell's history, sudo's log and other accounts' view of running commands.
 
 The first time, tvlink installs cloudflared from Cloudflare's apt repository (`pkg.cloudflare.com`, signed by its key),
 which takes a minute; after that it updates with the unit's security updates. It then runs `tvlink-tunnel.service`.

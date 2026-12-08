@@ -4,8 +4,8 @@ Three levels, from seconds to a real TV.
 
 ## Checks
 
-Run before every change; CI runs the same on Debian Trixie, plus a 120-column and no-em-dash check, on every push and
-pull request:
+Run before every change; CI runs the same on Debian Trixie, plus a 120-column and no-em-dash check and pyflakes over
+the Python programs, on every push and pull request:
 
 ```bash
 shellcheck tvlink install.sh get.sh tests/*.sh
@@ -19,18 +19,24 @@ python3 tvlink-hotspot test
 
 `tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl`, `systemd-run`,
 `curl` and `sync` (no root, Pi, network or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$`
-and spaces saved and read back as given, duplicate or spaced keys merged into one line, bad values and unknown keys
-refused, nothing left beside the file), hand-edited values falling back to defaults, `tvlink boot`'s `cmdline.txt` and
+and spaces saved and read back as given, `'` in a name or password, duplicate or spaced keys merged into one line, bad
+values, control characters, a password over 63 bytes and unknown keys refused, 64 hex digits taken, a warning for a
+password as an argument, a note for a plain http board, nothing left beside the file, a part that can't restart
+failing the set), `BOARD_URL` with `[ ]` and `{ }` probed with curl's globbing off, hand-edited values (a power mode,
+times, the country code, a control character mid value) falling back to defaults, `tvlink boot`'s `cmdline.txt` and
 `config.txt` rewrites (once, the original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key,
 escaping), `tvlink update` (another site, a branch, a wrong checksum or another commit's archive refused; https
 redirects only; a commit's archive unpacked whole, not owned as in the archive, its install.sh started with the commit
 and noninteractive), the nightly reboot gate and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
 branch names (a slash allowed; `..`, an empty or dotted part refused) and a commit installed through it, and, where
-`flock` exists (Linux), two `tvlink set`s at once both saved and the install lock holding back the reboot gate,
-`tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, and the console's calls run in a unit of their
-own, stopped when the console gives up on them.
+`flock` exists (Linux), two `tvlink set`s at once both saved, a set rereading the settings once it holds the lock
+(the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
+reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, and the console's calls run in a
+unit of their own, stopped when the console gives up on them.
 
-The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`), the power
+The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as
+the default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,
+blanks unset, a failed `tvlink show` an error), the power
 modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no
 re-wake loop with IR), manual modes' wake after a power cut (it stops once a wake gets through), overrides (over each
 mode through a day, their end by length, time or the next on-hours boundary across clock changes, the root-only file,

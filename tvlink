@@ -42,9 +42,9 @@ MOTION_PIN=17 CEC=1 RESOLUTION=1920x1080@60 UPDATE_DAY='' OVERLAY_CORNER=bottom-
 IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0
 # shellcheck disable=SC2034
 USB_CONTENT=0 CONTENT_URL='' CONTENT_SYNC_MIN=15 LAST_GOOD=0 BROWSER_RESTART='' HOTSPOT=0 HOTSPOT_MIN=5
-for k in $KEYS; do printf -v "DEF_$k" %s "${!k}"; done # defaults, for tvlink keys
+for k in $KEYS UPDATE_DAY CEC; do printf -v "DEF_$k" %s "${!k}"; done # defaults: read_conf and tvlink keys
 # shellcheck disable=SC2034 # read through ${!d} in keys
-DEF_POWER_METHOD=cec
+DEF_POWER_METHOD=cec # as shown; read_conf starts it blank, so CEC=0 alone still means none
 IR_BRANDS="lg samsung sony toshiba" # built-in discrete codes: ir_table
 # Settings schema for tvlink keys (the console's forms): KEY|type|label|hint. A type with spaces is a list of
 # choices; a key without a line here shows as text.
@@ -116,9 +116,12 @@ fi
 umask 022
 
 # Known keys only; the conf is never run. Value: text after =, trimmed. A quoted value runs to the last matching
-# quote, else a space before # starts a note. CRLF and a missing final newline are fine; a later line wins.
+# quote, else a space before # starts a note. CRLF and a missing final newline are fine; a later line wins. Every key
+# starts at its default, so a line deleted or commented out since the last read goes back to it.
 read_conf() {
-  local line k v q
+  local line k v q d
+  for k in $KEYS UPDATE_DAY CEC; do d=DEF_$k && [ "$k" = TUNNEL_TOKEN ] || printf -v "$k" %s "${!d}"; done
+  POWER_METHOD='' # blank unless set: check_conf turns it into cec, or none with CEC=0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'} && line=${line#$'\xef\xbb\xbf'} # CRLF, and the UTF-8 BOM some editors put first
     [[ $line == *=* ]] || continue
@@ -140,10 +143,24 @@ read_conf() {
 # shellcheck disable=SC2034 # read through ${!k}; whether it is set: anyone may know that, only root reads it
 [ ! -s "$TUNNEL" ] || TUNNEL_TOKEN='(set)'
 check_conf() {
-  # A bad hand edit falls back to the default instead of breaking the screen; tvlink set refuses the same values.
+  # A bad hand edit falls back to the default instead of breaking the screen; tvlink set refuses these values too.
+  local k d
+  for k in $KEYS UPDATE_DAY CEC; do # a control character but tab (eg \r) mid value: other readers may split there
+    d=${!k} && [[ $k != TUNNEL_TOKEN && ${d//$'\t'/} == *[[:cntrl:]]* ]] || continue
+    echo "$k ignored: a control character" >&2
+    if [ "$k" = POWER_METHOD ]; then POWER_METHOD=''; else d=DEF_$k && printf -v "$k" %s "${!d}"; fi # as read_conf
+  done
   [[ -z $BOARD_URL || $BOARD_URL =~ ^https?://[^[:space:][:cntrl:]]+$ ]] ||
     { echo "BOARD_URL ignored: not an http(s) link" >&2; BOARD_URL=''; }
   [[ $SOURCE =~ ^(auto|folder)$ ]] || SOURCE=auto
+  POWER_MODE=${POWER_MODE,,} # tvlink-power always took any case
+  [[ $POWER_MODE =~ ^(always|schedule|motion|manual|manual\+motion)$ ]] ||
+    { echo "POWER_MODE ignored: not a power mode" >&2; POWER_MODE=schedule; }
+  # H:MM too: tvlink-power always took it
+  [[ $TV_ON =~ ^(([01]?[0-9]|2[0-3]):[0-5][0-9])?$ ]] || { echo "TV_ON ignored: not HH:MM" >&2; TV_ON=06:00; }
+  [[ $TV_OFF =~ ^(([01]?[0-9]|2[0-3]):[0-5][0-9])?$ ]] || { echo "TV_OFF ignored: not HH:MM" >&2; TV_OFF=22:00; }
+  [[ $IDLE_MIN =~ ^[0-9]+$ ]] || IDLE_MIN=15
+  [[ $MOTION_PIN =~ ^[0-9]+$ ]] || MOTION_PIN=17
   [[ $SLIDE_SECONDS =~ ^[1-9][0-9]{0,4}$ ]] || SLIDE_SECONDS=10
   [[ $FIT =~ ^(contain|cover)$ ]] || FIT=contain
   [[ $CEC =~ ^[01]$ ]] || CEC=1
@@ -152,12 +169,15 @@ check_conf() {
   [[ $IR_TX_PIN =~ ^([2-9]|1[0-9]|2[0-7])$ ]] || IR_TX_PIN=18 # BCM 2 to 27: the header's GPIOs
   [[ $IR_RX_PIN =~ ^([2-9]|1[0-9]|2[0-7])?$ ]] || IR_RX_PIN=23
   [[ $HDMI_FORCE_HOTPLUG =~ ^[01]$ ]] || HDMI_FORCE_HOTPLUG=0
+  WIFI_COUNTRY=${WIFI_COUNTRY^^}
+  [[ $WIFI_COUNTRY =~ ^([A-Z]{2})?$ ]] ||
+    { echo "WIFI_COUNTRY ignored: not a two-letter code, eg AU" >&2; WIFI_COUNTRY=''; }
   [[ $RESOLUTION =~ ^([0-9]+x[0-9]+(@[0-9]+)?|auto)$ ]] || RESOLUTION=1920x1080@60
   [[ $UPDATE_DAY =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)?$ ]] ||
     { echo "UPDATE_DAY ignored: not a day, eg Wed" >&2; UPDATE_DAY=''; }
   [[ $OVERLAY_CORNER =~ ^((top|bottom)-(left|right)|off)$ ]] || OVERLAY_CORNER=bottom-right
   [[ $USB_CONTENT =~ ^[01]$ ]] || USB_CONTENT=0
-  [[ -z $CONTENT_URL || $CONTENT_URL =~ ^https://[^[:space:]]+$ ]] ||
+  [[ -z $CONTENT_URL || $CONTENT_URL =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
     { echo "CONTENT_URL ignored: not an https link" >&2; CONTENT_URL=''; }
   [[ $CONTENT_SYNC_MIN =~ ^[1-9][0-9]{0,3}$ ]] || CONTENT_SYNC_MIN=15
   [[ $LAST_GOOD =~ ^[01]$ ]] || LAST_GOOD=0
@@ -176,14 +196,17 @@ show() {
   done
 }
 
+HTTP_NOTE="Note: BOARD_URL is plain http, so anyone on the network path can change what the screen shows and read\
+ the link's key. Use https unless the board is on a network you trust"
+
 # BOARD_URL's host, without scheme, path or user.
 board_host() { local h=${BOARD_URL#*://}; h=${h%%[/?#]*}; echo "${h##*@}"; }
 
 # Whether root last asked for the HDMI signal off.
 signal_off() { [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" = off ]; }
 
-# One probe: BOARD_URL answers below 500. Sets code.
-board_up() { code=$(curl -sS -o /dev/null -I -m 10 -w '%{http_code}' "$BOARD_URL") && [ "$code" -lt 500 ]; }
+# One probe: BOARD_URL answers below 500. Sets code. -g: [ ] and { } in the link are sent as they are, not ranges.
+board_up() { code=$(curl -gsS -o /dev/null -I -m 10 -w '%{http_code}' "$BOARD_URL") && [ "$code" -lt 500 ]; }
 
 # A JSON string: quotes, backslashes and tabs escaped, other control characters dropped. Into variable $2 if given.
 # shellcheck disable=SC2059 # the format is fixed; ${2:+...} adds -v NAME
@@ -584,6 +607,7 @@ doctor() {
   elif board_up; then echo "Board: $host answers HTTP $code"
   else echo "Board: $host gives ${code:-no answer}"
   fi
+  [[ $BOARD_URL != http:* ]] || echo "$HTTP_NOTE"
   { read -r src; read -r files; } < <(content)
   src=${src/usb/USB stick} && src=${src/card/SD card}
   echo "Local files: $(tr ',' '\n' <<<"$files" | grep -c .)${src:+ ($src)}"
@@ -956,21 +980,28 @@ installing() {
 set_conf() {
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink set KEY=value"
   write_lock
+  # The settings as they are now, under the lock: another set may have changed them since this one started.
+  [ ! -r "$CONF" ] || read_conf
+  check_conf 2>/dev/null
+  local via=args rc=0
   if [ "${1:-}" = --stdin ]; then
     [ $# = 1 ] || die "Usage: tvlink set --stdin, with KEY=value lines on stdin"
     local line lines=()
     while IFS= read -r line || [ -n "$line" ]; do [ -z "$line" ] || lines+=("$line"); done
     set -- "${lines[@]}"
+    via=stdin
   fi
   [ $# -gt 0 ] || die "Usage: tvlink set KEY=value... (keys: $KEYS)"
   local kv key value kiosk=0 net=0 power=0 boot=0 tunnel=- tx=$IR_TX_PIN rx=$IR_RX_PIN switch=0 usb=- sync=0 hs=0
   for kv in "$@"; do # check every value before writing any
     key=${kv%%=*} value=${kv#*=}
     [[ $kv == *=* && $key =~ ^[A-Z0-9_]+$ && " $KEYS " == *" $key "* ]] || die "Unknown setting: $kv (keys: $KEYS)"
-    case $value in *"'"* | *$'\n'*) die "Value for $key can't contain ' or a newline" ;; esac
+    # One KEY='value' a line: ' is fine (read_conf reads to the last '), a line break or other control is not
+    [[ $value != *[[:cntrl:]]* ]] || die "Value for $key can't contain a newline, tab or other control character"
     case $key in
       BOARD_URL) [[ -z $value || $value =~ ^https?://[^[:space:][:cntrl:]]+$ ]] ||
-        die "BOARD_URL is an http(s) link, eg https://example.com/d/KEY" ;;
+        die "BOARD_URL is an http(s) link, eg https://example.com/d/KEY"
+        [[ $value != http:* ]] || echo "$HTTP_NOTE" ;;
       POWER_MODE) [[ $value =~ ^(always|schedule|motion|manual|manual\+motion)$ ]] ||
         die "POWER_MODE is always, schedule, motion, manual or manual+motion" ;;
       TV_ON | TV_OFF) [[ -z $value || $value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "$key is HH:MM, eg 06:00" ;;
@@ -983,7 +1014,7 @@ set_conf() {
         if [ "$key" = IR_TX_PIN ]; then tx=$value; else rx=$value; fi ;;
       HDMI_FORCE_HOTPLUG | USB_CONTENT | LAST_GOOD | HOTSPOT) [[ $value =~ ^[01]$ ]] || die "$key is 0 or 1" ;;
       HOTSPOT_MIN) [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || die "HOTSPOT_MIN is 1 to 9999 minutes" ;;
-      CONTENT_URL) [[ -z $value || $value =~ ^https://[^[:space:]]+$ ]] ||
+      CONTENT_URL) [[ -z $value || $value =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
         die "CONTENT_URL is an https link to a manifest, eg https://example.com/tvlink/manifest.json" ;;
       CONTENT_SYNC_MIN) [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || die "CONTENT_SYNC_MIN is 1 to 9999 minutes" ;;
       BROWSER_RESTART) [[ -z $value || $value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] ||
@@ -997,8 +1028,9 @@ set_conf() {
         die "RESOLUTION is WIDTHxHEIGHT@RATE, eg 1920x1080@60, or auto" ;;
       WIFI_COUNTRY) [[ $value =~ ^([A-Z]{2})?$ ]] || die "WIFI_COUNTRY is a two-letter code, eg AU" ;;
       WIFI?_SSID) (LC_ALL=C && [ ${#value} -le 32 ]) || die "$key is at most 32 bytes" ;;
-      WIFI?_PSK) [[ -z $value || ${#value} -ge 8 && ${#value} -le 63 ]] ||
-        die "$key is 8 to 63 characters, or blank for an open network" ;;
+      # bytes, as NetworkManager counts them; or the raw key, 64 hex digits
+      WIFI?_PSK) [[ -z $value || $value =~ ^[0-9A-Fa-f]{64}$ ]] || (LC_ALL=C && [ ${#value} -ge 8 ] &&
+        [ ${#value} -le 63 ]) || die "$key is 8 to 63 characters (bytes), or blank for an open network" ;;
       # base64 of JSON with the account (a), tunnel (t) and secret (s)
       TUNNEL_TOKEN) ! overlay_on || die "TUNNEL_TOKEN is kept on the root partition, which is read-only now: turn" \
         "it off (sudo tvlink overlay off) and reboot first"
@@ -1008,6 +1040,10 @@ set_conf() {
     esac
   done
   [ "$tx" != "$rx" ] || die "IR_TX_PIN and IR_RX_PIN can't be the same GPIO"
+  for kv in "$@"; do # sudo logs its command line, and others can read it while this runs
+    [[ $via = stdin || ! ${kv%%=*} =~ ^(TUNNEL_TOKEN|WIFI[12]_PSK)$ || -z ${kv#*=} ]] ||
+      echo "${kv%%=*} was on the command line, which sudo logs: next time, put it on stdin (tvlink set --stdin)" >&2
+  done
   touch "$CONF" || die "Can't write $CONF"
   for kv in "$@"; do
     key=${kv%%=*} value=${kv#*=}
@@ -1037,14 +1073,23 @@ set_conf() {
     esac
   done
   [ "$boot" = 0 ] || "$0" boot || die "Can't update the boot files"
-  [ "$power" = 0 ] || systemctl restart tvlink-power
-  [ "$kiosk" = 0 ] || systemctl restart tvlink
+  # Saved either way; a part that does not restart is not using it yet: say so, and fail
+  [ "$power" = 0 ] || restart tvlink-power || rc=1
+  [ "$kiosk" = 0 ] || restart tvlink || rc=1
   [ "$kiosk" = 1 ] || [ "$switch" = 0 ] || board_switch
-  [ "$usb" = - ] || usb_apply "$usb"
-  [ "$sync" = 0 ] || systemctl restart tvlink-content # it syncs at start, or with no CONTENT_URL removes what it had
-  [ "$net" = 0 ] || { systemctl restart tvlink-net && systemctl try-restart tvlink-hotspot; }
-  [ "$hs" = 0 ] || systemctl restart tvlink-hotspot
-  [ "$tunnel" = - ] || { tunnel_set "$tunnel" && echo "TUNNEL_TOKEN=${tunnel:+(set)}"; }
+  [ "$usb" = - ] || usb_apply "$usb" || { echo "Saved, but can't apply USB_CONTENT" >&2; rc=1; }
+  [ "$sync" = 0 ] || restart tvlink-content || rc=1 # it syncs at start, or with no CONTENT_URL removes what it had
+  [ "$net" = 0 ] || { restart tvlink-net && restart try tvlink-hotspot; } || rc=1
+  [ "$hs" = 0 ] || restart tvlink-hotspot || rc=1
+  [ "$tunnel" = - ] || { tunnel_set "$tunnel" && echo "TUNNEL_TOKEN=${tunnel:+(set)}"; } || rc=1
+  return "$rc"
+}
+
+# systemctl restart (or try-restart) a unit for tvlink set, saying so when it fails.
+restart() { # [try] unit
+  local how=restart
+  [ "$1" != try ] || { how=try-restart && shift; }
+  systemctl "$how" "$1" || { echo "Saved, but can't restart $1: it is not using the new settings" >&2; return 1; }
 }
 
 case $1 in

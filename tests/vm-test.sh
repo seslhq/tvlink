@@ -359,7 +359,7 @@ tvlink identify >/dev/null
 check "identify: on the page, out of its scripts' reach" within 15 probe 'fn=undefined&badge=1&identify=1&roots=0'
 tvlink reload >/dev/null # identify off again
 out=$(tvlink set BOARD_URL=$'http://127.0.0.1:8080/\x01' 2>&1); check "a BOARD_URL with a control character refused" \
-  says 'BOARD_URL is an http'
+  says "BOARD_URL can't contain"
 printf 'BOARD_URL=http://127.0.0.1:8080/\x7f\n' >/run/tvlink-test.conf
 check "... and ignored in a hand-edited conf" grep -qx 'BOARD_URL=' <(TVLINK_CONF=/run/tvlink-test.conf tvlink show \
   2>/dev/null)

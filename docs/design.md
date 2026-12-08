@@ -62,9 +62,11 @@ of the kiosk's group, and no other local account can.
   server answers with an error), amber `Board not found` (404 or 410); otherwise live, with the network type and the
   time the page last answered.
 - **One settings file, never run.** `tvlink` holds the only parser: known keys only, a later line wins, quotes and
-  notes handled, odd encodings tolerated. Everything else reads `tvlink show`. Writes go beside the file, then flush,
-  rename and flush again, so a power cut leaves the old file or the new one. It lives on the FAT boot partition so
-  any PC can edit it.
+  notes handled, odd encodings tolerated, every key back to its default before each read. Everything else reads
+  `tvlink show` with one `read_conf`, the same in each Python program: lines split at `\n` only, as bash prints
+  them, blanks as unset, and a failed `tvlink show` an error (logged; the kiosk then uses the defaults). Writes go
+  beside the file, then flush, rename and flush again, so a power cut leaves the old file or the new one. It lives
+  on the FAT boot partition so any PC can edit it.
 - **Clock trust.** On-hours run only once NTP has synced this boot or the RTC holds a sane date; until then the TV
   stays on. Motion timing uses the monotonic clock. On-hours compare instants, not wall time, so a `TV_ON` or
   `TV_OFF` in the hour repeated when clocks go back acts once.

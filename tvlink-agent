@@ -165,9 +165,15 @@ def dark(path=SIGNAL):
         return False
 
 
-def settings(cli=CLI):
-    out = subprocess.run([cli, "show"], capture_output=True, text=True, errors="replace", timeout=60).stdout
-    return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+def read_conf(cli=CLI, **run):
+    """Settings as tvlink reads them (tvlink show), so the conf has one parser. One KEY=value a line, split at \\n
+    only, as bash does: splitlines() and text mode also split at \\r, \\x1c, \\x85, \\u2028 and more. Blank
+    means unset: left out. The same in every tvlink program; raises OSError when tvlink show fails."""
+    p = subprocess.run([cli, "show"], capture_output=True, timeout=60, **run)  # bytes: text=True turns \r into \n
+    if p.returncode:
+        raise OSError(f"tvlink show failed: {p.stderr.decode(errors='replace').strip()[-200:]}")
+    out = p.stdout.decode(errors="replace")
+    return {k: v for k, v in (line.split("=", 1) for line in out.split("\n") if "=" in line) if v}
 
 
 def read_status(path=STATUS):
@@ -375,7 +381,11 @@ class Browser:
 
 
 def main(argv):
-    conf = settings()
+    try:
+        conf = read_conf()
+    except (OSError, subprocess.SubprocessError) as e:  # still show the splash and the board: with the defaults
+        print(f"Can't read the settings ({e}): using the defaults", flush=True)
+        conf = {}
     splash = f"{SPLASH}?content={serve()}"  # the splash, with where its local pages come from
     argv = [splash if a == SPLASH else a for a in argv]
     while (rc := run(argv, conf, splash)) == "restart":  # BROWSER_RESTART: a new Chromium, same agent and cage
@@ -531,6 +541,20 @@ def run(argv, conf, splash=SPLASH):
 
 def test():
     import tempfile
+    with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
+        cli = os.path.join(tmp, "tvlink")
+        with open(cli, "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = show ] && cat "$0.out"\n')
+        os.chmod(cli, 0o755)
+        with open(f"{cli}.out", "w", encoding="utf-8", newline="") as f:
+            f.write("A=1\nB=x\x1cC=2\u2028D=3\x85\rG=4\nE=\nF=a=b\n")
+        assert read_conf(cli) == {"A": "1", "B": "x\x1cC=2\u2028D=3\x85\rG=4", "F": "a=b"}  # one key a line
+        os.remove(f"{cli}.out")
+        try:
+            read_conf(cli)
+            raise AssertionError("tvlink show failed, yet read_conf answered")
+        except OSError:
+            pass
     live = {"state": "ready"}
     assert badge(live, "10:42", "Wired", 200, True) == ("live", "Wired 10:42")
     assert badge(live, None, "", 200, True) == ("live", "--:--")
