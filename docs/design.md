@@ -196,7 +196,10 @@ of the kiosk's group, and no other local account can.
 - **A console on every unit, on by default, claimed with a code.** Day-to-day management is the unit's own console;
   Raspberry Pi Connect or SSH stay as break-glass. It is on from the first install so a unit can be set up from a
   phone, but until a password is set it serves only the claim page, which needs a one-time code shown on the TV (and
-  printed by `sudo tvlink console claim`): being on the network is not enough to take a unit. The code lives in
+  printed by `sudo tvlink console claim`): being on the network is not enough to take a unit. The code works for an
+  hour from the console's start (a reboot or `tvlink console claim` makes a new one), so a unit put to work unclaimed
+  does not stay claimable by anyone who sees its TV. Others' wrong guesses can't lock the owner out: past the limit
+  from everyone, a browser that has logged in before still can, and claims only slow down. The code lives in
   `/run/tvlink-console` (0640, the kiosk's group, for the splash) and in `status.js`: no secret from anyone who can
   read the TV, but other local accounts can't read it, since with it a local process could claim the unit, then
   reach root through an update.
@@ -238,8 +241,10 @@ of the kiosk's group, and no other local account can.
   on loopback gives the state for `tvlink doctor` and the console. A tunnel per unit, not one shared: each can be
   revoked alone, and each unit gets a first-level hostname that Cloudflare's free certificate covers.
 - **No trusted headers.** Cloudflare Access is a gate in front, not the console's login: a session or an API token is
-  always needed. Headers only decide the cookie's `Secure` flag (`Cf-Visitor`, `X-Forwarded-Proto`) and, from
-  loopback only, which visitor the login limit counts (`Cf-Connecting-IP`).
+  always needed. Headers only decide the cookie's `Secure` flag (`Cf-Visitor`, `X-Forwarded-Proto`) and, on
+  connections from cloudflared's own user only (looked up in the kernel's socket table, with no setting to keep in
+  step), which visitor the login limit counts (`Cf-Connecting-IP`). Only through the tunnel may `Host` be any name;
+  otherwise it must be the unit's own name or an address, against DNS rebinding.
 - **Fleet mode in the same file.** `tvlink-console --fleet` serves the same pages for any unit: the page code takes its
   data from a backend with the same calls, `LOCAL` (this unit, through `tvlink`) or `Remote` (a unit's JSON API with its
   API token and an Access service token), so there is one set of forms and one place to fix them. The fleet keeps its

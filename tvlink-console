@@ -4,8 +4,9 @@
 """The unit console: web pages and a JSON API for one tvlink unit. Usage: tvlink-console [--fleet] | tvlink-console test
 
 Runs as the tvlink-console user (tvlink-console.service) on port 80. Until a password is set it is in claim mode: only
-the claim page, which needs the one-time code on the TV's splash (also `sudo tvlink console claim`). Root only through
-sudo, for the tvlink commands in /etc/sudoers.d/tvlink-console; nothing from a request reaches a shell.
+the claim page, which needs the one-time code on the TV's splash (also `sudo tvlink console claim`), for an hour from
+the start. Root only through sudo, for the tvlink commands in /etc/sudoers.d/tvlink-console; nothing from a request
+reaches a shell. Only the unit's own names and addresses in Host, but through the tunnel (DNS rebinding).
 Pages: a session cookie, and a CSRF token on every change. API (/api/*): an API token (Authorization: Bearer), or a
 session plus the X-CSRF-Token header on changes. Sessions live in memory: a restart logs everyone out.
 --fleet: the fleet console, on any Linux box (tvlink-fleet.service, port 8080 on loopback, behind its own tunnel). The
@@ -13,17 +14,21 @@ same pages for every unit, through each unit's API with its API token (and a Clo
 own password, claim code (/run/tvlink-fleet/claim) and units list (/var/lib/tvlink-fleet), fleet user only.
 """
 import base64
+import collections
 import concurrent.futures
 import grp
 import hashlib
 import hmac
 import html
 import http.client
+import io
 import ipaddress
 import json
 import os
+import pwd
 import re
 import secrets
+import signal
 import socket
 import stat
 import subprocess
@@ -50,8 +55,14 @@ ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # 
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
 ITERATIONS = 600_000  # PBKDF2-SHA256, OWASP's 2023 figure
 MIN_PASSWORD = 10
-SESSION_TTL, ANON_TTL, MAX_ANON = 12 * 3600, 3600, 500  # anonymous sessions only carry the login and claim forms
+SESSION_TTL, KNOWN_TTL = 12 * 3600, 365 * 86400  # a session; a browser that has logged in (the shared limit spares it)
 TRIES, WINDOW = 5, 300  # failed logins or claims per client per 5 min; four times that from everyone
+MAX_CLIENTS = 10_000  # clients the login limit remembers, the stalest dropped first
+CLAIM_MIN = 60  # a claim code works this long from the console's start; a restart (or a reboot) makes a new one
+CLAIM_BRAKE = 1  # s each claim try waits while everyone's failures are past the limit
+MAX_CONNS, MAX_PER_CLIENT, READ_SECS = 64, 16, 30  # connections at once, from one address; s to send a whole request
+TUNNEL_USER = "tvlink-tunnel"  # cloudflared's (tvlink-tunnel.service): only its requests name the visitor
+HOSTS = os.environ.get("TVLINK_CONSOLE_HOSTS", "").replace(",", " ").split()  # more names it answers to
 ACTIONS = ("reload", "identify", "screenshot", "on", "off", "reboot")
 LOGS = ("kiosk", "power", "net")
 # POWER_METHOD: its name, and what TV On and TV Off do with it
@@ -176,26 +187,29 @@ class Tokens:
 
 
 class Sessions:
-    """In memory. Anonymous ones (auth False) carry the CSRF token of the login and claim forms."""
+    """In memory, logged in only. A browser not logged in has an anonymous id, never stored: the CSRF token of its
+    login and claim forms is an HMAC of the id, so no number of form loads can push out someone else's."""
 
     def __init__(self):
-        self.data, self.lock = {}, threading.Lock()
+        self.data, self.lock, self.key = {}, threading.Lock(), secrets.token_bytes(32)
 
     def new(self, auth=False):
         sid, now = secrets.token_urlsafe(32), time.time()
-        with self.lock:
-            self.data = {k: v for k, v in self.data.items() if v["expires"] > now}
-            anon = sorted((v["expires"], k) for k, v in self.data.items() if not v["auth"])
-            for _, k in anon[:max(0, len(anon) - MAX_ANON + 1)]:  # a flood of form loads can't fill memory
-                del self.data[k]
-            self.data[sid] = {"auth": auth, "csrf": secrets.token_urlsafe(32), "flash": "",
-                              "expires": now + (SESSION_TTL if auth else ANON_TTL)}
+        if auth:
+            with self.lock:
+                self.data = {k: v for k, v in self.data.items() if v["expires"] > now}
+                self.data[sid] = {"auth": True, "csrf": secrets.token_urlsafe(32), "flash": "",
+                                  "expires": now + SESSION_TTL}
         return sid
 
     def get(self, sid):
         with self.lock:
             s = self.data.get(sid or "")
-            return s if s and s["expires"] > time.time() else None
+            if s and s["expires"] > time.time():
+                return s
+        if isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9_-]{43}", sid):
+            return {"auth": False, "csrf": hmac.new(self.key, sid.encode(), "sha256").hexdigest(), "flash": ""}
+        return None
 
     def drop(self, sid):
         with self.lock:
@@ -203,25 +217,126 @@ class Sessions:
 
 
 class Limiter:
-    """Failed tries per client in a sliding window, plus a cap across all clients."""
+    """Failed tries per client in a sliding window, and from everyone. A client past its own limit is refused; past
+    everyone's (busy), the caller decides, so others' tries can't lock the owner out: a known browser logs in, a claim
+    waits. Bounded: the last tries of at most `most` clients, the stalest dropped first."""
 
-    def __init__(self, tries=TRIES, window=WINDOW):
-        self.tries, self.window, self.fails, self.lock = tries, window, {}, threading.Lock()
+    def __init__(self, tries=TRIES, window=WINDOW, most=MAX_CLIENTS):
+        self.tries, self.window, self.most, self.fails, self.lock = tries, window, most, {}, threading.Lock()
+        self.all = collections.deque(maxlen=4 * tries)
 
     def _recent(self, key, now):
-        self.fails[key] = [t for t in self.fails.get(key, []) if now - t < self.window]
-        return self.fails[key]
+        recent = [t for t in self.fails.pop(key, ()) if now - t < self.window]
+        if recent:
+            self.fails[key] = recent  # to the end: the stalest come first
+        return recent
 
-    def blocked(self, ip, now=None):
-        now = now or time.monotonic()
+    def blocked(self, key, now=None):
+        now = time.monotonic() if now is None else now
         with self.lock:
-            return len(self._recent(ip, now)) >= self.tries or len(self._recent("*", now)) >= 4 * self.tries
+            return len(self._recent(key, now)) >= self.tries
 
-    def fail(self, ip, now=None):
-        now = now or time.monotonic()
+    def busy(self, now=None):
+        now = time.monotonic() if now is None else now
         with self.lock:
-            self._recent(ip, now).append(now)
-            self._recent("*", now).append(now)
+            return len(self.all) == self.all.maxlen and now - self.all[0] < self.window
+
+    def fail(self, key, now=None):
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            self.fails[key] = (self._recent(key, now) + [now])[-self.tries:]
+            while len(self.fails) > self.most:
+                del self.fails[next(iter(self.fails))]
+            self.all.append(now)
+
+
+def client_key(ip):
+    """The login limit's key for an address: an IPv6 one by its /64, which one machine can fill with addresses."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    return str(ipaddress.ip_network(f"{a}/64", strict=False)) if a.version == 6 and not a.is_loopback else str(a)
+
+
+def known_mark(stored):
+    """The known-browser cookie for a password: an HMAC under its stored hash, so a new password (a claim, a reset)
+    forgets every browser."""
+    return hmac.new(stored.strip().encode(), b"tvlink known browser", "sha256").hexdigest() if stored else ""
+
+
+def same(given, want):
+    """Constant-time, for any text: compare_digest refuses non-ASCII str."""
+    return isinstance(given, str) and bool(given) and hmac.compare_digest(given.encode(), want.encode())
+
+
+def host_allowed(host, name, extra=()):
+    """Whether a Host header is one this console answers to: an IP address, localhost, this machine's name or
+    name.local, or one in extra. Any other name could be anyone's pointed here (DNS rebinding). Blank: not a browser."""
+    host = host.strip().lower()
+    if not host:
+        return True
+    if host.startswith("["):  # [IPv6]:port
+        h = host[1:host.index("]")] if "]" in host else "-"
+    else:
+        h = host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+    try:
+        ipaddress.ip_address(h)
+        return True
+    except ValueError:
+        pass
+    name = name.lower()
+    return h.rstrip(".") in ("localhost", name, f"{name}.local", *(x.lower() for x in extra))
+
+
+def user_uid(name, dynamic="/run/systemd/dynamic-uid"):
+    """A user's uid, or None. A DynamicUser from systemd's own link (direct:NAME, to the uid), which needs no
+    nss-systemd: minimal images have only "passwd: files"; then the user database."""
+    try:
+        uid = os.readlink(os.path.join(dynamic, "direct:" + name))
+        if uid.isdigit():
+            return int(uid)
+    except OSError:
+        pass
+    try:
+        return pwd.getpwnam(name).pw_uid
+    except KeyError:
+        return None
+
+
+def end_point(addr, port):
+    """(address, port) of a socket end, an IPv4-mapped IPv6 address as plain IPv4, or None."""
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return None
+    return (ip.ipv4_mapped or ip if ip.version == 6 else ip), int(port)
+
+
+def proc_end(field):
+    """An end from /proc/net/tcp{,6}: hex address (32-bit words in the CPU's byte order) and hex port."""
+    addr, port = field.rsplit(":", 1)
+    if len(addr) not in (8, 32):
+        raise ValueError(field)
+    raw = b"".join(int(addr[i:i + 8], 16).to_bytes(4, sys.byteorder) for i in range(0, len(addr), 8))
+    return end_point(str(ipaddress.ip_address(raw)), int(port, 16))
+
+
+def peer_uid(peer, ours, tables=("/proc/net/tcp", "/proc/net/tcp6")):
+    """The user whose socket on this machine connects from `peer` to `ours` (each (address, port)), or None. The whole
+    address pair must match: the same port on another loopback address is someone else's socket."""
+    peer, ours = end_point(*peer[:2]), end_point(*ours[:2])
+    if peer is None or ours is None or peer == ours:
+        return None
+    for path in tables:
+        for line in (read_file(path) or "").splitlines()[1:]:
+            f = line.split()
+            try:
+                if f[3] == "01" and proc_end(f[1]) == peer and proc_end(f[2]) == ours:  # established
+                    return int(f[7])
+            except (IndexError, ValueError):
+                continue
+    return None
 
 
 # The unit, through tvlink
@@ -229,12 +344,33 @@ class Limiter:
 def tvlink(*args, root=True, timeout=90, stdin=None):
     """(ok, stdout, stderr). A list of arguments, never a shell; root through sudo's fixed list. stdin: text to send."""
     cmd = ([SUDO, "-n", CLI] if root else [CLI]) + list(args)
+    try:  # a group of its own, so a timeout ends all of it
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                             start_new_session=True)
+    except OSError as e:
+        return False, "", f"Can't run tvlink: {e.strerror}"
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout,
-                           **({"stdin": subprocess.DEVNULL} if stdin is None else {"input": stdin}))
-        return p.returncode == 0, p.stdout.strip(), p.stderr.strip()
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return False, "", str(e)
+        out, err = p.communicate(stdin, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        stop(p)
+        return False, "", f"No answer from tvlink {args[0] if args else ''} in {timeout} s: stopped. Try again"
+    return p.returncode == 0, out.strip(), err.strip()
+
+
+def stop(p, grace=5):
+    """End a command and all it started: TERM to its group (sudo passes it on to tvlink, which stops its unit), then
+    KILL to what is left."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            pass
+        try:
+            p.communicate(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def schema():
@@ -418,7 +554,8 @@ def overlay_next(text):
 
 
 def update(url, sha256):
-    ok, out, err = tvlink("update", url, sha256, timeout=330)
+    """(ok, message) of tvlink update. The checksum in any case, as tools print it (tvlink takes lower case)."""
+    ok, out, err = tvlink("update", url.strip(), sha256.strip().lower(), timeout=330)
     return ok, out or err or "Failed"
 
 
@@ -458,6 +595,9 @@ def unit_from_form(form):
     if url.scheme not in ("http", "https") or not url.hostname or "@" in url.netloc or url.query or url.fragment \
             or not re.fullmatch(r"[A-Za-z0-9.:\[\]/_-]+", u["url"]):
         raise ValueError("URL is the unit's address, eg https://tv-lobby-01.example.com")
+    if url.scheme == "http" and not form.get("plain"):
+        raise ValueError("An http:// URL sends the unit's API token unencrypted: tick Plain HTTP to use it anyway, "
+                         "on a trusted network only")
     u["url"] = u["url"].rstrip("/")
     if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", u["token"]):
         raise ValueError("API token is the one made on the unit's API Tokens page, eg tvl_...")
@@ -537,10 +677,9 @@ class Remote:
                 return r.status, r.read(16 * 2**20), r.headers.get_content_type()
         except urllib.error.HTTPError as err:
             code, ctype, where = err.code, err.headers.get_content_type(), err.headers.get("Location", "")
-            text = err.read(65536)
+            text = self.rest(err)
         except (OSError, http.client.HTTPException, ValueError) as err:  # URLError and timeouts are OSErrors
-            why = getattr(err, "reason", err)
-            raise UnitError(f"No answer from {self.name}: {getattr(why, 'strerror', None) or why}")
+            raise self.no_answer(err) from None
         if 300 <= code < 400:
             raise UnitError(f"{self.name} sent us to a login page" + (": check its Cloudflare Access service token"
                             if "cloudflareaccess.com" in where else f" ({code})"))
@@ -550,6 +689,17 @@ class Remote:
             raise UnitError(f"{self.name} answered HTTP {code}, not as a tvlink console" +
                             (": check its Cloudflare Access service token" if code == 403 else ""))
         return code, text, ctype
+
+    def no_answer(self, err):
+        why = getattr(err, "reason", err)
+        return UnitError(f"No answer from {self.name}: {getattr(why, 'strerror', None) or why}")
+
+    def rest(self, err):
+        """The body of an error answer; a unit that stops or stalls halfway through it did not answer."""
+        try:
+            return err.read(65536)
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise self.no_answer(e) from None
 
     def json(self, method, path, body=None, timeout=15):
         code, text, ctype = self.call(method, path, body, timeout)
@@ -704,13 +854,26 @@ def kiosk_gid():
     return gid if gid in os.getgroups() else -1
 
 
-def claim_code(gid=None):
-    """The current claim code, made when needed (at start, or after a reset without a restart). On a unit the splash
-    shows it: readable by the kiosk's group, not by every local account, since with it a local process could claim
-    the console, then reach root."""
+CLAIM = {"until": None}  # when the claim code stops working (monotonic): CLAIM_MIN after the first claim_code()
+
+
+def claim_code(gid=None, now=None):
+    """The current claim code, made when needed (at start, or after a reset without a restart); "" once claimed, or
+    CLAIM_MIN minutes after the start, when it is removed (and leaves the splash), so a unit left unclaimed can't be
+    claimed later by whoever sees its TV. On a unit the splash shows it: readable by the kiosk's group, not by every
+    local account, since with it a local process could claim the console, then reach root."""
+    now = time.monotonic() if now is None else now
     with CLAIM_LOCK:
         path = os.path.join(RUN, "claim")
         code = (read_file(path) or "").strip()
+        if CLAIM["until"] is None:
+            CLAIM["until"] = now + CLAIM_MIN * 60
+        if now >= CLAIM["until"]:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            return ""
         if not code and not claimed():
             code, gid = new_code(), -1 if FLEET else kiosk_gid() if gid is None else gid
             write_file(path, code + "\n", 0o600 if gid == -1 else 0o640, gid)
@@ -722,6 +885,8 @@ def claim(code, password, repeat):
     with CLAIM_LOCK:
         if claimed():
             return "Already claimed"
+        if CLAIM["until"] is not None and time.monotonic() >= CLAIM["until"]:
+            return "The claim code has expired"
         if not code_matches(code, (read_file(os.path.join(RUN, "claim")) or "").strip()):
             return "Wrong claim code"
         if len(password) < MIN_PASSWORD:
@@ -875,11 +1040,33 @@ def page_keys(sch, wifi):
 
 # HTTP
 
+class Deadline(io.RawIOBase):
+    """A socket's reads, all over by a time: a client can't hold a thread by sending a byte now and then."""
+
+    def __init__(self, sock, secs):
+        self.sock, self.end = sock, time.monotonic() + secs
+
+    def readable(self):
+        return True
+
+    def readinto(self, buf):
+        left = self.end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("Request too slow")
+        self.sock.settimeout(left)
+        return self.sock.recv_into(buf)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version, sys_version = "tvlink-console", ""
-    timeout = 60  # a client that stops sending frees its thread
+    timeout, read_secs = 60, READ_SECS  # for each write; for the whole request, line, headers and body
     sessions, limiter, tokens = Sessions(), Limiter(), Tokens(os.path.join(STATE, "tokens.json"))
     units = Units(os.path.join(STATE, "units.json"))  # fleet mode
+    via_tunnel = False
+
+    def setup(self):
+        super().setup()
+        self.rfile = io.BufferedReader(Deadline(self.connection, self.read_secs))
 
     def do_GET(self):
         self.route("GET")
@@ -915,8 +1102,8 @@ class Handler(BaseHTTPRequestHandler):
     def json(self, code, obj):
         self.reply(code, json.dumps(obj, indent=1) + "\n", "application/json")
 
-    def redirect(self, to, cookie=None):
-        self.reply(303, "", headers=[("Location", to)] + ([("Set-Cookie", cookie)] if cookie else []))
+    def redirect(self, to, *cookies):
+        self.reply(303, "", headers=[("Location", to)] + [("Set-Cookie", c) for c in cookies if c])
 
     def page(self, title, body, path="", flash="", bad=False):
         """A whole page. path: where it is, below self.base (in fleet mode /u/NAME for a unit's pages)."""
@@ -942,15 +1129,41 @@ class Handler(BaseHTTPRequestHandler):
         return self.headers.get("X-Forwarded-Proto", "").lower() == "https" or '"scheme":"https"' in visitor
 
     def client_ip(self):
-        """The peer, or for a request through cloudflared on this machine, the visitor Cloudflare names: so the login
-        limit counts each visitor, not the tunnel. Only from loopback: no one on the network can pick their own."""
-        peer = self.client_address[0].removeprefix("::ffff:")
-        try:
-            if ipaddress.ip_address(peer).is_loopback:
+        """The peer, or through the tunnel, the visitor Cloudflare names: so the login limit counts each visitor, not
+        the tunnel. Only from cloudflared itself: anyone else on this machine or the network can't pick their own."""
+        if self.via_tunnel:
+            try:
                 return str(ipaddress.ip_address(self.headers.get("Cf-Connecting-IP", "").strip()))
+            except ValueError:
+                pass
+        return self.client_address[0].removeprefix("::ffff:")
+
+    @staticmethod
+    def tunnel_uid():
+        """cloudflared's user (a DynamicUser: only while it runs), or None."""
+        return user_uid(TUNNEL_USER)
+
+    def from_tunnel(self):
+        """Whether the request came from cloudflared on this machine: loopback, from a socket of the tunnel's user,
+        not the kiosk's browser or a local account (nor an SSH forward to the fleet)."""
+        peer = self.client_address[0]
+        try:
+            if not ipaddress.ip_address(peer.removeprefix("::ffff:")).is_loopback:
+                return False
         except ValueError:
-            pass
-        return peer
+            return False
+        uid = self.tunnel_uid()
+        return uid is not None and peer_uid(self.client_address, self.connection.getsockname()) == uid
+
+    def known(self):
+        """Whether this browser has logged in here with the current password (its known-browser cookie)."""
+        mark = known_mark(read_file(os.path.join(STATE, "password")) or "")
+        return bool(mark) and same(self.jar["tvlink_known"].value if "tvlink_known" in self.jar else "", mark)
+
+    def known_cookie(self):
+        mark = known_mark(read_file(os.path.join(STATE, "password")) or "")
+        secure = "; Secure" if self.https() else ""
+        return f"tvlink_known={mark}; Path=/; Max-Age={KNOWN_TTL}; HttpOnly; SameSite=Strict{secure}" if mark else None
 
     def cookie(self, sid):
         secure = "; Secure" if self.https() else ""
@@ -979,11 +1192,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # Requests
 
-    def body(self):
+    def read_body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if not 0 <= n <= 65536:  # -1 would read to the end, however long
             raise ValueError("Request too large")
         return self.rfile.read(n).decode(errors="replace") if n else ""
+
+    def body(self):
+        return self.raw
 
     def form(self):
         return {k: v[0] for k, v in parse_qs(self.body(), keep_blank_values=True).items()}
@@ -991,28 +1207,50 @@ class Handler(BaseHTTPRequestHandler):
     def route(self, method):
         url = urlsplit(self.path)
         path, query = url.path, {k: v[0] for k, v in parse_qs(url.query).items()}
-        jar = SimpleCookie()
+        self.jar = SimpleCookie()
         try:
-            jar.load(self.headers.get("Cookie", ""))
+            self.jar.load(self.headers.get("Cookie", ""))
         except Exception:  # a malformed cookie header is just no session
             pass
-        self.sid = jar["tvlink"].value if "tvlink" in jar else None
+        self.sid = self.jar["tvlink"].value if "tvlink" in self.jar else None
         self.sess = self.sessions.get(self.sid)
         self.unit, self.base, self.name = LOCAL, "", "Fleet" if FLEET else socket.gethostname()
         self.nav = FLEET_NAV if FLEET else NAV
         try:
+            self.raw = ""
+            self.raw = self.read_body()  # all of it, before the deadline
+            self.connection.settimeout(self.timeout)
+            self.via_tunnel = self.from_tunnel()
+            host, origin = self.headers.get("Host", ""), self.headers.get("Origin", "")
+            if not self.via_tunnel and not host_allowed(host, socket.gethostname(), HOSTS):
+                return self.reply(421, f"This console answers to its own name or address, not {host[:100]}: see "
+                                       f"TVLINK_CONSOLE_HOSTS in docs/console.md\n", "text/plain; charset=utf-8")
+            if method != "GET" and origin not in ("", "null") and not self.via_tunnel and \
+                    urlsplit(origin).netloc.lower() != host.strip().lower():
+                return self.reply(403, "From another site: refused\n", "text/plain; charset=utf-8")
             if path == "/console.css":
                 return self.reply(200, CSS, "text/css; charset=utf-8")
             if path.startswith("/api/") and not FLEET:
                 return self.api(method, path, query)
             return self.pages(method, path)
-        except ValueError as err:
-            return self.reply(400, str(err), "text/plain; charset=utf-8")
-        except UnitError as err:  # fleet mode: the unit did not answer as it should
-            return self.reply(502, self.page("Can't Reach the Unit", f"<p>{e(str(err))}</p>"))
+        except Exception as err:
+            self.failed(err, method, path)
+
+    def failed(self, err, method, path):
+        """The answer to a request that raised err; nothing if the client is gone."""
+        try:
+            if isinstance(err, ValueError):
+                return self.reply(400, str(err), "text/plain; charset=utf-8")
+            if isinstance(err, UnitError):  # fleet mode: the unit did not answer as it should
+                return self.reply(502, self.page("Can't Reach the Unit", f"<p>{e(str(err))}</p>"))
+            # A bug, or a client gone or too slow: one line in the journal, of the request its path alone
+            self.log_error("%s on %s %s", type(err).__name__, method, path)
+            self.reply(500, "Something went wrong\n", "text/plain; charset=utf-8")
+        except OSError:
+            self.close_connection = True
 
     def csrf_ok(self, given):
-        return bool(self.sess and given and hmac.compare_digest(str(given), self.sess["csrf"]))
+        return bool(self.sess) and same(given, self.sess["csrf"])
 
     def pages(self, method, path):
         ip = self.client_ip()
@@ -1053,21 +1291,55 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, self.page("Not Found", '<p><a href="/">Back</a></p>'))
         return handler(method, form)
 
+    def plain(self):
+        """A warning when the password would cross the network unencrypted: plain HTTP, not from this machine."""
+        try:
+            local = ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:")).is_loopback
+        except ValueError:
+            local = False
+        if self.https() or local:
+            return ""
+        return ('<p class="hint">Not encrypted: anyone on this network who is listening could read the password. '
+                'Use it here only on a network you trust; from elsewhere, through the tunnel (https).</p>')
+
+    def check(self, password, key, spared=False):
+        """The console password, within the login limit for key: an error, or None. spared: not held to the limit
+        from everyone (a known browser, a session), so others' tries can't lock it out."""
+        with LOGIN_LOCK:
+            if self.limiter.blocked(key) or not spared and self.limiter.busy():
+                return "Too many tries. Wait a few minutes" + ("." if spared else (
+                    ", or use a browser that has logged in here before."))
+            if not check_password(password, read_file(os.path.join(STATE, "password")) or ""):
+                self.limiter.fail(key)
+                return "Wrong password"
+        return None
+
     def claim_page(self, method, ip):
         cookie, msg, title = self.anon(), "", "Claim This Console" if FLEET else "Claim This Unit"
-        claim_code()
+        if not claim_code():
+            again = ("restart the fleet console (<code>sudo systemctl restart tvlink-fleet</code>), then <code>sudo "
+                     f"cat {e(RUN)}/claim</code>" if FLEET else "restart the unit (unplug it and plug it in again), "
+                     "or run <code>sudo tvlink console claim</code> on it")
+            body = (f'<div class="narrow"><p>The claim code has expired: it works for {CLAIM_MIN} minutes after the '
+                    f'{"fleet console" if FLEET else "unit"} starts. For a new one, {again}.</p></div>')
+            return self.reply(403, self.page(title, body), headers=[("Set-Cookie", cookie)] if cookie else [])
         if method == "POST":
             form = self.form()
             if not self.csrf_ok(form.get("csrf")):
                 msg = "The form expired. Try again."
             else:
+                key = client_key(ip)
                 with LOGIN_LOCK:
-                    msg = "Too many tries. Wait a few minutes." if self.limiter.blocked(ip) else claim(
-                        form.get("code", ""), form.get("password", ""), form.get("repeat", ""))
-                    if msg == "Wrong claim code":
-                        self.limiter.fail(ip)
+                    if self.limiter.blocked(key):
+                        msg = "Too many tries. Wait a few minutes."
+                    else:
+                        if self.limiter.busy():  # many wrong codes from everyone: slower, but never shut
+                            time.sleep(CLAIM_BRAKE)
+                        msg = claim(form.get("code", ""), form.get("password", ""), form.get("repeat", ""))
+                        if msg == "Wrong claim code":
+                            self.limiter.fail(key)
                 if msg is None:
-                    return self.redirect("/", self.start_session(True))
+                    return self.redirect("/", self.start_session(True), self.known_cookie())
         where = (f"the code from <code>sudo cat {e(RUN)}/claim</code> on the fleet server" if FLEET else
                  "the code shown on its TV (or from <code>sudo tvlink console claim</code>)")
         body = (f'<div class="narrow"><p>This {"fleet console" if FLEET else "unit"} has no password yet. Enter '
@@ -1080,7 +1352,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<p class="hint">At least {MIN_PASSWORD} characters.</p></div>'
                 f'<div class="field"><label for="repeat">Repeat Password</label><input type="password" id="repeat" '
                 f'name="repeat" autocomplete="new-password" required></div><button>{title}</button>'
-                f'</form></div>')
+                f'</form>{self.plain()}</div>')
         self.reply(400 if msg else 200, self.page(title, body, flash=msg, bad=True),
                    headers=[("Set-Cookie", cookie)] if cookie else [])
 
@@ -1093,21 +1365,17 @@ class Handler(BaseHTTPRequestHandler):
             if not self.csrf_ok(form.get("csrf")):
                 msg = "The form expired. Try again."
             else:
-                with LOGIN_LOCK:
-                    if self.limiter.blocked(ip):
-                        msg = "Too many tries. Wait a few minutes."
-                    elif not check_password(form.get("password", ""), read_file(os.path.join(STATE, "password")) or ""):
-                        self.limiter.fail(ip)
-                        msg = "Wrong password"
+                known = self.known()  # its own count: others' wrong tries can't shut it out
+                msg = self.check(form.get("password", ""), "known browser" if known else client_key(ip), known)
                 if not msg:
-                    return self.redirect("/", self.start_session(True))
+                    return self.redirect("/", self.start_session(True), self.known_cookie())
         reset = (f"On the fleet server: <code>sudo rm {e(STATE)}/password</code>, restart tvlink-fleet and claim it"
                  " again"
                  if FLEET else "On the unit: <code>sudo tvlink console reset</code>")
         body = (f'<div class="narrow"><form method="post" action="/login" class="card">{csrf_input(self.sess)}'
                 f'<div class="field"><label for="password">Password</label><input type="password" id="password" '
                 f'name="password" autocomplete="current-password" autofocus required></div>'
-                f'<button>Log In</button></form><p class="hint">Forgotten it? {reset}.</p></div>')
+                f'<button>Log In</button></form>{self.plain()}<p class="hint">Forgotten it? {reset}.</p></div>')
         self.reply(401 if msg else 200, self.page("Log In", body, flash=msg, bad=True),
                    headers=[("Set-Cookie", cookie)] if cookie else [])
 
@@ -1272,9 +1540,20 @@ class Handler(BaseHTTPRequestHandler):
                        for w, text in self.unit.logs().items())
         self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
 
+    def again(self, form):
+        """The password again, before what runs as root or outlasts the session (Update, a new API token), so a
+        session cookie alone is not enough: an error, or None."""
+        return self.check(form.get("password", ""), f"session {self.sid}", True)
+
+    def password_field(self):
+        return ('<div class="field"><label for="password">Your Password</label><input type="password" id="password" '
+                'name="password" autocomplete="current-password" required><p class="hint">The one you log in with, '
+                'again: this reaches root on the unit.</p></div>')
+
     def update_page(self, method, form):
         if method == "POST":
-            ok, msg = self.unit.update(form.get("url", "").strip(), form.get("sha256", "").strip().lower())
+            ok, msg = (False, err) if (err := self.again(form)) else self.unit.update(form.get("url", ""),
+                                                                                       form.get("sha256", ""))
             return self.flash_back(self.base + "/update", msg, not ok)
         flash, bad = self.take_flash()
         csrf = csrf_input(self.sess)
@@ -1287,7 +1566,8 @@ class Handler(BaseHTTPRequestHandler):
                 f'name="url" placeholder="https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz" '
                 f'required></div><div class="field"><label for="sha256">SHA-256</label><input id="sha256" '
                 f'name="sha256" autocomplete="off" pattern="[0-9a-fA-F]{{64}}" required><p class="hint">On your '
-                f'computer: <code>curl -sL URL | shasum -a 256</code></p></div><button>Install</button></form>')
+                f'computer: <code>curl -sL URL | shasum -a 256</code></p></div>{self.password_field()}'
+                f'<button>Install</button></form>')
         self.reply(200, self.page("Update", body, "/update", flash, bad))
 
     def tokens_page(self, method, form):
@@ -1312,6 +1592,8 @@ class Handler(BaseHTTPRequestHandler):
         flash = ""
         if method == "POST":
             try:
+                if err := self.again(form):
+                    raise ValueError(err)
                 token = self.tokens.create(form.get("name", ""))
                 body = (f'<section><label for="token">Token for {e(form["name"].strip())}</label>'
                         f'<input id="token" class="secret" value="{e(token)}" readonly>'
@@ -1322,7 +1604,8 @@ class Handler(BaseHTTPRequestHandler):
                 flash = str(err)
         body = (f'<form method="post" action="/tokens/new" class="card">{csrf_input(self.sess)}<div class="field">'
                 f'<label for="name">Name</label><input id="name" name="name" maxlength="40" placeholder="fleet" '
-                f'value="{e(form.get("name", ""))}" required></div><button>Create Token</button></form>')
+                f'value="{e(form.get("name", ""))}" required></div>{self.password_field()}<button>Create Token</button>'
+                f'</form>')
         self.reply(400 if flash else 200, self.page("New Token", body, "/tokens", flash, bool(flash)))
 
     # Fleet mode
@@ -1379,7 +1662,8 @@ class Handler(BaseHTTPRequestHandler):
                 flash = str(err)
         fields = [("name", "Name", "text", "tv-lobby-01", "Letters, digits, dots, dashes or underscores."),
                   ("url", "URL", "text", "https://tv-lobby-01.example.com",
-                   "The unit's console: its tunnel's hostname, or http://NAME.local on the same network."),
+                   "The unit's console: its tunnel's hostname, or http://NAME.local on the same network (tick Plain "
+                   "HTTP)."),
                   ("token", "API Token", "password", "tvl_...", "Made on the unit's API Tokens page."),
                   ("access_id", "Access Client ID", "text", "", "Optional: a Cloudflare Access service token in front "
                    "of the unit."),
@@ -1388,7 +1672,10 @@ class Handler(BaseHTTPRequestHandler):
             f'<div class="field"><label for="{k}">{label}</label><input type="{t}" id="{k}" name="{k}" '
             f'placeholder="{p}" autocomplete="off"' + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") +
             f'{" required" if k in ("name", "url", "token") else ""}><p class="hint">{hint}</p></div>'
-            for k, label, t, p, hint in fields) + '<button>Add Unit</button></form>')
+            for k, label, t, p, hint in fields) + '<div class="field"><label class="check"><input type="checkbox" '
+            f'name="plain"{" checked" if form.get("plain") else ""}> Plain HTTP</label><p class="hint">For an http:// '
+            'URL: its API token then crosses the network unencrypted, so on a trusted network only.</p></div>'
+            '<button>Add Unit</button></form>')
         self.reply(400 if flash else 200, self.page("New Unit", body, "/units", flash, bool(flash)))
 
     # API
@@ -1413,6 +1700,9 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 return self.json(400, {"error": "Body is a JSON object"})
         route = (method, path)
+        if who == "session" and route in (("POST", "/api/update"), ("POST", "/api/tokens")) and (
+                err := self.again({"password": str(data.get("password", ""))})):  # a cookie alone is not enough
+            return self.json(403, {"error": err})
         if route == ("GET", "/api/status"):
             return self.json(200, status(brief=query.get("brief") == "1"))
         if route == ("GET", "/api/settings"):
@@ -1464,8 +1754,52 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class Server(ThreadingHTTPServer):
+    """A thread a connection, but at most max_conns at once and max_per_client from one address (loopback, where the
+    tunnel comes from, aside): more are closed at once, so slow clients can't use up threads and files."""
+    daemon_threads = True
+    max_conns, max_per_client = MAX_CONNS, MAX_PER_CLIENT
+
+    def __init__(self, *args, **kwargs):
+        self.conns, self.conns_lock = collections.Counter(), threading.Lock()
+        super().__init__(*args, **kwargs)
+
+    @staticmethod
+    def client(address):
+        """The key to count a peer's connections by, or None for loopback."""
+        ip = address[0].removeprefix("::ffff:")
+        try:
+            return None if ipaddress.ip_address(ip).is_loopback else client_key(ip)
+        except ValueError:
+            return ip
+
+    def process_request(self, request, client_address):
+        key = self.client(client_address)
+        with self.conns_lock:
+            if sum(self.conns.values()) >= self.max_conns or key and self.conns[key] >= self.max_per_client:
+                return self.shutdown_request(request)
+            self.conns[key] += 1
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.done(key)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.done(self.client(client_address))
+
+    def done(self, key):
+        with self.conns_lock:
+            self.conns[key] -= 1
+            if self.conns[key] <= 0:
+                del self.conns[key]
+
+
+class Server6(Server):
     """IPv6 and IPv4 on one socket."""
-    address_family, daemon_threads = socket.AF_INET6, True
+    address_family = socket.AF_INET6
 
     def server_bind(self):
         self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
@@ -1474,12 +1808,16 @@ class Server(ThreadingHTTPServer):
 
 def main():
     claim_code()
+    if not claimed():  # off the splash once it expires, even with no one at the claim page
+        expire = threading.Timer(CLAIM_MIN * 60 + 1, claim_code)
+        expire.daemon = True
+        expire.start()
     try:
-        server = (Server if ":" in ADDR else ThreadingHTTPServer)((ADDR, PORT), Handler)
+        server = (Server6 if ":" in ADDR else Server)((ADDR, PORT), Handler)
     except OSError:  # no IPv6
         if ADDR != "::":
             raise
-        server = ThreadingHTTPServer(("", PORT), Handler)
+        server = Server(("", PORT), Handler)
     mode = "claimed" if claimed() else "claim mode"
     print(f"{'Fleet console' if FLEET else 'Console'} on {ADDR} port {PORT}, {mode}", flush=True)
     server.serve_forever()
@@ -1487,7 +1825,7 @@ def main():
 
 def test():
     import tempfile
-    global STATE, RUN
+    global STATE, RUN, SUDO
     stored = hash_password("correct horse", 1000)
     assert stored.startswith("pbkdf2_sha256$1000$") and check_password("correct horse", stored)
     assert not check_password("wrong horse", stored) and not check_password("x", "") and not check_password("x", None)
@@ -1496,15 +1834,55 @@ def test():
     assert re.fullmatch(r"[A-HJ-NP-Z2-9]{3}-[A-HJ-NP-Z2-9]{3}", code), code
     assert code_matches(code.lower().replace("-", " "), code) and not code_matches("", "")
     assert not code_matches(code, "")
-    # Sessions: anonymous ones are capped, expiry holds, ids rotate
+    # Sessions: only logged-in ones are kept, so form loads push out no one; an anonymous one's CSRF token comes from
+    # its id; expiry holds
     ss = Sessions()
     sid = ss.new(True)
     assert ss.get(sid)["auth"] and len(ss.get(sid)["csrf"]) > 30 and ss.get("nope") is None and ss.get(None) is None
-    for _ in range(MAX_ANON + 50):
-        ss.new()
-    assert ss.get(sid) and sum(not v["auth"] for v in ss.data.values()) <= MAX_ANON
+    anon = [ss.new() for _ in range(1000)]
+    assert list(ss.data) == [sid] and ss.get(anon[0]) == ss.get(anon[0]) and not ss.get(anon[0])["auth"]
+    assert ss.get(anon[0])["csrf"] != ss.get(anon[1])["csrf"] != Sessions().get(anon[1])["csrf"]
     ss.data[sid]["expires"] = time.time() - 1
-    assert ss.get(sid) is None
+    assert not ss.get(sid)["auth"]  # just anonymous now
+    # Constant-time compares take any text (compare_digest refuses non-ASCII str); the known-browser mark
+    assert same("abc", "abc") and not same("\xe9", "abc") and not same("", "") and not same(None, "x")
+    assert known_mark("") == "" and known_mark("a\n") == known_mark("a") != known_mark("b")
+    # Host: an address or this machine's own names, else it could be anyone's name pointed here (DNS rebinding)
+    for h in ("", "192.0.2.5", "192.0.2.5:8080", "[fe80::1]", "[::1]:80", "localhost", "LOCALHOST:80", "tv-1",
+              "tv-1.local", "tv-1.local.", "Tv-1.Local:80", "tv.example.com"):
+        assert host_allowed(h, "tv-1", ["tv.example.com"]), h
+    for h in ("attacker.example", "tv-1.attacker.example", "localhost.attacker.example", "x:y:z", "[::1"):
+        assert not host_allowed(h, "tv-1"), h
+    # cloudflared's socket, found by its user in the kernel's table: the whole address pair, established only
+    def hx(addr, port):  # as the kernel writes it: 32-bit words in the CPU's byte order
+        raw = ipaddress.ip_address(addr).packed
+        return "".join(f"{int.from_bytes(raw[i:i + 4], sys.byteorder):08X}" for i in range(0, len(raw), 4)) \
+            + f":{port:04X}"
+    with tempfile.TemporaryDirectory() as tmp:
+        t, t6 = os.path.join(tmp, "tcp"), os.path.join(tmp, "tcp6")
+        row = "   {}: {} {} {} 00000000:00000000 00:00000000 00000000 {:>5} 0 1\n"
+        lo, lo6, mapped = "127.0.0.1", "::1", "::ffff:127.0.0.1"
+        head = "  sl  local_address rem_address   st ... uid\n"
+        write_file(t, head + row.format(0, hx(lo, 80), hx(lo, 50000), "01", 999)
+                   + row.format(1, hx(lo, 50000), hx(lo, 80), "01", 123)
+                   + row.format(2, hx(lo, 50001), hx(lo, 80), "0A", 124) + "junk\n")
+        write_file(t6, head + row.format(0, hx(lo6, 50002), hx(lo6, 80), "01", 125)
+                   + row.format(1, hx(mapped, 50003), hx(mapped, 80), "01", 126))
+        tabs = [t, t6]
+        assert hx(lo, 80) in ("0100007F:0050", "7F000001:0050")
+        assert peer_uid((lo, 50000), (lo, 80), tabs) == 123 and peer_uid((mapped, 50000), (mapped, 80), tabs) == 123
+        assert peer_uid((lo6, 50002, 0, 0), (lo6, 80, 0, 0), tabs) == 125
+        assert peer_uid((lo, 50003), (lo, 80), tabs) == 126
+        # the same port on another loopback address is a local account's socket, not cloudflared's
+        for peer, ours in ((("127.0.0.2", 50000), (lo, 80)), ((lo6, 50000), (lo6, 80)),
+                           ((lo, 50000), ("127.0.0.2", 80)), ((lo, 50000), (lo, 8080)), ((lo, 50001), (lo, 80)),
+                           ((lo, 80), (lo, 80)), (("x", 1), (lo, 80))):
+            assert peer_uid(peer, ours, tabs) is None, (peer, ours)
+        # its user, from systemd's link without the user database; a broken link or none falls back to it
+        os.symlink("61234", os.path.join(tmp, "direct:tvlink-tunnel"))
+        os.symlink("x", os.path.join(tmp, "direct:odd"))
+        assert user_uid("tvlink-tunnel", tmp) == 61234 and user_uid("no-such-user-tvlink", tmp) is None
+        assert user_uid("odd", tmp) is None and user_uid("root", tmp) == 0
     # Local content on Status: where from, and how many files
     assert content_label({"source": "usb", "files": ["/run/tvlink-usb/tvlink/a.png"]}) == "USB stick, 1 file"
     assert content_label({"source": "synced", "files": ["a.png", "b.mp4"]}) == "Synced, 2 files"
@@ -1524,15 +1902,25 @@ def test():
         os.mkfifo(path("fifo"))
         assert read_status(path("status.js")) == {"state": "ready"}
         assert all(read_status(path(n)) == {} for n in ("link", "fifo", "big", "list", "none"))
-    # Rate limit: per client, then for everyone, and the window slides
-    lim = Limiter(3, 60)
+    # Rate limit: per client, and the window slides; past everyone's limit busy, which by itself refuses no one
+    lim = Limiter(3, 60, most=50)
     for _ in range(3):
         assert not lim.blocked("192.0.2.1", 100)
         lim.fail("192.0.2.1", 100)
     assert lim.blocked("192.0.2.1", 100) and not lim.blocked("192.0.2.2", 100) and not lim.blocked("192.0.2.1", 161)
+    assert not lim.busy(200)
     for i in range(12):
         lim.fail(f"198.51.100.{i}", 200)
-    assert lim.blocked("203.0.113.9", 200)
+    assert lim.busy(200) and not lim.blocked("203.0.113.9", 200) and not lim.busy(261)
+    for i in range(10_000):  # bounded: a few tries a client, the stalest clients dropped, none kept with no failures
+        lim.fail(f"2001:db8::{i:x}", 300)
+        lim.fail("192.0.2.9", 300)
+    assert len(lim.fails) == 50 and len(lim.fails["192.0.2.9"]) == 3 and len(lim.all) == 12
+    assert not lim.blocked("192.0.2.77", 300) and "192.0.2.77" not in lim.fails and not lim.blocked("192.0.2.9", 400)
+    assert "192.0.2.9" not in lim.fails
+    assert client_key("2001:db8::1") == client_key("2001:db8::ffff") == "2001:db8::/64" and client_key("::1") == "::1"
+    assert client_key("192.0.2.1") == "192.0.2.1" and client_key("x") == "x"
+    assert Server.client(("::ffff:192.0.2.1", 1)) == "192.0.2.1" and Server.client(("::1", 1)) is None
     # Settings: fields from the schema, secrets write-only, changes only, errors find their key
     keys = [{"key": "POWER_MODE", "type": "choice", "label": "Power Mode", "hint": "", "value": "schedule",
              "default": "schedule", "choices": ["always", "schedule"]},
@@ -1584,6 +1972,13 @@ def test():
         os.umask(mask)
         assert os.stat(os.path.join(tmp, "claim")).st_mode & 0o777 == 0o600 and kiosk_gid() in [-1] + os.getgroups()
         assert code and claim_code() == code and not claimed()
+        # It expires: gone from its file (and so the splash), and a claim then fails; a restart makes a new one
+        assert claim_code(now=CLAIM["until"]) == "" and not os.path.exists(os.path.join(tmp, "claim"))
+        CLAIM["until"] = time.monotonic() - 1
+        assert claim(code, "long enough pw", "long enough pw") == "The claim code has expired"
+        CLAIM["until"] = None
+        code = claim_code(-1)
+        assert code and CLAIM["until"] > time.monotonic() + CLAIM_MIN * 60 - 60
         assert claim("AAA-AAA" if code != "AAA-AAA" else "BBB-BBB", "long enough pw", "long enough pw") == \
             "Wrong claim code"
         assert claim(code, "short", "short").startswith("Use at least")
@@ -1607,60 +2002,131 @@ def test():
     assert overlay_next("off") == "off" and overlay_next("off, on after a reboot") == "on"
     assert overlay_next("on, off after a reboot") == "off" and overlay_next("") == "" and overlay_next("unknown") == ""
     assert overlay("maybe") == (False, "overlay is on or off")
-    # Behind a tunnel: the Secure flag from either header; the visitor's IP only from cloudflared on loopback
-    req = lambda peer, **h: types.SimpleNamespace(client_address=(peer, 1),
-                                                  headers={k.replace("_", "-"): v for k, v in h.items()})
+    # Behind a tunnel: the Secure flag from either header; the visitor's IP only from cloudflared (not just loopback)
+    req = lambda peer, tunnel=False, **h: types.SimpleNamespace(
+        client_address=(peer, 1), via_tunnel=tunnel, headers={k.replace("_", "-"): v for k, v in h.items()})
     assert Handler.https(req("::1", Cf_Visitor='{"scheme": "https"}'))
     assert Handler.https(req("::1", X_Forwarded_Proto="HTTPS"))
     assert not Handler.https(req("::1")) and not Handler.https(req("::1", Cf_Visitor='{"scheme":"http"}'))
-    assert Handler.client_ip(req("::ffff:127.0.0.1", Cf_Connecting_IP="203.0.113.7")) == "203.0.113.7"
+    assert Handler.client_ip(req("::ffff:127.0.0.1", True, Cf_Connecting_IP="203.0.113.7")) == "203.0.113.7"
+    assert Handler.client_ip(req("::1", Cf_Connecting_IP="203.0.113.7")) == "::1"  # the kiosk, an SSH forward
     assert Handler.client_ip(req("192.0.2.5", Cf_Connecting_IP="203.0.113.7")) == "192.0.2.5"  # not from the LAN
-    assert Handler.client_ip(req("::1", Cf_Connecting_IP="x")) == "::1" and Handler.client_ip(req("::1")) == "::1"
+    assert Handler.client_ip(req("::1", True, Cf_Connecting_IP="x")) == "::1" and Handler.client_ip(req("::1")) == "::1"
+    # tvlink's calls, through a stand-in for sudo: the checksum as tools print it; a timeout ends all the call started
+    with tempfile.TemporaryDirectory() as tmp:
+        real, SUDO = SUDO, os.path.join(tmp, "sudo")
+        write_file(SUDO, '''#!/bin/sh
+[ "$3" != slow ] || { trap 'echo >"$0.term"; exit 143' TERM; (sleep 1; echo >"$0.late") & sleep 9 & wait; }
+printf '%s\\n' "$*"
+''', 0o755)
+        try:
+            assert update(" https://e.example/a.tar.gz ", " " + "AB" * 32 + "\n") == (
+                True, f"-n {CLI} update https://e.example/a.tar.gz {'ab' * 32}")
+            t0 = time.monotonic()
+            ok, out, err = tvlink("slow", timeout=0.3)
+            assert not ok and "No answer from tvlink slow in 0.3 s: stopped" in err and time.monotonic() - t0 < 3
+            time.sleep(1.2)
+            assert os.path.exists(SUDO + ".term") and not os.path.exists(SUDO + ".late")  # TERM first, to all of it
+        finally:
+            SUDO = real
     test_fleet()
     print("ok")
 
 
 def test_server(tmp):
-    """The login page over HTTP: parallel wrong guesses with one form pass the limit no faster than one by one, and a
-    negative Content-Length is refused at once."""
+    """The pages over HTTP. The login limit: parallel guesses pass no faster than one by one, and others' failures
+    never shut out a known browser; only the tunnel names visitors. Host and Origin checks, a non-ASCII CSRF token, the
+    password again for a token, a negative Content-Length, slow clients and too many at once."""
     import http.client
     global check_password
-    write_file(os.path.join(tmp, "password"), hash_password("long enough pw", 1000) + "\n")
-    checked, real = [], check_password
+    stored = hash_password("long enough pw", 1000)
+    write_file(os.path.join(tmp, "password"), stored + "\n")
+    checked, real, tunnel = [], check_password, [None]
 
     def slow(*args):  # as slow as PBKDF2 on a Pi, more or less, so guesses overlap
         checked.append(1)
         time.sleep(0.05)
         return real(*args)
 
-    Quiet = type("Quiet", (Handler,), {"log_message": lambda *args: None, "limiter": Limiter()})
-    srv = type("Busy", (ThreadingHTTPServer,), {"request_queue_size": 64})(("127.0.0.1", 0), Quiet)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    Quiet = type("Quiet", (Handler,), {"log_message": lambda *args: None, "limiter": Limiter(), "read_secs": 0.5,
+                                        "tokens": Tokens(os.path.join(tmp, "tokens.json")),
+                                        "tunnel_uid": staticmethod(lambda: tunnel[0])})  # us, standing in
+    srv = type("Busy", (Server,), {"request_queue_size": 64})(("127.0.0.1", 0), Quiet)
+    small = type("Small", (Server,), {"max_conns": 2})(("127.0.0.1", 0), Quiet)
+    for x in (srv, small):
+        threading.Thread(target=x.serve_forever, daemon=True).start()
     check_password, port = slow, srv.server_port
-    try:
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        c.request("GET", "/login")
+
+    def call(method, path, body=None, port=port, **headers):
+        """(status, Set-Cookie values, body) for a request with these headers (names with _ for -)."""
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
         r = c.getresponse()
-        cookie = r.getheader("Set-Cookie").split(";")[0]
-        csrf = re.search(r'name="csrf" value="([^"]+)"', r.read().decode())[1]
+        return r.status, r.headers.get_all("Set-Cookie") or [], r.read().decode(), r.headers
+
+    form = "application/x-www-form-urlencoded"
+    try:
+        _, cookies, page, _ = call("GET", "/login")
+        cookie = cookies[0].split(";")[0]
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        login = lambda pw, **h: call("POST", "/login", f"csrf={csrf}&password={pw}",
+                                     **{"Cookie": cookie, "Content_Type": form, **h})
+        code, cookies, _, _ = login("long+enough+pw")
+        known = next(c.split(";")[0] for c in cookies if c.startswith("tvlink_known="))
+        session = next(c.split(";")[0] for c in cookies if c.startswith("tvlink="))
+        assert code == 303 and known == f"tvlink_known={known_mark(stored)}" and "Max-Age" in cookies[1]
+        checked.clear()
 
         def guess(i):
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
-            c.request("POST", "/login", f"csrf={csrf}&password=guess{i}",
-                      {"Cookie": cookie, "Content-Type": "application/x-www-form-urlencoded"})
-            c.getresponse().read()
+            login(f"guess{i}")
 
         ts = [threading.Thread(target=guess, args=(i,)) for i in range(20)]
         [t.start() for t in ts]
         [t.join() for t in ts]
         assert len(checked) == TRIES, len(checked)
+        code, _, page, _ = call("POST", "/login", "csrf=%C3%A9&password=x", Cookie=cookie, Content_Type=form)
+        assert code == 401 and "The form expired" in page  # not a dropped connection and a traceback
+        # Through the tunnel, each visitor counts on its own; from anyone else on loopback the header is ignored
+        assert "Too many tries" in login("x", Cf_Connecting_IP="198.51.100.1")[2]
+        tunnel[0] = os.getuid()  # the kernel's table names our own socket's user: as cloudflared's
+        for i in range(4 * TRIES - TRIES):
+            assert "Wrong password" in login("x", Cf_Connecting_IP=f"198.51.100.{i}")[2]
+        assert Quiet.limiter.busy()  # 20 failures from everyone: a new browser is refused, a known one gets in
+        code, _, page, _ = login("long+enough+pw", Cf_Connecting_IP="203.0.113.9")
+        assert code == 401 and "a browser that has logged in here before" in page
+        code, _, page, _ = login("long+enough+pw", Cf_Connecting_IP="203.0.113.9", Cookie=f"{cookie}; {known}")
+        assert code == 303, page
+        assert call("GET", "/login", Host="attacker.example")[0] == 200  # through the tunnel: any name
+        tunnel[0] = None
+        assert call("GET", "/login", Host="attacker.example")[0] == 421 and call("GET", "/login", Host="localhost")[0]
+        assert call("POST", "/login", "", Host=f"127.0.0.1:{port}", Origin="http://attacker.example")[0] == 403
+        assert call("POST", "/login", f"csrf={csrf}", Cookie=cookie, Content_Type=form, Origin="null")[0] == 401
+        # A new token: the password again, not the session alone
+        *_, h = call("GET", "/api/tokens", Cookie=session)
+        api = lambda body: call("POST", "/api/tokens", json.dumps(body), Cookie=session, X_CSRF_Token=h["X-CSRF-Token"])
+        assert api({"name": "x"})[0] == 403 and api({"name": "x", "password": "nope"})[0] == 403
+        code, _, page, _ = api({"name": "x", "password": "long enough pw"})
+        assert code == 200 and json.loads(page)["token"].startswith("tvl_")
         with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
             sock.sendall(b"POST /login HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n" + b"a" * 1000)
             assert sock.recv(64).startswith(b"HTTP/1.0 400 "), "a negative Content-Length was read"
+        # Slow: the whole request within read_secs, however it trickles in. Too many at once: closed straight away
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            t0 = time.monotonic()
+            for part in (b"GET /login HTTP/1.1\r\n", b"Host: x\r\n", b"X: y\r\n"):
+                sock.sendall(part)
+                time.sleep(0.2)
+            assert sock.recv(64) == b"" and time.monotonic() - t0 < 2
+        idle = [socket.create_connection(("127.0.0.1", small.server_port), timeout=5) for _ in range(3)]
+        assert idle[2].recv(64) == b"" and idle[0].recv(64) == b""  # the third at once; the first at its deadline
+        time.sleep(0.3)
+        assert call("GET", "/login", port=small.server_port)[0] == 200
+        [sock.close() for sock in idle]
     finally:
         check_password = real
-        srv.shutdown()
-        srv.server_close()
+        for x in (srv, small):
+            x.shutdown()
+            x.server_close()
 
 
 def test_fleet():
@@ -1671,12 +2137,14 @@ def test_fleet():
     for bad in ({"name": "../x"}, {"name": "a b"}, {"url": "ftp://x.example.com"}, {"url": "https://u:p@x.example"},
                 {"url": "https://x.example/?q"}, {"url": "https://x.example:port"}, {"url": "https://x.example/a b"},
                 {"token": "short"}, {"token": "tvl_" + "a" * 30 + "\r\nX: y"}, {"access_id": "id.access"},
-                {"access_id": "id", "access_secret": "s s"}):
+                {"access_id": "id", "access_secret": "s s"}, {"url": "http://tv-lobby-01.local"}):
         try:
             unit_from_form({**good, **bad})
             raise AssertionError(bad)
         except ValueError:
             pass
+    plain = {**good, "url": "http://tv-lobby-01.local", "plain": "on"}  # http only when ticked
+    assert unit_from_form(plain)["url"] == "http://tv-lobby-01.local"
     with tempfile.TemporaryDirectory() as tmp:
         us = Units(os.path.join(tmp, "units.json"))
         us.add(unit_from_form(good))
@@ -1731,6 +2199,14 @@ def test_fleet():
                 return self.answer(403, b"<h1>Forbidden</h1>", "text/html")
             if kind == "revoked":
                 return self.answer(401, {"error": "Log in"})
+            if kind == "stall":  # an error's headers, then part of its body, then nothing
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b'{"error": ')
+                self.wfile.flush()
+                return time.sleep(1.5)
             if path == "api/screenshot":
                 return self.answer(200, b"\xff\xd8JPEG", "image/jpeg")
             if kind == "evil":  # a unit that sends any JSON type anywhere
@@ -1773,6 +2249,11 @@ def test_fleet():
         except UnitError as err:
             assert says in str(err), err
     assert len(seen) == n + 3  # the redirect was not followed
+    try:
+        Remote("stall", at("stall")).call("GET", "/api/status", timeout=0.5)
+        raise AssertionError("stall")
+    except UnitError as err:
+        assert "No answer from stall" in str(err), err
     # A unit that sends the wrong types: typed before any page sees them, so pages neither break nor carry markup
     ev = Remote("evil", at("evil"))
     s = ev.status()

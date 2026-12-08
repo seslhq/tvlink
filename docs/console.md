@@ -18,8 +18,13 @@ one-time code, so someone on the network who can't see the TV can't take the uni
 2. Open the address (or `http://<IP>` where `.local` names don't resolve), enter the code and choose a password of at
    least 10 characters. The code then stops working and leaves the splash.
 
+The code works for an hour after the console starts (at boot), then leaves the splash, so a unit put to work without
+being claimed can't be claimed later by whoever sees its TV. For a new code, restart the unit (unplug it and plug it
+in again), or run `sudo tvlink console claim` on it, which restarts the console when the code has expired.
+
 Forgotten the password: `sudo tvlink console reset` on the unit (eg over Raspberry Pi Connect) goes back to claim mode
-and prints a new code. API tokens keep working.
+and prints a new code. API tokens keep working; `sudo tvlink console reset --tokens` revokes them all too (after a
+leak: a token made with a stolen login outlives a new password).
 
 ## Pages
 
@@ -30,8 +35,8 @@ and prints a new code. API tokens keep working.
 | Actions | Reload Page, Identify, Take Screenshot, TV On and TV Off (by the power method, which the page names), Reboot (asks first, on the page), and Override: Force On or Force Off for a length (or until the next TV On or TV Off) or until a time, and Clear Override ([overrides](configuration.md#overrides)); the read-only root's Turn On or Turn Off (asks first, on the page; takes a reboot) ([operations](operations.md#read-only-root-optional)) |
 | Logs | The last 200 lines of the kiosk, TV power and Wi-Fi network logs |
 | Wi-Fi | The `WIFI*` and `HOTSPOT*` settings, the networks the unit can see, and while the setup hotspot is up its name, password and address ([setup hotspot](configuration.md#setup-hotspot)) |
-| Update | `tvlink update` with a commit's archive URL (or the commit alone) and its SHA-256; the Status page then shows how the install went ([operations](operations.md#updates)) |
-| API Tokens | The API tokens; New Token makes one (shown once), Revoke removes one (asks first, on the page) |
+| Update | `tvlink update` with a commit's archive URL (or the commit alone), its SHA-256 (any case) and the console password again; the Status page then shows how the install went ([operations](operations.md#updates)) |
+| API Tokens | The API tokens; New Token makes one (shown once; asks for the console password again), Revoke removes one (asks first, on the page) |
 
 ![The Settings page: a form with one field per setting, each with its hint and default](images/console-settings.png)
 
@@ -54,16 +59,42 @@ keeps the current one, and Clear removes it.
 - **Login.** One password per unit, stored as a PBKDF2-SHA256 hash (600,000 rounds) readable only by the console user.
   Sessions are in memory (a restart logs everyone out) and expire after 12 hours. The cookie is `HttpOnly` and
   `SameSite=Strict`, and `Secure` when the request came through an HTTPS tunnel or proxy (`Cf-Visitor` says
-  `https`, or `X-Forwarded-Proto: https`).
-- **Forms.** Every change needs the session's CSRF token. Five wrong passwords or claim codes from one address in five
-  minutes (or 20 from all) lock logins out until the window passes; tries are checked one at a time, so parallel ones
-  get no further. Through cloudflared on the unit, the address is
-  the visitor's (`Cf-Connecting-IP`), taken only from loopback, so no one on the network can choose their own.
+  `https`, or `X-Forwarded-Proto: https`). Update and New Token ask for the password again, so a stolen session cookie
+  alone can't reach root or make a token that outlasts it.
+- **Login limit.** Five wrong passwords or claim codes from one address in five minutes lock that address out until
+  the window passes (an IPv6 address counts by its /64, which one machine can fill with addresses). Twenty from
+  everyone lock out new browsers too, but never one that has logged in here before: logging in sets a year-long
+  known-browser cookie (an HMAC under the stored password hash, so a new password forgets every browser), which has
+  its own count of five. So others' wrong guesses can't keep the owner out of a browser they have used; from a new one
+  during such an attack, use a known browser, an API token or `sudo tvlink` on the unit. Claims are never refused for
+  others' tries; each waits a second instead. Tries are checked one at a time, so parallel ones get no further.
+  Through cloudflared on the unit, the address is the visitor's (`Cf-Connecting-IP`), but only on connections from
+  cloudflared's own user (`tvlink-tunnel`, systemd's dynamic user, found from `/run/systemd/dynamic-uid` with no
+  need for nss-systemd, and its socket in the kernel's table, matched by both addresses and ports, so a local
+  account using the same port on another loopback address isn't taken for it): the kiosk's browser, other local
+  accounts and anyone on the network can't choose their own.
+- **Forms.** Every change needs the session's CSRF token. A change from another site's page (its `Origin` not this
+  console) is refused.
+- **Names.** The console answers only to an IP address, `localhost`, the unit's hostname and `hostname.local`, and,
+  through the tunnel, to any name. Any other `Host` gets `421`, so a web page whose name an attacker points at the unit
+  (DNS rebinding), from a browser on the network or the kiosk's own, can't use the console as its own site. To reach
+  it by another name on the network (eg a name in the site's DNS), add a drop-in (`sudo systemctl edit
+  tvlink-console`) with `Environment=TVLINK_CONSOLE_HOSTS=tv-lobby-01.office.example.com` (names separated by spaces).
+- **Connections.** At most 64 at once, 16 from one address (the tunnel's aside); a request must arrive whole, headers
+  and body (at most 64 KiB), within 30 seconds. A client that sends a byte now and then can't hold the console's
+  threads.
 - **Tokens.** Random 256-bit, shown once when made, stored as SHA-256 only. A token can do everything the console can,
-  including updates, so give each fleet or script its own and revoke it when done.
-- **Plain HTTP.** On the local network, traffic (including the password) is not encrypted. For access from elsewhere
-  put a tunnel with HTTPS in front of it: `TUNNEL_TOKEN` and Cloudflare Access ([Cloudflare](cloudflare.md)). No
-  header authenticates anyone, including those Access adds: every request needs a session or an API token.
+  including updates and making more tokens (revoking one does not revoke those made with it), so give each fleet or
+  script its own and revoke it when done.
+- **Plain HTTP.** On the local network, traffic (including the password, the session cookie and API tokens) is not
+  encrypted, and the login and claim pages say so. Anyone who can listen on that network while you log in (or on the
+  setup hotspot) can take the password, and with it root on the unit. The unit has no certificate a browser would
+  trust, so HTTPS on the network is not offered: log in there only on a network you trust, and from elsewhere put a
+  tunnel with HTTPS in front of it: `TUNNEL_TOKEN` and Cloudflare Access ([Cloudflare](cloudflare.md)). The console
+  listens on every address, IPv6 included; to keep it off the network altogether (the tunnel only), add a drop-in
+  (`sudo systemctl edit tvlink-console`) with `Environment=TVLINK_CONSOLE_ADDR=127.0.0.1` (the setup hotspot then
+  can't reach it either); claim it first, through the network, or with an SSH forward. No header authenticates anyone, including those Access adds:
+  every request needs a session or an API token.
 
 ## API
 
@@ -83,9 +114,9 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `POST /api/screenshot` | | Takes one, then answers as GET |
 | `GET /api/logs?part=kiosk` | | `{"kiosk": "..."}`; without `part`: kiosk, power and net |
 | `GET /api/wifi` | | `networks`: `ssid`, `signal` (%), `security` |
-| `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone | `ok` and `message` (the install started), or `400` |
+| `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone; with a session, also `"password"` | `ok` and `message` (the install started), or `400`; `403` with a session and no or a wrong password |
 | `GET /api/tokens` | | `tokens`: `name`, `created` |
-| `POST /api/tokens` | `{"name": "fleet"}` | `name` and `token`, shown only this once |
+| `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once; `403` with a session and no or a wrong password |
 | `DELETE /api/tokens/NAME` | | `{"ok": true}`, or `404` |
 
 ```bash

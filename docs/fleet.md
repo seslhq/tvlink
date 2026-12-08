@@ -42,12 +42,14 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
 
 ## Claim it and add units
 
-1. Open it, enter the claim code and choose its password (at least 10 characters). Forgotten later:
+1. Open it, enter the claim code and choose its password (at least 10 characters). The code works for an hour after
+   the fleet console starts; for a new one, `sudo systemctl restart tvlink-fleet`. Forgotten later:
    `sudo rm /var/lib/tvlink-fleet/password`, `sudo systemctl restart tvlink-fleet`, and claim it again.
 2. On each unit's console, API Tokens: create a token named eg `fleet` and copy it.
 3. In the fleet console, Units, New Unit: a name (eg `tv-lobby-01`), the unit's address (its tunnel's hostname, eg
-   `https://tv-lobby-01.example.com`, or `http://tv-lobby-01.local` on the same network), the API token, and, behind
-   Access, the service token's client ID and secret ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)).
+   `https://tv-lobby-01.example.com`, or `http://tv-lobby-01.local` on the same network, with Plain HTTP ticked), the
+   API token, and, behind Access, the service token's client ID and secret
+   ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)).
    To change one, remove it and add it again.
 
 Each unit's error says what to check: no answer, a login page from Access (the service token), or a refused API
@@ -60,8 +62,16 @@ token.
   of it for the people who manage the fleet only; its own password is the second check.
 - Tokens and secrets are never shown again once entered, and never leave the fleet console except to their unit. It
   never follows a redirect, so a unit's tokens can't be sent on elsewhere.
-- Login, sessions, CSRF tokens and the login limit work as in the [unit console](console.md#security). Plain HTTP
-  units (`http://`) send their API token unencrypted: use them on a trusted network only.
+- Login, sessions, CSRF tokens, the login limit, the names it answers to and the connection limits work as in the
+  [unit console](console.md#security). It counts visitors by `Cf-Connecting-IP` only on connections from the
+  `tvlink-tunnel` service's user (systemd's dynamic user, found without nss-systemd), as set up
+  [above](cloudflare.md#the-fleet-console-behind-its-own-tunnel); an SSH
+  forward or a local account counts as itself. Behind a cloudflared run some other way, add the fleet's hostname with
+  a drop-in: `Environment=TVLINK_CONSOLE_HOSTS=tvlink.example.com`.
+- Plain HTTP units (`http://`) send their API token unencrypted: the Units page takes one only with Plain HTTP ticked.
+  Use them on a trusted network only.
+- Each unit's token can do anything on its unit, including updates and making more tokens; revoking it does not
+  revoke tokens made with it (`sudo tvlink console reset --tokens` on the unit revokes them all).
 
 ## Example deployment
 

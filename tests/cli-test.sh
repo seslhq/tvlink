@@ -141,6 +141,24 @@ if [ ! -e "$t/bin/flock" ]; then
   check "tvlink set waits for it, then saves" setting IDLE_MIN=9
   wait
 fi
+# The console's calls (sudo from tvlink-console): in a unit named for the call, stopped if the console gives up (sudo
+# passes its TERM on), not left running as root
+mkdir "$t/cbin"
+# shellcheck disable=SC2016 # the stubs' own $
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/crun.args"\nexec sleep 3\n' "$t" >"$t/cbin/systemd-run"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/stop.args"\n' "$t" >"$t/cbin/systemctl"
+chmod 755 "$t"/cbin/*
+SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" status >/dev/null 2>&1 &
+pid=$!
+sleep 1
+kill -TERM "$pid"
+wait "$pid"
+rc=$?
+check "console calls: in a unit of their own" grep -qx "tvlink-console-$pid" "$t/crun.args"
+check "... with the command" test "$(tail -1 "$t/crun.args")" = status
+check "... stopped when the console gives up" \
+  test "$rc $(tr '\n' ' ' <"$t/stop.args")" = "143 stop tvlink-console-$pid "
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"

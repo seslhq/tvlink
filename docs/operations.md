@@ -25,7 +25,7 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink reload` | Reloads the page |
 | `sudo tvlink update URL SHA256` | Installs a commit of `main` by its archive URL or the commit alone (below) |
 | `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it); refused while an install runs |
-| `sudo tvlink console claim`, `sudo tvlink console reset` | The console's claim code; back to claim mode after a lost password |
+| `sudo tvlink console claim`, `sudo tvlink console reset [--tokens]` | The console's claim code (a new one once it has expired, after an hour); back to claim mode after a lost password (`--tokens`: revoke every API token too) |
 | `sudo tvlink overlay on\|off`, `tvlink overlay status` | The read-only root, from the next boot (below) |
 | `tvlink tunnel` | The tunnel: `off`, `connected` or `not connected` |
 | `sudo tvlink content sync`, `tvlink content status` | Sync `CONTENT_URL` now and print how it went; the last sync's result |
