@@ -1,10 +1,12 @@
 # tvlink last good screen (LAST_GOOD=1): copies the kiosk's latest live screenshot to /var/lib/tvlink/last.jpg, hourly
-# (tvlink-lastgood.timer), so the card takes one small write an hour at most.
+# (tvlink-lastgood.timer), so the card takes one small write an hour at most. With LAST_GOOD=0 it deletes the saved
+# copy, also after a hand edit and reboot.
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
 Description=tvlink last good screen
-ConditionPathExists=/run/tvlink/last.jpg
+ConditionPathExists=|/run/tvlink/last.jpg
+ConditionPathExists=|/var/lib/tvlink/last.jpg
 
 [Service]
 Type=oneshot

@@ -13,7 +13,20 @@ tvlink show
 
 After a hand edit, reboot to apply it. Put notes on their own line starting with `#`; quote values with spaces or
 `#`. `tvlink show` prints what tvlink actually reads, with passwords and the tunnel token masked. The file is only
-ever read, never run, and a bad value falls back to its default.
+ever read, never run, and a bad value (eg `POWER_MODE=Schedul`, `TV_ON=7am`, `WIFI_COUNTRY=australia`) falls back to
+its default; a key deleted or commented out goes back to its default too, and so does a value holding a control
+character other than a tab (eg a stray carriage return mid line). `tvlink set` takes values with `'` and `"` (eg
+`Joe's Cafe`), but not tabs or other control characters.
+
+Passwords and the tunnel token are secrets: give them on stdin, not on the command line, which sudo logs and other
+accounts can see while it runs. `tvlink set` warns when they come as arguments:
+
+```bash
+read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink set --stdin # paste, then Enter
+```
+
+`tvlink set` exits non-zero, after saving, when a part that uses a setting can't restart: the setting is then saved
+but not in use until it does (eg the next reboot).
 
 The boot partition is FAT, which has no per-file permissions: anyone with the SD card, and every account on the unit
 (the browser's included), can read this file, Wi-Fi passwords and the page link's key too. That is the price of a
@@ -22,7 +35,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `BOARD_URL` | (blank) | http(s) page to show full screen. Blank: local content only. |
+| `BOARD_URL` | (blank) | http(s) page to show full screen. Blank: local content only. Prefer https: with plain http anyone on the network path can change what the screen shows (`tvlink set` and `tvlink doctor` warn). |
 | `SOURCE` | `auto` | `auto` (the page, else local content) or `folder` (local content only). |
 | `SLIDE_SECONDS` | `10` | Seconds per image in local content. |
 | `FIT` | `contain` | `contain` (whole image) or `cover` (fill, crop the edges). |
@@ -39,7 +52,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `HDMI_FORCE_HOTPLUG` | `0` | `1`: HDMI0 counts as connected while the TV is off, on another input or unplugged (`vc4.force_hotplug=1` on the kernel command line). Reboot to apply. |
 | `OVERLAY_CORNER` | `bottom-right` | Corner of the status badge: `bottom-right`, `bottom-left`, `top-right`, `top-left` or `off`. |
 | `WIFI_COUNTRY` | (blank) | Wi-Fi country code, eg `AU`. Blank keeps the one set in Imager. |
-| `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network and its password (blank password: an open network). Hidden networks work. |
+| `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network (up to 32 bytes) and its password: 8 to 63 bytes, or the raw key as 64 hex digits; blank: an open network. Hidden networks work. |
 | `WIFI2_SSID`, `WIFI2_PSK` | (blank) | A second network, eg the next one when a site changes its Wi-Fi. |
 | `HOTSPOT` | `0` | `1`: after `HOTSPOT_MIN` minutes with no network, a Wi-Fi hotspot to reach the console from a phone ([below](#setup-hotspot)). |
 | `HOTSPOT_MIN` | `5` | Minutes with no network before the setup hotspot starts. |
@@ -81,8 +94,8 @@ Consumer TVs are built for a few hours a day, so pick the least on-time that sui
 - `manual` wakes the TV after a power cut (any boot that was not the nightly reboot), retrying for up to 10 min.
 - `manual+motion` never sends standby: a TV switched off while people are still in the room stays off until the next
   arrival. With a PIR, people sitting still for `IDLE_MIN` count as gone; use an mmWave sensor where people sit.
-- `schedule` and `motion` need different `TV_ON` and `TV_OFF`; otherwise, or with an unknown mode, the Pi uses
-  `always` and logs why.
+- `schedule` and `motion` need different `TV_ON` and `TV_OFF` (blank: always on); otherwise the Pi uses `always` and
+  logs why. An unknown mode or a time that is not `HH:MM` falls back to its default (`schedule`, `06:00`, `22:00`).
 
 ### Overrides
 
@@ -220,7 +233,8 @@ Status page shows it too. Clearing `CONTENT_URL` removes the synced files.
 - `LAST_GOOD=1`: every 10 minutes while the page is live, the kiosk keeps a screenshot in RAM (without the badge), and
   once an hour root copies it to `/var/lib/tvlink/last.jpg`: at most one small card write an hour. When the splash
   would say `No Network` or `Can't Reach the Board`, and there is no local content, it shows that screen instead,
-  with a red `Offline, from <date> <time>` badge. Turning it off deletes the file.
+  with a red `Offline, from <date> <time>` badge. Turning it off deletes the file: at once with `tvlink set` or the
+  console, within the hour after a hand edit and reboot.
 - `BROWSER_RESTART=04:00`: Chromium restarts at that time every day, a fresh browser for pages that leak memory; the
   splash shows for a few seconds until the page answers. Not in the first hour after boot (the nightly reboot already
   gave a fresh one), and while the HDMI signal is off only once it is back on. A time in the hour repeated when

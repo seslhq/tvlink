@@ -19,21 +19,23 @@ mkdir "$t/bin" "$t/edid"
 printf '#!/bin/sh\necho 0\n' >"$t/bin/id"
 printf '#!/bin/sh\nexit 0\n' >"$t/bin/sync"
 command -v flock >/dev/null || cp "$t/bin/sync" "$t/bin/flock" # macOS: no lock, so no lock checks below
-# systemctl is-active says $TL_ACTIVE; systemd-run and curl note their arguments, and curl "downloads" $TL_FILE.
+# systemctl is-active says $TL_ACTIVE, restart fails with $TL_FAIL set; systemd-run and curl note their arguments,
+# and curl "downloads" $TL_FILE.
 # shellcheck disable=SC2016 # the stubs' own $
-printf '#!/bin/sh\n[ "$1" != is-active ] || echo "$TL_ACTIVE"\n' >"$t/bin/systemctl"
+printf '#!/bin/sh\n[ "$1" != is-active ] || echo "$TL_ACTIVE"\n[ "$1" != restart ] || [ -z "$TL_FAIL" ]\n' \
+  >"$t/bin/systemctl"
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/run.args"\n' "$t" >"$t/bin/systemd-run"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/curl.args"\n[ -n "$TL_FILE" ] || exit 22
 while [ $# -gt 1 ]; do [ "$1" != -o ] || exec cp "$TL_FILE" "$2"; shift; done\n' "$t" >"$t/bin/curl"
 chmod 755 "$t"/bin/*
 export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
-export TL_FILE=''
+export TL_FILE='' TL_FAIL=''
 tl() { "$PWD/tvlink" "$@" 2>&1; }
 setting() { grep -qxF "$1" <<<"$(tl show)"; }
 
 echo "== Settings"
-printf ' IDLE_MIN = 3\r\nIDLE_MIN=4\nSOURCE=Folder\nFIT=stretch\nWIFI2_SSID=a\tb\001c # note\n' >"$TVLINK_CONF"
+printf ' IDLE_MIN = 3\r\nIDLE_MIN=4\nSOURCE=Folder\nFIT=stretch\nWIFI2_SSID=a\tb # note\n' >"$TVLINK_CONF"
 check "a bad hand-edited SOURCE falls back to auto" setting SOURCE=auto
 check "... and FIT to contain" setting FIT=contain
 check "a later line wins" setting IDLE_MIN=4
@@ -50,6 +52,40 @@ check "no temp file left" no test -e "$TVLINK_CONF.tmp"
 (umask 077 && tl set IDLE_MIN=8 >/dev/null)
 check "... modes whatever the caller's umask" test "$(stat -c %a "$TVLINK_CONF" 2>/dev/null ||
   stat -f %Lp "$TVLINK_CONF")" = 644
+cp "$TVLINK_CONF" "$t/conf.was"
+out=$(tl set "WIFI1_SSID=Joe's Cafe"); check "a ' in a value saved" setting "WIFI1_SSID=Joe's Cafe"
+out=$(printf "WIFI1_PSK=it's a secret\n" | tl set --stdin); check "... in a password too" \
+  grep -qxF "WIFI1_PSK='it's a secret'" "$TVLINK_CONF"
+check "... on stdin: no warning" no says 'sudo logs'
+out=$(printf 'WIFI1_SSID=a\034POWER_MODE=always\n' | tl set --stdin)
+check "a control character refused" says "can't contain a newline, tab or other control"
+out=$(tl set WIFI1_PSK=12345678); check "a password as an argument: warned (sudo logs it)" says 'sudo logs'
+out=$(tl set "WIFI1_PSK=$(printf '\342\202\254%.0s' {1..40})"); check "... counted in bytes: 120 refused" \
+  says 'WIFI1_PSK is 8 to 63'
+out=$(printf 'WIFI1_PSK=%s\n' "$(printf 'ab%.0s' {1..32})" | tl set --stdin); check "... or 64 hex digits" \
+  says '^WIFI1_PSK=(set)$'
+out=$(tl set 'BOARD_URL=https://e.example/d?f[0]=1&a={x,y}'); check "BOARD_URL with [ ] and { } saved" \
+  setting 'BOARD_URL=https://e.example/d?f[0]=1&a={x,y}'
+check "... probed as it is, not as curl ranges" grep -qx -- -gsS "$t/curl.args"
+out=$(tl set BOARD_URL=http://e.example/); check "... plain http: a note" says '^Note: BOARD_URL is plain http'
+tl set BOARD_URL= >/dev/null
+out=$(TL_FAIL=1 tl set IDLE_MIN=5); check "a part that can't restart: says so" says "can't restart tvlink-power"
+check "... and fails" no env TL_FAIL=1 "$PWD/tvlink" set IDLE_MIN=5 >/dev/null 2>&1
+check "... saved all the same" setting IDLE_MIN=5
+printf 'POWER_MODE=Schedul\nTV_ON=7am\nTV_OFF=7:30\nWIFI_COUNTRY=au\n' >"$TVLINK_CONF"
+check "a bad hand-edited POWER_MODE: its default" setting POWER_MODE=schedule
+check "... TV_ON too" setting TV_ON=06:00
+check "... H:MM kept" setting TV_OFF=7:30
+check "... a lower-case country code kept" setting WIFI_COUNTRY=AU
+printf 'POWER_MODE=Motion\nWIFI_COUNTRY=australia\n' >"$TVLINK_CONF"
+check "... any case of a mode kept" setting POWER_MODE=motion
+check "... a country that is not a code: blank" setting WIFI_COUNTRY=
+printf "WIFI1_SSID='x\rPOWER_METHOD=none'\r\nTV_ON='07:00\034'\nIDLE_MIN=9\n" >"$TVLINK_CONF"
+check "a control character mid value: the value dropped" setting WIFI1_SSID=
+check "... a default kept" setting TV_ON=06:00
+check "... no key added" setting POWER_METHOD=cec
+check "... the rest read" setting IDLE_MIN=9
+cp "$t/conf.was" "$TVLINK_CONF"
 
 echo "== Boot files"
 printf 'console=tty1 root=PARTUUID=0 rootwait quiet\n' >"$t/cmdline.txt"
@@ -71,7 +107,7 @@ tl set POWER_METHOD=cec >/dev/null
 check "... cec restores config.txt byte for byte" cmp -s "$t/config.txt" "$t/config.before"
 
 echo "== keys --json"
-out=$(tl keys --json)
+out=$("$PWD/tvlink" keys --json 2>/dev/null) # stdout only, as the console reads it
 # shellcheck disable=SC2016 # Python's own text
 json() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.argv[2])' "$out" "$1"; }
 check "parses" json 'assert d["version"] and d["keys"]'
@@ -79,14 +115,34 @@ check "lists every key tvlink show does" json "assert [k['key'] for k in d['keys
   sed -n 's/=.*//p' | grep -vxE 'VERSION|UPDATE_DAY' | paste -sd' ' -)'.split()"
 check "a quote, backslash and dollar as given" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI1_SSID'] \
 == 'a #b\"c\\\\d\$x '"
-check "a tab kept, a control character dropped" json \
-  "assert {k['key']: k['value'] for k in d['keys']}['WIFI2_SSID'] == 'a\\tbc'"
+check "a tab kept" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI2_SSID'] == 'a\\tb'"
 
 if [ ! -e "$t/bin/flock" ]; then
   echo "== Lock"
   for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done
   check "two sets at once both saved" setting SLIDE_SECONDS=23
   check "... the other too" setting TV_ON=03:00
+  # A set reads the settings again once it holds the lock: the pins as they are then, defaults for keys gone since
+  lockset() { # hand edit (a function), then set args...
+    local edit=$1
+    shift
+    flock "$TVLINK_LOCK" sleep 1.5 &
+    sleep 0.5
+    tl set "$@" >"$t/set.out" &
+    sleep 0.3
+    "$edit"
+    wait
+    out=$(cat "$t/set.out")
+  }
+  tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
+  add_rx() { printf 'IR_RX_PIN=5\n' >>"$TVLINK_CONF"; }
+  drop_tx() { sed -i 's/^IR_TX_PIN=/#&/' "$TVLINK_CONF"; }
+  lockset add_rx IR_TX_PIN=5
+  check "set: the IR pins as they are under the lock" says "can't be the same GPIO"
+  tl set IR_TX_PIN=6 IR_RX_PIN=23 >/dev/null
+  lockset drop_tx IR_RX_PIN=18
+  check "... a key commented out is its default again (18)" says "can't be the same GPIO"
+  tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
 fi
 check "the lock is root's alone (any reader could hold it)" test "$(stat -c %a "$TVLINK_LOCK")" = 600
 chmod 644 "$TVLINK_LOCK" && tl set IDLE_MIN=8 >/dev/null

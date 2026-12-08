@@ -50,9 +50,14 @@ MAX_OVERRIDE = 31 * 86400
 
 
 def read_conf(cli=CLI, **run):
-    """Settings as tvlink reads them (tvlink show), so the conf has one parser. Empty means unset."""
-    out = subprocess.run([cli, "show"], capture_output=True, text=True, errors="replace", timeout=60, **run).stdout
-    return {k: v for k, v in (line.split("=", 1) for line in out.splitlines() if "=" in line) if v}
+    """Settings as tvlink reads them (tvlink show), so the conf has one parser. One KEY=value a line, split at \\n
+    only, as bash does: splitlines() and text mode also split at \\r, \\x1c, \\x85, \\u2028 and more. Blank
+    means unset: left out. The same in every tvlink program; raises OSError when tvlink show fails."""
+    p = subprocess.run([cli, "show"], capture_output=True, timeout=60, **run)  # bytes: text=True turns \r into \n
+    if p.returncode:
+        raise OSError(f"tvlink show failed: {p.stderr.decode(errors='replace').strip()[-200:]}")
+    out = p.stdout.decode(errors="replace")
+    return {k: v for k, v in (line.split("=", 1) for line in out.split("\n") if "=" in line) if v}
 
 
 def hhmm(value):
@@ -110,12 +115,13 @@ def step(want, prev, due, settling=False):
 
 
 def settings(conf):
-    """(mode, on, off, idle seconds, pin); falls back to always when the mode or hours are unusable."""
+    """(mode, on, off, idle seconds, pin). An unknown mode is the default, schedule, as tvlink show already makes it;
+    schedule or motion without usable hours is always."""
     mode = conf.get("POWER_MODE", "schedule").lower()
     on, off = hhmm(conf.get("TV_ON", "")), hhmm(conf.get("TV_OFF", ""))
     if mode not in MODES:
-        print(f"Unknown POWER_MODE={mode}, using always", flush=True)
-        mode = "always"
+        print(f"Unknown POWER_MODE={mode}, using schedule", flush=True)
+        mode = "schedule"
     if mode in ("schedule", "motion") and not (on and off and on != off):
         print(f"POWER_MODE={mode} needs different TV_ON and TV_OFF, using always", flush=True)
         mode = "always"
@@ -329,6 +335,20 @@ def main():
 def test():
     import tempfile
     global STARTED, PLANNED, SYNCED, RTC, CLI
+    with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
+        cli = os.path.join(tmp, "tvlink")
+        with open(cli, "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = show ] && cat "$0.out"\n')
+        os.chmod(cli, 0o755)
+        with open(f"{cli}.out", "w", encoding="utf-8", newline="") as f:
+            f.write("A=1\nB=x\x1cC=2\u2028D=3\x85\rG=4\nE=\nF=a=b\n")
+        assert read_conf(cli) == {"A": "1", "B": "x\x1cC=2\u2028D=3\x85\rG=4", "F": "a=b"}  # one key a line
+        os.remove(f"{cli}.out")
+        try:
+            read_conf(cli)
+            raise AssertionError("tvlink show failed, yet read_conf answered")
+        except OSError:
+            pass
     d = lambda h, m=0: datetime(2026, 1, 1, h, m)
     six, ten, two = dtime(6), dtime(22), dtime(2)
     assert in_hours(d(6), six, ten) and in_hours(d(21, 59), six, ten) and not in_hours(d(22), six, ten)
@@ -443,7 +463,8 @@ def test():
             pass
     assert settings({"POWER_MODE": "motion", "TV_ON": "06:00"})[0] == "always"
     assert settings({"POWER_MODE": "schedule", "TV_ON": "06:00", "TV_OFF": "06:00"})[0] == "always"
-    assert settings({"POWER_MODE": "bogus"})[0] == "always"
+    assert settings({"POWER_MODE": "bogus", "TV_ON": "06:00", "TV_OFF": "22:00"})[0] == "schedule"  # the default
+    assert settings({"POWER_MODE": "bogus"})[0] == "always"  # ... and schedule without hours is always
     assert settings({"POWER_MODE": "manual"})[0] == "manual"  # needs no hours
     assert settings({"POWER_MODE": "manual+motion"})[0] == "manual+motion"
     last = 0  # manual+motion: present from the start, stays 20 min (sensor held high), leaves 15 min, comes back
@@ -511,7 +532,7 @@ def test():
                     'FIT="cover" # quoted, then a note\n'
                     "TV_ON=06:30 # opens\r\n"
                     "CEC=$(touch pwned)\n"
-                    'POWER_MODE="mo"tion"\n'
+                    'POWER_MODE="mo"tion"\n'  # not a mode: the default
                     "SLIDE_SECONDS=7s\n"
                     "IDLE_MIN=5")
         with open(conf, "ab") as f:
@@ -520,7 +541,7 @@ def test():
         got = read_conf(cli, cwd=tmp, env=dict(os.environ, TVLINK_CONF=conf))
         assert got.pop("VERSION")
         want = {"BOARD_URL": "https://board.example.com/d/abc?v=#top", "SOURCE": "folder", "FIT": "cover",
-                "TV_ON": "06:30", "TV_OFF": "22:00", "POWER_METHOD": "cec", "POWER_MODE": 'mo"tion',
+                "TV_ON": "06:30", "TV_OFF": "22:00", "POWER_METHOD": "cec", "POWER_MODE": "schedule",
                 "SLIDE_SECONDS": "10", "IDLE_MIN": "5", "MOTION_PIN": "17", "RESOLUTION": "1920x1080@60",
                 "OVERLAY_CORNER": "top-left", "WIFI1_SSID": "Caf\ufffd"}
         assert {k: got.get(k) for k in want} == want, got
@@ -531,6 +552,19 @@ def test():
             with open(conf, "w") as f:
                 f.write(text + "\n")
             assert read_conf(cli, env=dict(os.environ, TVLINK_CONF=conf))["POWER_METHOD"] == method, text
+        # A hand edit's typo is the default, not always; a value can't add keys bash never sees.
+        for text, want in (("POWER_MODE=Schedul\nTV_ON=7am\nTV_OFF=25:00", ("schedule", "06:00", "22:00")),
+                           ("POWER_MODE=Motion\nTV_ON=7:30\nTV_OFF=", ("motion", "7:30", None)),
+                           ("WIFI1_SSID='x\x1cPOWER_METHOD=none\x1cPOWER_MODE=always'",
+                            ("schedule", "06:00", "22:00")),
+                           ("WIFI1_SSID='x\rPOWER_METHOD=none\rPOWER_MODE=always'\nTV_ON='7:00\x1cTV_OFF=09:00'",
+                            ("schedule", "06:00", "22:00"))):
+            with open(conf, "w", newline="") as f:
+                f.write(text + "\n")
+            got = read_conf(cli, env=dict(os.environ, TVLINK_CONF=conf))
+            assert (got.get("POWER_MODE"), got.get("TV_ON"), got.get("TV_OFF")) == want, (text, got)
+            assert got["POWER_METHOD"] == "cec", got
+            assert not any(c < " " or c == "\x7f" for v in got.values() for c in v), got  # dropped: the default
     print("ok")
 
 
@@ -540,7 +574,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["override"]:
         try:
             print(override(sys.argv[2:]))
-        except ValueError as e:
+        except (ValueError, OSError) as e:
             sys.exit(str(e))
     else:
         main()

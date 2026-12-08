@@ -395,7 +395,8 @@ def save(changes):
     ok, out, err = tvlink("set", "--stdin", stdin="".join(f"{k}={v}\n" for k, v in changes.items()),
                           timeout=300)  # a first tunnel: apt
     if ok:
-        return True, " ".join(["Saved."] + [line for line in out.splitlines() if line.startswith("Reboot")]), None
+        notes = [line for line in out.splitlines() if line.startswith(("Reboot", "Note"))]
+        return True, " ".join(["Saved."] + notes), None
     msg = err or out or "Can't save"
     return False, msg, error_key(msg, changes)
 
@@ -2017,6 +2018,7 @@ def test():
         real, SUDO = SUDO, os.path.join(tmp, "sudo")
         write_file(SUDO, '''#!/bin/sh
 [ "$3" != slow ] || { trap 'echo >"$0.term"; exit 143' TERM; (sleep 1; echo >"$0.late") & sleep 9 & wait; }
+[ "$3" != set ] || { cat >/dev/null; printf 'BOARD_URL=http://x\\nNote: plain http\\n'; exit 0; }
 printf '%s\\n' "$*"
 ''', 0o755)
         try:
@@ -2027,6 +2029,7 @@ printf '%s\\n' "$*"
             assert not ok and "No answer from tvlink slow in 0.3 s: stopped" in err and time.monotonic() - t0 < 3
             time.sleep(1.2)
             assert os.path.exists(SUDO + ".term") and not os.path.exists(SUDO + ".late")  # TERM first, to all of it
+            assert save({"BOARD_URL": "http://x"}) == (True, "Saved. Note: plain http", None)  # tvlink set's notes
         finally:
             SUDO = real
     test_fleet()
