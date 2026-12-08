@@ -31,9 +31,11 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink content sync`, `tvlink content status` | Sync `CONTENT_URL` now and print how it went; the last sync's result |
 | `tvlink content manifest DIR` | A manifest for the files in DIR, to serve with them ([synced content](configuration.md#synced-content)) |
 
-- Screenshot off the unit: the console's Status page. Without it: `scp` if SSH is on. In a Connect shell, run
-  `base64 /run/tvlink/screen.jpg`, copy all of its output, then on your computer run `base64 -d >screen.jpg`, paste
-  and press Ctrl-D (on a Mac: `pbpaste | base64 -d >screen.jpg`).
+- Screenshot off the unit: the console's Status page. Without it, read it with `sudo` (only root, the kiosk and the
+  console can read screenshots). With SSH, on your computer:
+  `ssh <user>@<unit> sudo cat /run/tvlink/screen.jpg >screen.jpg`. In a Connect shell, run
+  `sudo base64 /run/tvlink/screen.jpg`, copy all of its output, then on your computer run `base64 -d >screen.jpg`,
+  paste and press Ctrl-D (on a Mac: `pbpaste | base64 -d >screen.jpg`).
 - Wi-Fi changing at a site: add the new network as the second one before the switch, and the Pi moves over by
   itself: `sudo tvlink set WIFI2_SSID='New network' WIFI2_PSK='new password'`. A password containing `'` goes in the
   file by hand, in double quotes.

@@ -69,8 +69,11 @@
   <b id="hs-url"></b></div>
 <script>
   const $ = id => document.getElementById(id);
-  // ?status= points at another file for previews off the Pi.
-  const SRC = new URLSearchParams(location.search).get("status") || "/run/tvlink/status.js";
+  // ?status= points at another file for previews off the Pi. ?content= is the agent's server for local pages: an
+  // index.html from file:// could read any file the kiosk can, this one's status.js too.
+  const query = new URLSearchParams(location.search);
+  const SRC = query.get("status") || "/run/tvlink/status.js";
+  const WEB = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(query.get("content")) ? query.get("content") : "";
   const SETUP = "No board link yet. Run <code>sudo tvlink set BOARD_URL=…</code> or add it to tvlink.conf on the " +
     "SD card.";
 
@@ -103,9 +106,10 @@
   }
 
   // Local content: images for secs (or name.30s.jpg) and videos to the end, by file name; an index.html is shown as
-  // a page in a frame, so the board can still take over. Restarts only when the files or settings change.
+  // a page in a frame, so the board can still take over, from WEB only. Restarts only when the files or settings
+  // change.
   let list = [], secs = 10, fit = "contain", key = "", broken = "", timer = 0, i = 0, fails = 0;
-  const fileUrl = p => "file://" + p.split("/").map(encodeURIComponent).join("/");
+  const path = p => p.split("/").map(encodeURIComponent).join("/");
 
   function folder(s) {
     const k = JSON.stringify([s.files, s.secs, s.fit]);
@@ -158,7 +162,8 @@
       el.onended = () => gen === key && next(s);
       el.addEventListener("canplay", shown, {once: true});
     } else el.onload = shown;
-    el.src = fileUrl(f);
+    if (kind === "iframe" && !WEB) return el.onerror(); // never a page from file://
+    el.src = kind === "iframe" ? WEB + path(f) : "file://" + path(f);
     if (kind === "iframe") $("show").append(el); // a frame only loads once it is in the page
   }
 

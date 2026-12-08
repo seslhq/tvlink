@@ -9,6 +9,7 @@
 # All in main, run on the last line: a download cut short runs nothing.
 main() {
   set -euo pipefail
+  umask 022 # the same modes whatever umask sudo passed on (install.sh sets its own too)
   local force=0 ref=main archive=${TVLINK_ARCHIVE:-https://github.com/seslhq/tvlink/archive} dir id='' code='' arch
   die() { echo "$*" >&2; exit 1; }
   for a in "$@"; do

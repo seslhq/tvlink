@@ -22,7 +22,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink kiosk` (`tvlink.service`) | kiosk | Starts the status loop and cage with Chromium on tty1 |
 | status loop (in `tvlink kiosk`) | kiosk | Probes the page (HTTP below 500 counts as up), scans the local folder, and writes `/run/tvlink/status.js` |
 | `splash.html` | Chromium | Shows what the loop reports, plays local content, and hands over to the page once it answers |
-| `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge, recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal) |
+| `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge, recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
 | `tvlink-power` (`tvlink-power.service`) | root | The only process that turns the TV on and off by itself (CEC, IR or the HDMI signal), and the only user of the motion sensor: power modes, overrides, clock trust, power-cut handling |
 | `tvlink net` (`tvlink-net.service`) | root | Turns the Wi-Fi keys into NetworkManager profiles held in RAM |
 | `tvlink-console` (`tvlink-console.service`) | tvlink-console | The console: web pages and JSON API on port 80 ([console](console.md)); root only through sudo for a fixed list of `tvlink` commands |
@@ -40,7 +40,9 @@ infrared discrete codes nor the HDMI signal.
 
 One prober feeds everyone: the splash reads `status.js` as JSONP from `file://`, and the agent reads the same file for
 the badge. The page never calls the Pi (Chrome's Local Network Access rules would block it); the agent pushes the
-badge state in over the DevTools pipe instead.
+badge state in over the DevTools pipe instead. `status.js` carries the page link with its key, the claim code and the
+hotspot password, so it is the kiosk's alone, mode 0640 in a 0750 `/run/tvlink`: the console reads it as a member
+of the kiosk's group, and no other local account can.
 
 ## Decisions
 
@@ -115,9 +117,15 @@ badge state in over the DevTools pipe instead.
   manifest writes nothing. The set before stays until the next sync, so the splash never loses a file mid-show. A
   sync gets an hour, checked as each read returns, so a server that trickles bytes can't hold it. A service with its
   own loop, not a timer: the interval is a setting, and a restart is "sync now".
+- **Local pages over loopback HTTP, never `file://`.** A page at `file://` can load any file the kiosk can read as a
+  script, `status.js` included, and send it on. A local `index.html` comes from a USB stick or a manifest's host, so
+  the agent serves it, and only regular files in the three content folders (links resolved first, no listings), from
+  `http://127.0.0.1` on a free port it hands the splash as `?content=`. A web page can't open `file://` links at
+  all. Images and videos stay `file://`: they run no script.
 - **Last good screen: the kiosk takes it, root keeps it.** The agent saves the live page (badge hidden) to its own
-  `/run/tvlink` every 10 min; an hourly timer has root copy it to `/var/lib/tvlink/last.jpg`, which the kiosk can
-  read but not write. Root reads the kiosk's file as the kiosk (`runuser`, with a timeout), so a link or FIFO planted
+  `/run/tvlink` every 10 min; an hourly timer has root copy it to `/var/lib/tvlink/last.jpg`, root's and readable by
+  the kiosk's group only (it shows the board), which the kiosk can read but not write. Screenshots in `/run/tvlink`
+  are 0640 too. Root reads the kiosk's file as the kiosk (`runuser`, with a timeout), so a link or FIFO planted
   there gets root nothing, and keeps only a newer JPEG. The card sees one small write an hour at most.
 - **New links without the splash.** The status loop rereads the settings every 2 s, so `tvlink set BOARD_URL` needs no
   kiosk restart; the agent notes which link the page on screen came from, and when status.js says a different one
@@ -178,34 +186,48 @@ badge state in over the DevTools pipe instead.
   they take turns, never while someone is setting it up. Offline means no default route and no NetworkManager
   connection up, so a LAN without a gateway, where the console is reachable anyway, never starts it. A random password
   per offline spell (12 characters without look-alikes, about 59 bits), shown only to someone at the TV or logged in:
-  the splash, the badge and the console read `/run/tvlink-hotspot/state`. The name is `tvlink-<hostname>`: broadcast
-  anyway, and the hostname is how people know the unit. Timing and logs:
+  the splash, the badge and the console read `/run/tvlink-hotspot/state` (root's, readable by the kiosk's group
+  only). The name is `tvlink-<hostname>`: broadcast anyway, and the hostname is how people know the unit. Accepted:
+  anyone who sees the TV can join, and the console is plain HTTP on it, so a station that saw the admin's phone join
+  can read the password typed (WPA2; WPA3 and HTTPS would need hardware support and certificates the unit lacks); the
+  docs say to sign in over it only with nobody else near the screen. Timing and logs:
   [setup hotspot](configuration.md#setup-hotspot).
 - **Watchdog and Wi-Fi.** systemd's hardware watchdog reboots a hung kernel; Wi-Fi power save is off.
 - **A console on every unit, on by default, claimed with a code.** Day-to-day management is the unit's own console;
   Raspberry Pi Connect or SSH stay as break-glass. It is on from the first install so a unit can be set up from a
   phone, but until a password is set it serves only the claim page, which needs a one-time code shown on the TV (and
   printed by `sudo tvlink console claim`): being on the network is not enough to take a unit. The code lives in
-  `/run/tvlink-console`, readable by the splash; it is no secret from anyone who can read the TV.
+  `/run/tvlink-console` (0640, the kiosk's group, for the splash) and in `status.js`: no secret from anyone who can
+  read the TV, but other local accounts can't read it, since with it a local process could claim the unit, then
+  reach root through an update.
+- **Wi-Fi passwords stay in tvlink.conf, on the card.** The boot partition is FAT, with no per-file permissions, so
+  anyone with the card and every local account can read them (the page link's key too). Moving them root-only, as
+  the tunnel token is, would break what the file is for: set up on any PC before the first boot, and Wi-Fi that
+  survives the read-only root, where `/etc` changes vanish at the next reboot. A mount mask would hide the content
+  folder and the settings from the kiosk and the console too. Accepted and documented; no local page can read the
+  file (above).
+- **Modes set, not inherited.** install.sh, get.sh and `tvlink` set `umask 022`, so a strict admin umask can't leave
+  the polkit rule, Chromium's policy or the HDMI signal word unreadable; private files set their own mode (the status
+  loop runs with `umask 027`, and the agent writes screenshots 0640).
 - **Port 80, not 8080.** People type a unit's name, and a tunnel maps a hostname to it either way. The console binds
   port 80 as an unprivileged user through `AmbientCapabilities=CAP_NET_BIND_SERVICE`; nothing else tvlink runs
-  listens. Plain HTTP on the LAN; HTTPS is the tunnel's job.
+  listens beyond the agent's content server, on loopback only. Plain HTTP on the LAN; HTTPS is the tunnel's job.
 - **Privilege model.** The console runs as `tvlink-console` in a systemd sandbox (read-only system, private `/tmp`, no
-  home directories, other users' processes hidden). Root is reachable only through `/etc/sudoers.d/tvlink-console`: an
-  exact list of `/usr/local/bin/tvlink` subcommands, with `set --stdin` only, and wildcards only after `update`,
-  `override` and `overlay`, which check every argument themselves. `update` takes only a commit through this repo's
-  archive URL, but GitHub serves fork commits there too, and it runs their install.sh as root: console access, or a
-  console bug that can call `sudo tvlink update`, is root on the unit. The sudo list narrows the other commands, not
-  that one. sudo is
-  setuid, so the unit can't use `NoNewPrivileges` or the settings that imply it. A process started by sudo inherits the
-  sandbox, so `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo
-  starts it for the console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay
-  off command lines, which any local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives
-  NetworkManager each Wi-Fi profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to
-  nmcli in a root-only file. Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from
-  parsing human output; the settings form is built from `tvlink keys --json`, so a new key shows up by itself.
-  tvlink-power, tvlink-net and tvlink-hotspot run as root with no sandbox by design: cec-ctl, ir-ctl, nmcli and the
-  kiosk's Wayland socket (`/run/user`) need it. `tvlink` has no `set -e`: its loops outlive a failed command.
+  home directories, other users' processes hidden), in the kiosk's group to read `status.js` and screenshots. Root is
+  reachable only through `/etc/sudoers.d/tvlink-console`: an exact list of `/usr/local/bin/tvlink` subcommands, with
+  `set --stdin` only, and wildcards only after `update`, `override` and `overlay`, which check every argument
+  themselves. `update` takes only a commit through this repo's archive URL, but GitHub serves fork commits there too,
+  and it runs their install.sh as root: console access, or a console bug that can call `sudo tvlink update`, is root on
+  the unit. The sudo list narrows the other commands, not that one. sudo is setuid, so the unit can't use
+  `NoNewPrivileges` or the settings that imply it. A process started by sudo inherits the sandbox, so `tvlink` reruns
+  itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo starts it for the console: its
+  commands then run as from a root shell. sudo does not log these commands. Secrets stay off command lines, which any
+  local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager each Wi-Fi
+  profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a root-only file.
+  Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human output; the
+  settings form is built from `tvlink keys --json`, so a new key shows up by itself. tvlink-power, tvlink-net and
+  tvlink-hotspot run as root with no sandbox by design: cec-ctl, ir-ctl, nmcli and the kiosk's Wayland socket
+  (`/run/user`) need it. `tvlink` has no `set -e`: its loops outlive a failed command.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and

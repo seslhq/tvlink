@@ -15,6 +15,11 @@ After a hand edit, reboot to apply it. Put notes on their own line starting with
 `#`. `tvlink show` prints what tvlink actually reads, with passwords and the tunnel token masked. The file is only
 ever read, never run, and a bad value falls back to its default.
 
+The boot partition is FAT, which has no per-file permissions: anyone with the SD card, and every account on the unit
+(the browser's included), can read this file, Wi-Fi passwords and the page link's key too. That is the price of a
+file any PC can edit, and of Wi-Fi that still works under the read-only root; the tunnel token, a key to the
+console, is kept root-only on the unit instead. Where that matters, give the screens a Wi-Fi network of their own.
+
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `BOARD_URL` | (blank) | http(s) page to show full screen. Blank: local content only. |
@@ -137,7 +142,7 @@ network without internet still counts as one), its Wi-Fi becomes a hotspot:
 - the TV shows the name, the password and the console's address, `http://10.42.0.1`: across the top of the splash,
   over local content and the last good screen, or in the badge of a page shown offline. The console's Wi-Fi page
   shows them too. The password is in no log; the name only in NetworkManager's, as for any network (it is broadcast
-  anyway);
+  anyway). On the unit only root, the kiosk and the console can read it;
 - a phone that joins gets an address and opens the console (claiming it with the code on the TV, if it has no
   password yet), where the Wi-Fi page sets the network.
 
@@ -146,6 +151,10 @@ again (eg Ethernet plugged in), when a Wi-Fi setting is saved (the unit tries th
 the hotspot then, and if no network answers it comes back after `HOTSPOT_MIN` minutes with a new password), and
 every 10 minutes while no one is joined, for a 45-second try of the networks it knows, so a site network that comes
 back on its own is joined again. A unit with no network at all keeps falling back to it, which costs nothing.
+
+Anyone who can see the TV can join the hotspot, and the console is plain HTTP on it (WPA2: a station that knows the
+password can read the traffic of others it saw join). So claim or sign in over it only while nobody else is near the
+screen, and if you are unsure, change the console's password once the unit is back on its own network.
 
 ## Local content
 
@@ -157,7 +166,9 @@ a few seconds.
 - Videos: MP4, H.264, 1080p at 30 fps, about 8 Mb/s or less. They play muted to the end; a single video loops. HEVC,
   VP9 and 4K do not play in Chromium on a Pi 5.
 - Files play in name order, so prefix numbers: `01-welcome.png`, `02-safety.mp4`.
-- An `index.html` there is shown as a web page.
+- An `index.html` there is shown as a web page. The agent serves it, and the files beside it, from
+  `http://127.0.0.1` (a free port), never from `file://`, so its scripts can't read the unit's files: link to files
+  beside it by relative links, not `file://` ones.
 - Keep the folder under 200 MB: kernel updates share that partition.
 
 With `SOURCE=auto` the folder covers outages: on a cold boot without network it plays until the page answers. Once

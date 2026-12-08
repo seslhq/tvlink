@@ -4,6 +4,9 @@
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "Run as root: sudo ./install.sh" >&2; exit 1; }
+# Files others read (the polkit rule, Chromium's policy, folders) get the same modes whatever umask sudo passed on;
+# private ones set their own.
+umask 022
 # Under the read-only overlay every change here would vanish at the next reboot.
 ! grep -q ' / overlay ' /proc/mounts ||
   { echo "The read-only root is on: turn it off (sudo tvlink overlay off) and reboot first" >&2; exit 1; }
@@ -98,6 +101,8 @@ id kiosk >/dev/null 2>&1 || useradd -M -d /home/kiosk -s /usr/sbin/nologin kiosk
 [ "$(stat -c %U /home/kiosk 2>/dev/null)" = root ] || rm -rf /home/kiosk
 install -d -o root -g root -m 755 /home/kiosk
 usermod -G render kiosk
+# The last good screen shows the board: the kiosk's group only (older versions left it readable by all).
+[ ! -e /var/lib/tvlink/last.jpg ] || { chgrp kiosk /var/lib/tvlink/last.jpg && chmod 640 /var/lib/tvlink/last.jpg; }
 mkdir -p /etc/polkit-1/rules.d
 printf 'polkit.addRule(function (a, s) { if (s.user == "kiosk") return polkit.Result.NO; });\n' \
   >/etc/polkit-1/rules.d/10-tvlink.rules

@@ -65,7 +65,8 @@ LAST_GOOD=0
 BROWSER_RESTART=
 
 # Wi-Fi, added at each boot (Ethernet needs nothing). Quote names and passwords with spaces or #; a blank password
-# means an open network. WIFI2 is a second network, eg the next one when the site changes its Wi-Fi.
+# means an open network. WIFI2 is a second network, eg the next one when the site changes its Wi-Fi. This card's FAT
+# partition has no permissions: anyone with the card, and every account on the unit, can read these passwords.
 WIFI_COUNTRY=
 WIFI1_SSID=
 WIFI1_PSK=

@@ -7,12 +7,14 @@ No argument: tvlink-hotspot.service, as root. With HOTSPOT=1, once the unit has 
 (no IPv4 default route and no NetworkManager connection up), wlan0 becomes a WPA2 access point, tvlink-<hostname>,
 with a new random password, at 10.42.0.1 (NetworkManager's shared mode hands out addresses), so a phone can join it and
 open the console. Name, password and address go to /run/tvlink-hotspot/state for the splash, the badge and the console
-only; nothing here logs them. One radio can't be an access point and join a network at once, so it stops:
+only (root's, readable by the kiosk's group); nothing here logs them. One radio can't be an access point and join a
+network at once, so it stops:
 - when the unit is online again (eg Ethernet plugged in);
 - when a Wi-Fi setting is saved: tvlink set restarts this service, and the unit tries the networks at once;
 - every 10 min with nobody joined, for a 45 s try of the networks it knows; it comes back if none answers.
 A restart is "try the networks now"; stopping the service takes the hotspot down.
 """
+import grp
 import os
 import secrets
 import socket
@@ -82,13 +84,22 @@ def decide(up, on, offline_s, up_s, joined, wait_s):
     return "retry" if up_s >= RETRY and not joined else None
 
 
-def save(name, psk, path=None):
-    """Name, password and console address, one a line, for the splash, the agent and the console: readable by all,
-    as the TV shows them anyway. Beside, then renamed."""
-    path = path or STATE
-    with open(path + ".tmp", "w") as f:
+def kiosk_gid():
+    try:
+        return grp.getgrnam("kiosk").gr_gid
+    except KeyError:
+        return -1
+
+
+def save(name, psk, path=None, gid=None):
+    """Name, password and console address, one a line, for the splash, the agent and the console: root's, readable
+    by the kiosk's group (gid; the console is in it), not by every local account. The TV shows them to people, not
+    to programs. Beside, then renamed."""
+    path, gid = path or STATE, kiosk_gid() if gid is None else gid
+    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        os.fchown(f.fileno(), -1, gid)
+        os.fchmod(f.fileno(), 0o600 if gid == -1 else 0o640)  # before any byte goes in
         f.write(f"{name}\n{psk}\nhttp://{ADDR}\n")
-    os.chmod(path + ".tmp", 0o644)
     os.replace(path + ".tmp", path)
 
 
@@ -175,10 +186,15 @@ def test():
     assert connected("", "Site\\: LAN:802-3-ethernet:activated\n") and not connected("", "garbled\n")
     with tempfile.TemporaryDirectory() as tmp:
         STATE = os.path.join(tmp, "state")
-        save("tvlink-tv-lobby-01", "abcd-efgh-jkmn")
+        mask = os.umask(0)
+        save("tvlink-tv-lobby-01", "abcd-efgh-jkmn", gid=os.getgid())  # our group stands in for the kiosk's
         with open(STATE) as f:
             assert f.read() == "tvlink-tv-lobby-01\nabcd-efgh-jkmn\nhttp://10.42.0.1\n"
-        assert os.stat(STATE).st_mode & 0o777 == 0o644
+        st = os.stat(STATE)
+        assert st.st_mode & 0o777 == 0o640 and st.st_gid == os.getgid()
+        save("tvlink-tv-lobby-01", "abcd-efgh-jkmn", gid=-1)  # no kiosk group: root only
+        os.umask(mask)
+        assert os.stat(STATE).st_mode & 0o777 == 0o600 and kiosk_gid() >= -1
     print("ok")
 
 
