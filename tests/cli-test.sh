@@ -47,6 +47,9 @@ out=$(tl set IDLE_MIN=abc); check "a bad value refused, naming its key" says 'ID
 check "... nothing written" setting IDLE_MIN=7
 out=$(tl set NOPE=1); check "an unknown key refused" says 'Unknown setting'
 check "no temp file left" no test -e "$TVLINK_CONF.tmp"
+(umask 077 && tl set IDLE_MIN=8 >/dev/null)
+check "... modes whatever the caller's umask" test "$(stat -c %a "$TVLINK_CONF" 2>/dev/null ||
+  stat -f %Lp "$TVLINK_CONF")" = 644
 
 echo "== Boot files"
 printf 'console=tty1 root=PARTUUID=0 rootwait quiet\n' >"$t/cmdline.txt"

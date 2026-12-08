@@ -385,6 +385,10 @@ tvlink console reset >/dev/null # back to claim mode, as on a new unit
 code=$(tvlink console claim | sed -n 's/.*Code: //p')
 check "claim code from tvlink console claim" grep -qE '^[A-Z0-9]{3}-[A-Z0-9]{3}$' <<<"$code"
 check "claim code on the splash" within 70 splash_claim "$code"
+check "... the code's file: the kiosk's group only" test "$(stat -c '%U %G %a' /run/tvlink-console/claim)" = \
+  "tvlink-console kiosk 640"
+check "... status.js too, in a folder others can't open" test "$(stat -c '%U %G %a' /run/tvlink/status.js \
+  /run/tvlink | paste -sd' ' -)" = "kiosk kiosk 640 kiosk kiosk 750"
 check "claim mode: pages lead to the claim page" test "$(web /settings)" = 303
 web /claim >/dev/null
 check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password=vm-test-password \
@@ -723,11 +727,35 @@ tvlink set CONTENT_URL= USB_CONTENT=0 SOURCE=auto >/dev/null
 empty() { [ -z "$(ls -A "$1")" ]; }
 check "CONTENT_URL cleared: synced content removed" within 10 empty /var/lib/tvlink/content
 
+echo "-- A local page: from the agent's server on loopback, never file://"
+since=$(date '+%F %T')
+cat >/boot/firmware/tvlink/index.html <<'EOF'
+<!doctype html><title>Local</title><body style="background:#a1a133"><script>
+const say = what => fetch("http://127.0.0.1:8080/probe?" + what).catch(() => {});
+window.tvlink = s => say("read=" + Object.keys(s).length);
+const t = document.createElement("script");
+t.src = "file:///run/tvlink/status.js";
+t.onerror = () => say(`refused&at=${location.protocol}`);
+document.head.append(t);
+</script>
+EOF
+tvlink set SOURCE=folder >/dev/null
+check "a local index.html on screen" within 30 shows a1a133
+heard() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1"; }
+check "... over http, with status.js out of its reach" within 30 heard 'refused&at=http: '
+check "... never read" no heard read=
+at=$(pgrep -u kiosk -a -x chromium | grep -o 'content=http://127\.0\.0\.1:[0-9]*' | head -n 1 | cut -d= -f2)
+check "... its server gives no file outside the content folders" test "$(curl -s -o /dev/null -w '%{http_code}' \
+  "$at/etc/passwd")" = 404
+rm -f /boot/firmware/tvlink/index.html
+tvlink set SOURCE=auto >/dev/null
+
 echo "-- Last good screen"
 tvlink set LAST_GOOD=1 >/dev/null
 check "the agent keeps the live page" within 120 test -s /run/tvlink/last.jpg
 systemctl start tvlink-lastgood
-check "... root copies it to the card" test "$(stat -c '%U %a' /var/lib/tvlink/last.jpg)" = "root 644"
+check "... root copies it to the card, for the kiosk's group only" test \
+  "$(stat -c '%U %G %a' /var/lib/tvlink/last.jpg)" = "root kiosk 640"
 check "... the page, without the badge" img /var/lib/tvlink/last.jpg -400 -100 "$board"
 sum=$(md5sum </var/lib/tvlink/last.jpg)
 runuser -u kiosk -- ln -sf /etc/shadow /run/tvlink/last.jpg
@@ -914,6 +942,7 @@ check "... given to nmcli in a file" grep -q 'nmcli -w 30 connection up tvlink-h
 check "... on no command line" quiet test "$(grep -cF -- "$psk" "$c/cmdlines")" = 0
 command rm -f "$c/cmdlines"
 check "... and the console's address" test "$(hs url)" = http://10.42.0.1
+check "... root's, for the kiosk's group only" test "$(stat -c '%U %G %a' /run/tvlink-hotspot/state)" = "root kiosk 640"
 web /wifi >/dev/null
 check "... the console's Wi-Fi page shows them" grep -q "$psk" "$c/body"
 systemctl stop tvlink-test-board

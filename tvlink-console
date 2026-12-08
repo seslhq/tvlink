@@ -14,6 +14,7 @@ own password, claim code (/run/tvlink-fleet/claim) and units list (/var/lib/tvli
 """
 import base64
 import concurrent.futures
+import grp
 import hashlib
 import hmac
 import html
@@ -108,11 +109,12 @@ def read_file(path):
         return None
 
 
-def write_file(path, text, mode=0o600):
-    """Beside, flushed, then renamed: a power cut leaves the old file or the new one."""
+def write_file(path, text, mode=0o600, gid=-1):
+    """Beside, flushed, then renamed: a power cut leaves the old file or the new one. gid: a group for it."""
     tmp = f"{path}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     with os.fdopen(fd, "w") as f:
+        os.fchown(f.fileno(), -1, gid)  # before any byte goes in
         f.write(text)
         f.flush()
         os.fsync(f.fileno())
@@ -693,14 +695,25 @@ CLAIM_LOCK = threading.Lock()
 LOGIN_LOCK = threading.Lock()
 
 
-def claim_code():
-    """The current claim code, made when needed (at start, or after a reset without a restart)."""
+def kiosk_gid():
+    """The kiosk's group, if we are in it (tvlink-console.service), else -1."""
+    try:
+        gid = grp.getgrnam("kiosk").gr_gid
+    except KeyError:
+        return -1
+    return gid if gid in os.getgroups() else -1
+
+
+def claim_code(gid=None):
+    """The current claim code, made when needed (at start, or after a reset without a restart). On a unit the splash
+    shows it: readable by the kiosk's group, not by every local account, since with it a local process could claim
+    the console, then reach root."""
     with CLAIM_LOCK:
         path = os.path.join(RUN, "claim")
         code = (read_file(path) or "").strip()
         if not code and not claimed():
-            code = new_code()
-            write_file(path, code + "\n", 0o600 if FLEET else 0o644)  # on a unit the splash (kiosk user) shows it
+            code, gid = new_code(), -1 if FLEET else kiosk_gid() if gid is None else gid
+            write_file(path, code + "\n", 0o600 if gid == -1 else 0o640, gid)
         return code
 
 
@@ -1560,8 +1573,16 @@ def test():
             except ValueError:
                 pass
         assert toks.revoke("fleet") and not toks.revoke("fleet") and toks.check(token) is None
-        # Claim: needs the code, a long enough password, twice; then the code is gone
-        code = claim_code()
+        # Claim: needs the code, a long enough password, twice; then the code is gone. The code's file: the kiosk's
+        # group may read it (our own group stands in), or no group if we are not in the kiosk's
+        mask = os.umask(0)
+        claim_code(os.getgid())
+        st = os.stat(os.path.join(tmp, "claim"))
+        assert st.st_mode & 0o777 == 0o640 and st.st_gid == os.getgid()
+        os.remove(os.path.join(tmp, "claim"))
+        code = claim_code(-1)
+        os.umask(mask)
+        assert os.stat(os.path.join(tmp, "claim")).st_mode & 0o777 == 0o600 and kiosk_gid() in [-1] + os.getgroups()
         assert code and claim_code() == code and not claimed()
         assert claim("AAA-AAA" if code != "AAA-AAA" else "BBB-BBB", "long enough pw", "long enough pw") == \
             "Wrong claim code"

@@ -10,7 +10,9 @@ ExecStart=/usr/local/bin/tvlink-console
 # Port 80 without root. Root only through sudo, for the tvlink commands in /etc/sudoers.d/tvlink-console: so no
 # NoNewPrivileges, nor the settings that imply it (eg PrivateDevices, SystemCallFilter, RestrictSUIDSGID).
 AmbientCapabilities=CAP_NET_BIND_SERVICE
-# Password and API tokens; the claim code, which the splash shows.
+# The kiosk's group: to read status.js and screenshots in /run/tvlink, and give the claim code to the splash alone.
+SupplementaryGroups=kiosk
+# Password and API tokens; the claim code (0640, group kiosk), which the splash shows.
 StateDirectory=tvlink-console
 StateDirectoryMode=0700
 RuntimeDirectory=tvlink-console

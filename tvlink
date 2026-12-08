@@ -104,6 +104,9 @@ atomic() { # file command...
 [ "${SUDO_USER:-}" != tvlink-console ] || [ "$(id -u)" != 0 ] ||
   exec systemd-run --quiet --pipe --wait --collect --service-type=exec --expand-environment=no \
     --description="tvlink for the console" "$0" "$@"
+# Files root writes for others (the HDMI signal word, cloudflared's apt key) get the same modes whatever umask the
+# caller has; private ones set their own.
+umask 022
 
 # Known keys only; the conf is never run. Value: text after =, trimmed. A quoted value runs to the last matching
 # quote, else a space before # starts a note. CRLF and a missing final newline are fine; a later line wins.
@@ -208,7 +211,8 @@ keys() {
 }
 
 # Splash state as JSONP for splash.html, written then renamed so it is never read half done. It carries the full URL
-# to navigate to; the splash only ever shows the host.
+# to navigate to (the splash only ever shows the host), the claim code and the hotspot password: the kiosk and its
+# group (the console) only, from the status loop's umask and the folder's mode.
 STATUS=/run/tvlink/status.js
 CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
 put_status() { # state [http code] [files json] [source]
@@ -280,7 +284,7 @@ status_loop() {
 
 # cage shows one app full screen, never blanks, and hides the cursor while no mouse is attached.
 kiosk() {
-  status_loop &
+  (umask 027 && status_loop) & # status.js: the kiosk and the console (its group) only
   exec cage -- "$0" browser
 }
 
@@ -694,7 +698,8 @@ content_cmd() {
 
 # Hourly (tvlink-lastgood.timer): keep the kiosk's last live screenshot on the card, for the splash at a start with no
 # network and no local content. Read as the kiosk, whose folder it is: root opens nothing the kiosk could have swapped
-# for a link or a FIFO. Only a newer JPEG replaces the copy, beside then renamed, with the time it was taken.
+# for a link or a FIFO. Only a newer JPEG replaces the copy, beside then renamed, with the time it was taken; root's,
+# readable by the kiosk's group (the splash, the console) only: it shows the board.
 lastgood() {
   local src=${STATUS%/*}/last.jpg t
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink lastgood"
@@ -702,9 +707,9 @@ lastgood() {
   t=$(runuser -u kiosk -- timeout 5 stat -c %Y -- "$src" 2>/dev/null) || return 0
   [ "$t" -gt "$(stat -c %Y "$LAST" 2>/dev/null || echo 0)" ] || return 0
   install -d -m 755 "${LAST%/*}" || die "Can't make ${LAST%/*}"
-  if runuser -u kiosk -- timeout 10 setsid -w head -c 8M -- "$src" >"$LAST.tmp" 2>/dev/null &&
-    [ "$(od -An -tx1 -N3 "$LAST.tmp" | tr -d ' \n')" = ffd8ff ] && chmod 644 "$LAST.tmp" &&
-    touch -d "@$t" "$LAST.tmp" && settle "$LAST"; then
+  if install -m 640 -g kiosk /dev/null "$LAST.tmp" && # its mode before any byte goes in
+    runuser -u kiosk -- timeout 10 setsid -w head -c 8M -- "$src" >"$LAST.tmp" 2>/dev/null &&
+    [ "$(od -An -tx1 -N3 "$LAST.tmp" | tr -d ' \n')" = ffd8ff ] && touch -d "@$t" "$LAST.tmp" && settle "$LAST"; then
     echo "Last good screen kept, from $(date -d "@$t" '+%F %H:%M')"
   else
     rm -f "$LAST.tmp"
