@@ -193,9 +193,12 @@ of the kiosk's group, and no other local account can.
 - **A setup hotspot that takes turns with the Wi-Fi.** NetworkManager's own access point mode (`ipv4.method
   shared`: its dnsmasq hands out addresses) in a profile held in RAM, so nothing listens on it beyond its DHCP and
   DNS and the console, already on every interface. One radio can't serve the hotspot and join a network at once, so
-  they take turns, never while someone is setting it up. Offline means no default route and no NetworkManager
-  connection up, so a LAN without a gateway, where the console is reachable anyway, never starts it. A random password
-  per offline spell (12 characters without look-alikes, about 59 bits), shown only to someone at the TV or logged in:
+  they take turns: a try of the known networks every 10 min with nobody joined, and at most every 30 min with
+  someone setting it up (or `iw` failing, read as someone joined), so a phone left joined can't hold a Wi-Fi-only unit
+  offline. Offline means no default route and no NetworkManager connection up, so a LAN without a gateway, where the
+  console is reachable anyway, never starts it. A random password each time it comes up, so a phone that knew the last
+  one can't rejoin by itself (12 characters without look-alikes, about 59 bits), shown only to someone at the TV or
+  logged in:
   the splash, the badge and the console read `/run/tvlink-hotspot/state` (root's, readable by the kiosk's group
   only). The name is `tvlink-<hostname>`: broadcast anyway, and the hostname is how people know the unit. Accepted:
   anyone who sees the TV can join, and the console is plain HTTP on it, so a station that saw the admin's phone join

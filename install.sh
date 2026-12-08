@@ -81,7 +81,7 @@ trap finish EXIT
 for i in {1..30}; do apt-get -o DPkg::Lock::Timeout=300 update 9>&- && break; ((i < 30)) || exit 1; sleep 10; done
 # --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this.
 apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
-  curl python3-gpiozero python3-lgpio sudo dnsmasq-base 9>&- # dnsmasq: setup hotspot addresses (NM shared mode)
+  curl python3-gpiozero python3-lgpio sudo dnsmasq-base iw 9>&- # dnsmasq: hotspot addresses; iw: its phones
 
 # Daily security updates, plus the Raspberry Pi repo that ships Chromium, and Cloudflare's for cloudflared on units
 # with a tunnel (tvlink set TUNNEL_TOKEN adds it).
