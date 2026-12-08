@@ -45,7 +45,8 @@ Image every unit fresh; never clone a configured card (clones share SSH host key
    ```
 
 3. Claim the console: open `http://tv-lobby-01.local` on a phone or laptop on the same network, enter the code the
-   TV shows (or `sudo tvlink console claim` prints) and choose its password ([console](console.md)).
+   TV shows (or `sudo tvlink console claim` prints) and choose its password ([console](console.md)). The code works
+   for an hour after the unit starts; later, restart the unit or run `sudo tvlink console claim` for a new one.
 4. Set the page in the console's Settings, or `sudo tvlink set BOARD_URL=https://...`; leave it blank for local
    content only ([configuration](configuration.md)).
 5. Test the TV: `sudo tvlink off`, wait 10 s, `sudo tvlink on`, then `tvlink status` should say `on`. If not, see

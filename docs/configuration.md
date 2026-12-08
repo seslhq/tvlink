@@ -144,7 +144,8 @@ network without internet still counts as one), its Wi-Fi becomes a hotspot:
   shows them too. The password is in no log; the name only in NetworkManager's, as for any network (it is broadcast
   anyway). On the unit only root, the kiosk and the console can read it;
 - a phone that joins gets an address and opens the console (claiming it with the code on the TV, if it has no
-  password yet), where the Wi-Fi page sets the network.
+  password yet: the code works for an hour after the unit starts, so restart it if the code has gone), where the
+  Wi-Fi page sets the network.
 
 The Pi has one radio: it can be the hotspot or join a network, not both. So the hotspot stops when the unit is online
 again (eg Ethernet plugged in), when a Wi-Fi setting is saved (the unit tries the networks at once; the phone loses

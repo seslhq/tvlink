@@ -1,8 +1,9 @@
 #!/bin/bash
 # tvlink: show the splash until the board answers, run it full screen, turn the TV on and off.
-# Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|set KEY=value...|console claim|reset
-#        tvlink ir learn|test on|off, tvlink edid capture|clear, tvlink content sync|status|manifest DIR
-#        tvlink override [on|off [DURATION|until HH:MM]|clear], tvlink overlay on|off|status
+# Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|set KEY=value...
+#        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off, tvlink edid capture|clear
+#        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
+#        tvlink overlay on|off|status
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
 #        set --stdin; install.sh boot)
 # SPDX-License-Identifier: Apache-2.0
@@ -100,10 +101,16 @@ atomic() { # file command...
 }
 
 # From the console, sudo starts us inside its sandbox (read-only system, private /tmp): rerun in a fresh unit, as from
-# a root shell. A fixed description: the command line would be logged. Arguments as given: no $ expansion.
-[ "${SUDO_USER:-}" != tvlink-console ] || [ "$(id -u)" != 0 ] ||
-  exec systemd-run --quiet --pipe --wait --collect --service-type=exec --expand-environment=no \
-    --description="tvlink for the console" "$0" "$@"
+# a root shell. A fixed description: the command line would be logged. Arguments as given: no $ expansion. When the
+# console gives up waiting, sudo passes on its TERM: stop the unit, and all it started, rather than leave it running.
+if [ "${SUDO_USER:-}" = tvlink-console ] && [ "$(id -u)" = 0 ]; then
+  unit=tvlink-console-$$
+  trap 'systemctl stop "$unit" 2>/dev/null; exit 143' TERM INT HUP
+  systemd-run --unit "$unit" --quiet --pipe --wait --collect --service-type=exec --expand-environment=no \
+    --description="tvlink for the console" "$0" "$@" <&0 &
+  wait "$!"
+  exit
+fi
 # Files root writes for others (the HDMI signal word, cloudflared's apt key) get the same modes whatever umask the
 # caller has; private ones set their own.
 umask 022
@@ -878,14 +885,21 @@ logs() {
   journalctl -q --no-pager -n 200 -o short-iso "${args[@]}"
 }
 
-# The unit console's claim code, shown on the splash until a password is set; reset goes back to claim mode.
+# The unit console's claim code, shown on the splash until a password is set or for an hour from the console's start:
+# a code past that is gone, and claim restarts the console for a new one. reset goes back to claim mode; --tokens
+# revokes every API token too (eg after a password leaked, as a token made with it outlives it).
 console() {
-  local f=$CLAIM pw=/var/lib/tvlink-console/password code=''
+  local f=$CLAIM state=/var/lib/tvlink-console code=''
+  local pw=$state/password
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink console ${1:-claim}"
-  case ${1:-} in
-    claim) ;;
-    reset) rm -f "$pw" && { systemctl restart tvlink-console || die "Can't restart tvlink-console"; } ;;
-    *) die "Usage: sudo tvlink console claim|reset" ;;
+  case ${1:-}${2:+ $2} in
+    claim) [ -e "$pw" ] || [ -s "$f" ] || systemctl restart tvlink-console || die "Can't restart tvlink-console" ;;
+    reset | "reset --tokens")
+      rm -f "$pw" && { [ -z "${2:-}" ] || rm -f "$state/tokens.json"; } &&
+        { systemctl restart tvlink-console || die "Can't restart tvlink-console"; }
+      [ -n "${2:-}" ] || echo "API tokens still work: revoke any you don't know on the API Tokens page, or all" \
+        "of them with sudo tvlink console reset --tokens" ;;
+    *) die "Usage: sudo tvlink console claim|reset [--tokens]" ;;
   esac
   [ ! -e "$pw" ] || die "Already claimed. Forgotten the password: sudo tvlink console reset"
   for _ in {1..10}; do # not through a link: the folder is the console user's
@@ -1057,7 +1071,7 @@ case $1 in
   set) shift; set_conf "$@" ;;
   keys) keys "${2:-}" ;;
   logs) logs "${2:-}" ;;
-  console) console "${2:-}" ;;
+  console) console "${2:-}" "${3:-}" ;;
   tunnel) tunnel_state ;;
   ir) shift; ir "$@" ;;
   usb) usb "${2:-}" "${3:-}" ;;
@@ -1078,6 +1092,6 @@ case $1 in
     touch "$BOOT/.tvlink-planned-reboot"
     systemd-run --quiet --collect --on-active=3 /bin/systemctl reboot && echo "Rebooting in 3 s" ;;
   *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update COMMIT SHA256|\
-set KEY=value...|console claim|reset|ir learn|test on|off|edid capture|clear|content sync|status|manifest DIR|\
-override [on|off [DURATION|until HH:MM]|clear]|overlay on|off|status" ;;
+set KEY=value...|console claim|reset [--tokens]|ir learn|test on|off|edid capture|clear|content sync|status|\
+manifest DIR|override [on|off [DURATION|until HH:MM]|clear]|overlay on|off|status" ;;
 esac

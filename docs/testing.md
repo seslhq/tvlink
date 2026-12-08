@@ -27,7 +27,8 @@ redirects only; a commit's archive unpacked whole, not owned as in the archive, 
 and noninteractive), the nightly reboot gate and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
 branch names (a slash allowed; `..`, an empty or dotted part refused) and a commit installed through it, and, where
 `flock` exists (Linux), two `tvlink set`s at once both saved and the install lock holding back the reboot gate,
-`tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it.
+`tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, and the console's calls run in a unit of their
+own, stopped when the console gives up on them.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`), the power
 modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no
@@ -35,15 +36,20 @@ re-wake loop with IR), manual modes' wake after a power cut (it stops once a wak
 mode through a day, their end by length, time or the next on-hours boundary across clock changes, the root-only file,
 the console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as
 broken, at most one a minute, the browser restarted after more than 3 in 10 min) and the dark-screen check, and the
-console's password hashing, sessions, CSRF tokens, login rate limit (and the visitor's address through a tunnel; over
-HTTP, parallel guesses get no further, and a negative Content-Length is refused at once), status.js read safely (no
+console's password hashing, sessions (anonymous ones never stored), CSRF tokens (non-ASCII ones too), the login rate
+limit (bounded; the visitor's address only from cloudflared's socket, by both ends in the kernel's table; over HTTP,
+parallel guesses get no further, failures from many addresses refuse a new browser but not a known one), the claim
+code's expiry, `Host` and `Origin` checks, the password again for a new API token, a negative Content-Length refused
+at once, a client that trickles its request cut off at the deadline and one past the connection limit closed at once,
+tvlink's calls (the update checksum in any case; a timeout ends the whole call, TERM first), status.js read safely (no
 link, FIFO or more than 1 MiB), settings forms, power methods and API tokens; the daily browser restart's timing (once
 on the day clocks go back, an hour late when they go forward, never in the first hour after boot or while dark); synced
 content's manifest checks, https-only redirects, and syncs against a stand-in server (only changed files fetched, the
 rest linked; a bad checksum, an oversized or missing file refused with the live set kept; older sets pruned; a server
 that trickles bytes refused at the deadline) and `manifest`; the setup hotspot's start, stop and retry timing, its name
 and passwords, what counts as online, and the badge's setup line; and the fleet console's unit checks, its calls to
-stand-in units (the tokens it sends, redirects refused, each failure's message), the overview not waiting on a slow or
+stand-in units (the tokens it sends, redirects refused, each failure's message, an error answer that stalls), the
+overview not waiting on a slow or
 dead unit, its badges, and a unit that sends wrong types (typed before any page sees them).
 
 ## The VM
@@ -111,19 +117,20 @@ tests/vm.sh
   header refused, the API refused with no session or token, the console user unable to run other commands as root (nor
   `tvlink set` with settings as arguments), its `tvlink` getting `$` in arguments as given and settings on stdin saved
   as given, a Wi-Fi password set through the API on no command line meanwhile (sampled from `/proc`) and in
-  NetworkManager as given, an API token (stored hashed only) reloading the page and fetching the screenshot, then
-  revoked and refused, a settings round trip through the API (`OVERLAY_CORNER`, not logged by sudo, a bad value refused
+  NetworkManager as given, a new API token needing the password again, an API token (stored hashed only) reloading
+  the page and fetching the screenshot, then revoked and refused, a settings round trip through the API (`OVERLAY_CORNER`, not logged by sudo, a bad value refused
   with its key), and the claim code gone from the splash once claimed. The checks use curl against `http://127.0.0.1`
   inside the VM;
 - the console behind a tunnel: Access and proxy headers alone don't authenticate, and the cookie is `Secure` with
-  `Cf-Visitor` or `X-Forwarded-Proto` saying HTTPS, and not otherwise;
+  `Cf-Visitor` or `X-Forwarded-Proto` saying HTTPS, and not otherwise; another site's name in `Host` refused (DNS
+  rebinding), the unit's own `.local` name answered;
 - the tunnel: a malformed token refused; a made-up one set through the console API installs cloudflared from
   Cloudflare's repo, is stored root-only and not in tvlink.conf, shows only as `(set)`, and starts `tvlink-tunnel`
   (not as root, the token not on its command line); Cloudflare refuses it and `tvlink tunnel`, `tvlink doctor` and the
   console's status say `not connected`; the token is in no log; clearing it stops and disables the service and
   removes the file;
 - the fleet console: on loopback only, a root-only claim code, claimed; this unit added with an API token (stored for
-  the fleet user only) and an unreachable one (`192.0.2.1`); the overview shows the unit Live and the other
+  the fleet user only; its `http://` URL refused until Plain HTTP is ticked) and an unreachable one (`192.0.2.1`); the overview shows the unit Live and the other
   Unreachable without waiting on it; the screenshot, Status (with health), Settings (a bad value's error) and Logs
   pages through the fleet; a Reload through it reaches the TV; nothing without a login;
 - the HDMI signal: tvlink-power turns it on at start, `tvlink off` turns cage's output off and `tvlink on` back on,

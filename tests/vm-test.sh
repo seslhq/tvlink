@@ -413,7 +413,9 @@ check "the console user can't run other commands as root" \
 check "... nor tvlink set with settings as arguments (stdin only)" quiet test "$(runuser -u tvlink-console -- \
   sudo -n /usr/local/bin/tvlink set OVERLAY_CORNER=top-left >/dev/null 2>&1; echo $?)" != 0
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-test >/dev/null # left by an earlier run
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-test"}' /api/tokens >/dev/null
+check "a new token with a session needs the password again" \
+  test "$(web -H "X-CSRF-Token: $t" -d '{"name": "vm-test"}' /api/tokens)" = 403
+web -H "X-CSRF-Token: $t" -d '{"name": "vm-test", "password": "vm-test-password"}' /api/tokens >/dev/null
 token=$(field token)
 bearer() { curl -s -o "$c/body" -w '%{http_code}' -H "Authorization: Bearer $token" "$@"; }
 check "API token stored hashed only" quiet test -n "$token" -a \
@@ -477,6 +479,9 @@ cookie() { curl -s -D - -o /dev/null "$@" http://127.0.0.1/login | grep -i '^set
 check "cookie Secure behind a tunnel (Cf-Visitor)" grep -q '; Secure' <(cookie -H 'Cf-Visitor: {"scheme":"https"}')
 check "cookie Secure behind a proxy (X-Forwarded-Proto)" grep -q '; Secure' <(cookie -H 'X-Forwarded-Proto: https')
 check "cookie not Secure on plain HTTP" quiet test -z "$(cookie | grep '; Secure')"
+check "another site's name refused (DNS rebinding)" \
+  test "$(http_code -H 'Host: rebind.example' http://127.0.0.1/login)" = 421
+check "... its own name answers" test "$(http_code -H "Host: $(hostname).local" http://127.0.0.1/login)" = 200
 }
 
 t_tunnel() {
@@ -537,14 +542,17 @@ fweb /claim >/dev/null
 check "fleet: claimed with its code" test "$(fweb -d "csrf=$(csrf)" -d "code=$(cat /run/tvlink-fleet/claim)" \
   -d password=vm-fleet-password -d repeat=vm-fleet-password /claim)" = 303
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-fleet >/dev/null
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-fleet"}' /api/tokens >/dev/null
+web -H "X-CSRF-Token: $t" -d '{"name": "vm-fleet", "password": "vm-test-password"}' /api/tokens >/dev/null
 token=$(field token)
 fweb /units/new >/dev/null
 f=$(csrf)
+check "fleet: an http unit only when Plain HTTP is ticked" test "$(fweb -d "csrf=$f" -d name=vm-unit \
+  -d url=http://127.0.0.1 -d "token=$token" /units/new)" = 400
 check "fleet: adds the unit" test "$(fweb -d "csrf=$f" -d name=vm-unit -d url=http://127.0.0.1 -d "token=$token" \
-  /units/new)" = 303
+  -d plain=on /units/new)" = 303
 check "... stored for the fleet user only" test "$(stat -c %a /var/lib/private/tvlink-fleet/units.json)" = 600
-fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" /units/new >/dev/null
+fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" -d plain=on \
+  /units/new >/dev/null
 start=$(date +%s)
 check "fleet: overview" test "$(fweb /)" = 200
 check "... the unit is live" grep -q 'class="pill live">Live<' "$c/body"
@@ -922,7 +930,7 @@ hs() { python3 -c 'import json, sys
 t = open("/run/tvlink/status.js").read()
 print((json.loads(t[t.index("(") + 1:t.rindex(")")])["hotspot"] or {}).get(sys.argv[1], ""))' "$1"; }
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-hotspot >/dev/null
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-hotspot"}' /api/tokens >/dev/null
+web -H "X-CSRF-Token: $t" -d '{"name": "vm-hotspot", "password": "vm-test-password"}' /api/tokens >/dev/null
 token=$(field token)
 since=$(date '+%F %T')
 nic=$(ip -4 route show default | awk '$5 !~ /^wl/ {print $5; exit}')

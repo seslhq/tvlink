@@ -64,7 +64,9 @@ unless Cloudflare has already checked who they are. Under Zero Trust, Access, Ap
 
 The console trusts no header that Access or a proxy sets: every request still needs its session or an API token.
 Cloudflare's `Cf-Visitor` or `X-Forwarded-Proto` header only marks the session cookie `Secure`, and
-`Cf-Connecting-IP`, on requests from cloudflared on the unit itself, only keys the login rate limit per visitor.
+`Cf-Connecting-IP` only keys the login rate limit per visitor, and only on connections from cloudflared itself (the
+`tvlink-tunnel` service's user), not from anything else on the unit. Requests through the tunnel may carry any
+hostname; others only the unit's own names and addresses ([console](console.md#security)).
 
 ## A service token for the fleet console
 
