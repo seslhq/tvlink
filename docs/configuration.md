@@ -150,8 +150,8 @@ Every power mode works with every method; only what the Pi can learn about the T
 network. Once the unit has had no network for `HOTSPOT_MIN` minutes (no default route and no connection up, so a
 network without internet still counts as one), its Wi-Fi becomes a hotspot:
 
-- named `tvlink-<hostname>` (eg `tvlink-tv-lobby-01`), WPA2, with a new random password each time the unit falls
-  back to it, on 2.4 GHz channel 6 under `WIFI_COUNTRY`'s rules;
+- named `tvlink-<hostname>` (eg `tvlink-tv-lobby-01`), WPA2, with a new random password each time it comes up
+  (also after each try of the networks below), on 2.4 GHz channel 6 under `WIFI_COUNTRY`'s rules;
 - the TV shows the name, the password and the console's address, `http://10.42.0.1`: across the top of the splash,
   over local content and the last good screen, or in the badge of a page shown offline. The console's Wi-Fi page
   shows them too. The password is in no log; the name only in NetworkManager's, as for any network (it is broadcast
@@ -163,8 +163,11 @@ network without internet still counts as one), its Wi-Fi becomes a hotspot:
 The Pi has one radio: it can be the hotspot or join a network, not both. So the hotspot stops when the unit is online
 again (eg Ethernet plugged in), when a Wi-Fi setting is saved (the unit tries the networks at once; the phone loses
 the hotspot then, and if no network answers it comes back after `HOTSPOT_MIN` minutes with a new password), and
-every 10 minutes while no one is joined, for a 45-second try of the networks it knows, so a site network that comes
-back on its own is joined again. A unit with no network at all keeps falling back to it, which costs nothing.
+every 10 minutes while no one is joined (every 30 minutes even with a phone joined, or when `iw` can't list them),
+for a 45-second try of the networks it knows, so a site network that comes back on its own is joined again, and a
+phone left joined can't hold the unit off it. If none answers the hotspot comes back with a new password, so a phone
+mid-setup rejoins with the one now on the TV. A unit with no network at all keeps falling back to it, which costs
+nothing.
 
 Anyone who can see the TV can join the hotspot, and the console is plain HTTP on it (WPA2: a station that knows the
 password can read the traffic of others it saw join). So claim or sign in over it only while nobody else is near the

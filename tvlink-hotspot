@@ -5,13 +5,14 @@
 
 No argument: tvlink-hotspot.service, as root. With HOTSPOT=1, once the unit has had no network for HOTSPOT_MIN minutes
 (no IPv4 default route and no NetworkManager connection up), wlan0 becomes a WPA2 access point, tvlink-<hostname>,
-with a new random password, at 10.42.0.1 (NetworkManager's shared mode hands out addresses), so a phone can join it and
-open the console. Name, password and address go to /run/tvlink-hotspot/state for the splash, the badge and the console
-only (root's, readable by the kiosk's group); nothing here logs them. One radio can't be an access point and join a
-network at once, so it stops:
+with a new random password each time it comes up, at 10.42.0.1 (NetworkManager's shared mode hands out addresses), so
+a phone can join it and open the console. Name, password and address go to /run/tvlink-hotspot/state for the splash,
+the badge and the console only (root's, readable by the kiosk's group); nothing here logs them. One radio can't be an
+access point and join a network at once, so it stops:
 - when the unit is online again (eg Ethernet plugged in);
 - when a Wi-Fi setting is saved: tvlink set restarts this service, and the unit tries the networks at once;
-- every 10 min with nobody joined, for a 45 s try of the networks it knows; it comes back if none answers.
+- every 10 min with nobody joined, and every 30 min even with a phone joined (or when iw can't tell), for a 45 s
+  try of the networks it knows; it comes back, with a new password, if none answers.
 A restart is "try the networks now"; stopping the service takes the hotspot down.
 """
 import grp
@@ -26,7 +27,8 @@ import time
 CLI = "/usr/local/bin/tvlink"
 STATE = "/run/tvlink-hotspot/state"
 NAME, DEV, ADDR = "tvlink-hotspot", "wlan0", "10.42.0.1"  # the NetworkManager profile (in RAM only), radio, address
-RETRY, TRY, TICK = 600, 45, 10  # seconds: up with nobody joined before a try, that try's limit, between looks
+RETRY, HOLD = 600, 1800  # seconds up before a try of the known networks: with nobody joined, with anyone (or unknown)
+TRY, TICK = 45, 10  # seconds: that try's limit, between looks
 CHARS = "abcdefghjkmnpqrstuvwxyz23456789"  # no i, l, o, 0 or 1: read off a TV, typed on a phone
 
 
@@ -80,13 +82,21 @@ def online():
                                                          "--active")[1])
 
 
+def stations(result):
+    """Anyone joined to the hotspot, from run("iw", "dev", DEV, "station", "dump"): None when iw failed (unknown)."""
+    ok, out = result
+    return bool(out.strip()) if ok else None
+
+
 def decide(up, on, offline_s, up_s, joined, wait_s):
-    """This tick's move: start, stop, retry (down for a try of the known networks) or None."""
+    """This tick's move: start, stop, retry (down for a try of the known networks) or None. joined: True, False or
+    None (unknown, held like True); a joined phone holds the hotspot up to HOLD, so a remembered one can't keep the
+    unit off its own Wi-Fi."""
     if on:
         return "stop" if up else None
     if not up:
         return "start" if offline_s >= wait_s else None
-    return "retry" if up_s >= RETRY and not joined else None
+    return "retry" if up_s >= HOLD or (up_s >= RETRY and joined is False) else None
 
 
 def kiosk_gid():
@@ -147,12 +157,16 @@ def main():
         return
     wait = int(conf.get("HOTSPOT_MIN") or 5) * 60
     print(f"Setup hotspot after {wait // 60} min with no network", flush=True)
-    up, psk, since, up_at = False, None, time.monotonic(), 0.0
+    up, since, up_at, iw_ok = False, time.monotonic(), 0.0, True
     while True:
         now, on = time.monotonic(), online()
         if on:
-            since, psk = now, None  # the next spell offline gets a new password
-        joined = up and bool(run("iw", "dev", DEV, "station", "dump")[1].strip())
+            since = now
+        joined = stations(run("iw", "dev", DEV, "station", "dump")) if up else False
+        if (joined is not None) != iw_ok:  # logged when it changes, not every tick
+            iw_ok = joined is not None
+            print("Can't list the hotspot's phones (iw): trying the networks every 30 min only" if not iw_ok
+                  else "iw lists the hotspot's phones again", flush=True)
         move = decide(up, on, now - since, now - up_at, joined, wait)
         if move == "stop":
             stop()
@@ -167,8 +181,8 @@ def main():
             else:
                 move = "start"
         if move == "start":
-            psk = psk or password()
-            up, up_at = start(ssid(socket.gethostname()), psk), time.monotonic()
+            # a new password each time: a phone that knew the last one (a bystander's too) can't rejoin by itself
+            up, up_at = start(ssid(socket.gethostname()), password()), time.monotonic()
             if up:
                 print(f"Hotspot on: no network for {round((now - since) / 60)} min", flush=True)
             else:
@@ -198,7 +212,14 @@ def test():
     assert decide(True, True, 0, 5, True, 300) == "stop" and decide(False, True, 0, 0, False, 300) is None
     assert decide(True, False, 900, RETRY, False, 300) == "retry" and decide(True, False, 900, RETRY - 1, False, 300) \
         is None
-    assert decide(True, False, 900, RETRY * 3, True, 300) is None  # never while someone is joined
+    assert decide(True, False, 900, RETRY * 2, True, 300) is None  # not while someone is joined, up to HOLD
+    assert decide(True, False, 900, HOLD - 1, True, 300) is None
+    assert decide(True, False, 900, HOLD, True, 300) == "retry"  # a phone left joined holds it only so long
+    assert decide(True, False, 900, RETRY, None, 300) is None and decide(True, False, 900, HOLD, None, 300) == "retry"
+    assert RETRY < HOLD <= 3600
+    assert stations((True, "Station 02:00:00:00:00:01 (on wlan0)\n")) is True and stations((True, " \n")) is False
+    assert stations((False, "")) is None and stations((False, "partial")) is None  # iw failed: unknown, not nobody
+    assert stations(run("/nonexistent/iw", "dev", DEV, "station", "dump")) is None  # no iw at all
     assert ssid("tv-lobby-01") == "tvlink-tv-lobby-01" and len(ssid("x" * 63)) == 32
     pws = {password() for _ in range(50)}
     assert len(pws) == 50 and all(len(p) == 14 and set(p) <= set(CHARS + "-") and p.count("-") == 2 for p in pws)

@@ -255,8 +255,9 @@ or after a change that touches them, check on the bench with a fresh card and re
 - Setup hotspot on a Pi 5 with `HOTSPOT=1`: the Wi-Fi router off for `HOTSPOT_MIN`: the TV shows the hotspot; an
   iPhone and an Android phone join it, open `http://10.42.0.1` (the phone may warn the network has no internet: stay
   on it) and claim or log in; setting the Wi-Fi there stops the hotspot and the unit joins; the router back on with no
-  one joined: the unit rejoins within about 10 min; `WIFI_COUNTRY` set and blank; `journalctl -b | grep <password>`
-  finds nothing.
+  one joined: the unit rejoins within about 10 min, and with a phone left joined within about 30 min; after a try
+  that fails the hotspot has a new password; `WIFI_COUNTRY` set and blank; `journalctl -b | grep <password>` finds
+  nothing.
 
 **Management**
 - Console from a phone on the site Wi-Fi: `http://<name>.local` resolves (else the IP), the claim code on the TV
