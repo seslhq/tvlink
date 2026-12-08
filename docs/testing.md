@@ -27,7 +27,8 @@ times, the country code, a control character mid value) falling back to defaults
 `config.txt` rewrites (once, the original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key,
 escaping), `tvlink update` (another site, a branch, a wrong checksum or another commit's archive refused; https
 redirects only; a commit's archive unpacked whole, not owned as in the archive, its install.sh started with the commit
-and noninteractive), the nightly reboot gate and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
+and noninteractive), the nightly reboot gate (skipped while the board fails with a route, due with none; a board
+that refuses HEAD with 501 probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
 branch names (a slash allowed; `..`, an empty or dotted part refused) and a commit installed through it, and, where
 `flock` exists (Linux), two `tvlink set`s at once both saved, a set rereading the settings once it holds the lock
 (the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
@@ -41,7 +42,8 @@ modes, presence and clock logic (including clock changes), every power mode with
 re-wake loop with IR), manual modes' wake after a power cut (it stops once a wake gets through), overrides (over each
 mode through a day, their end by length, time or the next on-hours boundary across clock changes, the root-only file,
 the console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as
-broken, at most one a minute, the browser restarted after more than 3 in 10 min) and the dark-screen check, and the
+broken, a 5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min,
+the splash's back-off after that, a command to a browser that has gone an error) and the dark-screen check, and the
 console's password hashing, sessions (anonymous ones never stored), CSRF tokens (non-ASCII ones too), the login rate
 limit (bounded; the visitor's address only from cloudflared's socket, by both ends in the kernel's table; over HTTP,
 parallel guesses get no further, failures from many addresses refuse a new browser but not a known one), the claim
@@ -206,7 +208,9 @@ or after a change that touches them, check on the bench with a fresh card and re
   seconds after an update leaves either version whole.
 
 **Screen**
-- Each splash state on the TV: setup, no network, waiting, empty, broken files, slideshow.
+- Each splash state on the TV: setup, no network, waiting, empty, broken files, slideshow, and `Can't Show the Board`
+  (a board whose certificate only curl trusts: recovered 4 times, Chromium restarted, then the splash waits 1, 2,
+  4 min with no kiosk restart).
 - `tvlink screenshot` matches the TV; `identify` and `reload` work.
 - With a keyboard: F12, Ctrl+Shift+I, Ctrl+O and Ctrl+S do nothing useful.
 - Link switch: a heavy real dashboard swaps in with no white flash; a link with a login redirect or a 404 keeps the
@@ -272,7 +276,8 @@ or after a change that touches them, check on the bench with a fresh card and re
   retries its wake.
 - `tvlink set` in a loop while pulling power: the settings file is always whole.
 - The clock after a cut without the RTC battery: the TV stays on until NTP syncs.
-- The nightly reboot runs with the page up, folder-only and blank; it is skipped while a configured page is down.
+- The nightly reboot runs with the page up, folder-only and blank; it is skipped while a configured page is down with
+  the network up, and runs with the Ethernet cable out and no Wi-Fi.
 - `wdctl` shows the watchdog.
 - A 72 h soak on 1 GB with a real page: lowest available memory, zram use, OOM kills, temperature,
   `vcgencmd get_throttled`; `/home/kiosk` still empty and `du -sh /run/tvlink` small (the GPU's shader cache).

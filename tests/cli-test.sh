@@ -197,6 +197,26 @@ if [ ! -e "$t/bin/flock" ]; then
   check "tvlink set waits for it, then saves" setting IDLE_MIN=9
   wait
 fi
+# The probe and the gate with a board: curl answers $TL_HEAD to HEAD and $TL_GET to GET (000: no answer), and ip
+# gives a default route unless TL_ROUTE is blank.
+mkdir "$t/probe"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncase " $* " in *" -I "*) c=$TL_HEAD ;; *) c=$TL_GET ;; esac\necho "$c"\n[ "$c" != 000 ]\n' \
+  >"$t/probe/curl"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ -z "$TL_ROUTE" ] || echo "default via 192.0.2.1 dev eth0"\n' >"$t/probe/ip"
+chmod 755 "$t"/probe/*
+printf 'BOARD_URL=https://e.example/\n' >>"$TVLINK_CONF"
+board() { # head [get [route]]
+  PATH=$t/probe:$PATH TL_HEAD=$1 TL_GET=${2:-000} TL_ROUTE=${3-1} TVLINK_UPTIME=$t/uptime "$PWD/tvlink" check \
+    >/dev/null 2>&1
+}
+check "nightly reboot: due while the board answers" board 200
+check "... skipped while it gives 5xx with the network up" no board 503 503
+check "... and while it does not answer" no board 000
+check "... due with no route: the fault may be ours" board 000 000 ''
+check "... HEAD refused with 501, GET answers: the board is up" board 501 200
+tl set BOARD_URL= >/dev/null
 # The console's calls (sudo from tvlink-console): in a unit named for the call, stopped if the console gives up (sudo
 # passes its TERM on), not left running as root
 mkdir "$t/cbin"

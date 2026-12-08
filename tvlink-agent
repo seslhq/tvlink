@@ -8,9 +8,10 @@ Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium wit
 - marks the board with a small corner badge (OVERLAY_CORNER): live with the network type and the time the board last
   answered; Offline, Cached (the server failed, the page shows old content), Board not found or Clock not set when not
   live. The state comes from the status loop in tvlink (/run/tvlink/status.js), so there is one prober.
-- recovers a crashed or frozen tab, or a Chromium error page, by going back to the splash, which hands over again once
-  the board answers; at most once a minute. After 3 recoveries in 10 min it exits: cage exits and systemd restarts
-  the kiosk with a fresh browser.
+- recovers a crashed or frozen tab, a Chromium error page or a 5xx page by going back to the splash, which hands over
+  again once the board answers; at most once a minute. After 3 recoveries in 10 min Chromium restarts (cage and the
+  agent stay). From the 5th in a row the splash waits before it hands over again: 1 min, then twice as long each
+  time, up to 30 min, until the page has stayed up for 10 min.
 After start and every 30 s it runs `tvlink mode`, which sets the HDMI mode again if the TV came back at its own
 (hotplug in standby), and turns the outputs off or on as root last asked (POWER_METHOD=signal). It also takes
 requests from the tvlink CLI in /run/tvlink/request: identify (name and IP big on screen for up to 60 s, or until the
@@ -264,15 +265,27 @@ def next_restart(at, now):
     return when
 
 
-def recover(recoveries, now, crashed, hung, href, code, state):
-    """(recoveries, what): what is None, recover or restart; at most one a minute, more than 3 in 10 min restart."""
+def recover(recoveries, now, crashed, hung, href, code):
+    """(recoveries, what): what is None, recover or restart; at most one a minute, more than 3 in 10 min restart.
+    A 5xx page is broken whatever the probe last said: a proxy's error page during an outage is no cached board."""
     # An empty 404 or 410 also shows as Chromium's error page: Board not found, not a failure to recover from.
-    broken = crashed or hung or (href.startswith("chrome-error:") and code not in (404, 410)) or (
-        code >= 500 and state == "ready")
+    broken = crashed or hung or (href.startswith("chrome-error:") and code not in (404, 410)) or code >= 500
     if not broken or (recoveries and now - recoveries[-1] < 60):
         return recoveries, None
     recoveries = [t for t in recoveries if now - t < 600] + [now]
     return recoveries, "restart" if len(recoveries) > 3 else "recover"
+
+
+def backoff(streak):
+    """Seconds the splash waits before it hands over, after the streak-th recovery in a row: none for the first 4 (the
+    4th restarts Chromium), then 1 min, doubling, up to 30 min. The probe and Chromium can disagree (a CA only curl
+    trusts, a server whose GET fails): without this the TV would flip between splash and error for good."""
+    return 0 if streak <= 4 else min(60 << min(streak - 5, 5), 1800)
+
+
+def held(splash, wait):
+    """The splash's URL, told to wait seconds before it hands over."""
+    return f"{splash}{'&' if '?' in splash else '?'}wait={wait}" if wait else splash
 
 
 LOADED = "[document.readyState, location.href, performance.getEntriesByType('navigation')[0]?.responseStatus || 0]"
@@ -293,7 +306,7 @@ class Browser:
         self.proc = subprocess.Popen(argv + ["--remote-debugging-pipe"], preexec_fn=fds, pass_fds=(3, 4))
         os.close(cmd_r)
         os.close(resp_w)
-        self.next_id, self.waiting, self.events, self.lock = 0, {}, queue.Queue(), threading.Lock()
+        self.next_id, self.waiting, self.events, self.lock, self.gone = 0, {}, queue.Queue(), threading.Lock(), False
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -305,22 +318,48 @@ class Browser:
                 msg = json.loads(raw)
                 answer = self.waiting.pop(msg["id"], None) if "id" in msg else None
                 (answer or self.events).put(msg)
+        with self.lock:  # whoever waits for an answer hears now, not after its timeout
+            self.gone = True
+            for answer in self.waiting.values():
+                answer.put({"error": {"message": "the browser has gone"}})
+            self.waiting.clear()
         self.events.put(None)  # the browser has gone
         os.close(self.resp_r)
 
     def send(self, method, params=None, session=None, timeout=10):
+        """The answer's result. RuntimeError for an error answer or a browser that has gone (as the callers expect,
+        not BrokenPipeError), queue.Empty for no answer in time."""
         with self.lock:
+            if self.gone:
+                raise RuntimeError(f"{method}: the browser has gone")
             self.next_id += 1
             msg_id, answer = self.next_id, queue.Queue(1)
-            self.waiting[msg_id] = answer
+            self.waiting[msg_id] = answer  # before the write: the answer can come back at once
             msg = {"id": msg_id, "method": method, "params": params or {}}
             if session:
                 msg["sessionId"] = session
-            os.write(self.cmd_w, json.dumps(msg).encode() + b"\0")
+            try:
+                os.write(self.cmd_w, json.dumps(msg).encode() + b"\0")
+            except OSError as e:  # EPIPE: Chromium has exited; Python ignores SIGPIPE
+                self.waiting.pop(msg_id, None)
+                raise RuntimeError(f"{method}: the browser has gone ({e.strerror})") from None
         msg = answer.get(timeout=timeout)  # queue.Empty: no answer in time
         if "error" in msg:
             raise RuntimeError(f"{method}: {msg['error'].get('message')}")
         return msg.get("result", {})
+
+    def stop(self):
+        """Chromium ended (TERM, then KILL after 10 s) and its command pipe closed."""
+        self.proc.terminate()
+        try:
+            self.proc.wait(10)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            self.proc.wait()
+        with self.lock:
+            if self.cmd_w is not None:  # once
+                os.close(self.cmd_w)
+            self.gone, self.cmd_w = True, None
 
     def attach(self):
         """(session, target id) of the page; the overlay goes into every document it loads from now on."""
@@ -387,22 +426,30 @@ def main(argv):
         print(f"Can't read the settings ({e}): using the defaults", flush=True)
         conf = {}
     splash = f"{SPLASH}?content={serve()}"  # the splash, with where its local pages come from
-    argv = [splash if a == SPLASH else a for a in argv]
-    while (rc := run(argv, conf, splash)) == "restart":  # BROWSER_RESTART: a new Chromium, same agent and cage
+    memo = {"recoveries": [], "streak": 0}  # recoveries, and how many in a row: kept across Chromium restarts
+    # A new Chromium, same agent and cage: BROWSER_RESTART, or a page that keeps failing (the splash then may wait)
+    while (rc := run([held(splash, backoff(memo["streak"])) if a == SPLASH else a for a in argv], conf, splash,
+                     memo)) == "restart":
         pass
     return rc
 
 
-def run(argv, conf, splash=SPLASH):
+def run(argv, conf, splash=SPLASH, memo=None):
     corner = conf.get("OVERLAY_CORNER") or "bottom-right"
     keep, restart_at = conf.get("LAST_GOOD") == "1", next_restart(conf.get("BROWSER_RESTART"), time.time())
+    memo = {"recoveries": [], "streak": 0} if memo is None else memo
     browser = Browser(argv)
-    session, target = browser.attach()
-    last_ok, recoveries, next_push, next_health, shown = None, [], 0.0, time.monotonic() + HEALTH, None
+    try:
+        session, target = browser.attach()
+    except (queue.Empty, RuntimeError) as e:
+        print(f"Browser did not start: {e}", flush=True)
+        browser.stop()
+        return 1
+    last_ok, next_push, next_health, shown = None, 0.0, time.monotonic() + HEALTH, None
     hung, misses, href, page_status, next_mode = False, 0, "", 0, 0.0  # mode now: the signal off, if it is
     board, wanted, next_switch, switch_err, live_at, next_shot = None, None, 0.0, None, 0.0, 0.0  # BOARD_URL shown
+    crashed, good_since = False, None  # a crash stays pending until a recovery runs; since when the page checks fine
     while True:
-        crashed = False
         try:
             event = browser.events.get(timeout=TICK)  # wait a tick for the first, then take what is queued
             while True:
@@ -415,7 +462,7 @@ def run(argv, conf, splash=SPLASH):
                     pass
                 elif method == "Page.frameNavigated" and "parentId" not in frame:  # new page: check it, badge it
                     next_push, next_health, href, page_status = 0.0, 0.0, frame.get("url", ""), 0
-                    live_at = time.monotonic()
+                    live_at, crashed = time.monotonic(), False  # a crashed tab loads nothing: this one lives
                     if not href.startswith("file:"):  # the splash handed over: to the link it was given
                         board = read_status()[0].get("url")
                 else:
@@ -477,24 +524,36 @@ def run(argv, conf, splash=SPLASH):
                                                  session)["result"]["value"][1:]
                 href, page_status = str(href), page_status if type(page_status) is int else 0  # the page can lie
                 misses = 0
+                if href.startswith("http") and page_status < 500:  # up 10 min since: the streak is over
+                    good_since = good_since or now
+                    if now - good_since >= 600:
+                        memo["streak"] = 0
+                else:
+                    good_since = None
             except queue.Empty:  # no answer; a slow load also blocks it, so only two in a row count as frozen
                 misses += 1
             except (RuntimeError, KeyError, TypeError, ValueError):
                 pass  # eg the page was mid-navigation
             hung = misses >= 2
-        recoveries, do = recover(recoveries, now, crashed, hung, href, page_status, status.get("state"))
-        if do == "restart":
+        memo["recoveries"], do = recover(memo["recoveries"], now, crashed, hung, href, page_status)
+        if do:
+            memo["streak"], good_since = memo["streak"] + 1, None
+        if do == "restart":  # the splash first, as at start; a new count, the streak goes on
             print("Page keeps failing: restarting the browser", flush=True)
-            browser.proc.terminate()
-            return 1
+            memo["recoveries"] = []
+            browser.stop()
+            return "restart"
         if do:
             why = "crashed" if crashed else "frozen" if hung else f"HTTP {page_status}" if page_status else "error page"
-            print(f"Recovering the page ({why})", flush=True)  # not href: the board link carries its key
+            wait = backoff(memo["streak"])
+            # not href: the board link carries its key
+            print(f"Recovering the page ({why})" + (f", the splash for {wait} s first" if wait else ""), flush=True)
             try:
-                browser.send("Page.navigate", {"url": splash}, session)
+                browser.send("Page.navigate", {"url": held(splash, wait)}, session)
             except (queue.Empty, RuntimeError):
                 pass
             next_push, next_health, hung, misses, href, page_status = 0.0, now + 5, False, 0, "", 0
+            crashed = False
         if now >= next_push and not hung:
             next_push = now + PUSH
             level, text = badge(status, last_ok, network(), page_status, clock_ok())
@@ -527,13 +586,7 @@ def run(argv, conf, splash=SPLASH):
         if go := restart_due(restart_at, time.time(), uptime(), dark()):
             if go == "restart":
                 print("Daily browser restart", flush=True)
-                browser.proc.terminate()
-                try:
-                    browser.proc.wait(10)
-                except subprocess.TimeoutExpired:
-                    browser.proc.kill()
-                    browser.proc.wait()
-                os.close(browser.cmd_w)
+                browser.stop()
                 return "restart"
             print("Daily browser restart skipped: under an hour since boot", flush=True)
             restart_at = next_restart(conf.get("BROWSER_RESTART"), time.time())
@@ -582,14 +635,37 @@ def test():
     assert restart_due(None, 9e9, 9e9, False) is None and restart_due(100, 99, 9e9, False) is None
     assert restart_due(100, 100, 3600, False) == "restart" and restart_due(100, 160, 3599, False) == "skip"
     assert restart_due(100, 160, 9e9, True) is None  # dark: later, once the signal is back
-    err = "chrome-error://chromewebdata/"
-    assert recover([], 0, False, False, err, 404, "ready") == ([], None)  # Board not found: no fault
-    assert recover([], 0, False, False, err, 410, "ready")[1] is None
-    assert recover([], 0, False, False, "https://board.example.com/", 503, "ready") == ([0], "recover")
-    assert recover([], 0, False, False, "https://board.example.com/", 503, "waiting")[1] is None
-    assert recover([0], 59, True, False, "", 0, "ready") == ([0], None)  # at most one a minute
-    assert recover([0, 60, 120], 180, False, True, "", 0, "ready") == ([0, 60, 120, 180], "restart")
-    assert recover([0, 60, 120], 600, False, False, err, 0, "ready") == ([60, 120, 600], "recover")  # 0 aged out
+    err, page = "chrome-error://chromewebdata/", "https://board.example.com/"
+    assert recover([], 0, False, False, err, 404) == ([], None)  # Board not found: no fault
+    assert recover([], 0, False, False, err, 410)[1] is None
+    assert recover([], 0, False, False, page, 503) == ([0], "recover")
+    assert recover([], 0, False, False, page, 404) == recover([], 0, False, False, page, 200) == ([], None)
+    assert recover([0], 59, True, False, "", 0) == ([0], None)  # at most one a minute
+    assert recover([0], 60, True, False, page, 200) == ([0, 60], "recover")  # ... a crash kept pending gets it then
+    assert recover([0, 60, 120], 180, False, True, "", 0) == ([0, 60, 120, 180], "restart")
+    assert recover([0, 60, 120], 600, False, False, err, 0) == ([60, 120, 600], "recover")  # 0 aged out
+    # Pages that keep failing: 3 recoveries at once, the 4th restarts Chromium, then the splash waits longer each time
+    assert [backoff(n) for n in range(1, 12)] == [0, 0, 0, 0, 60, 120, 240, 480, 960, 1800, 1800]
+    assert backoff(10 ** 6) == 1800
+    assert held(SPLASH, 0) == SPLASH and held(SPLASH, 60) == SPLASH + "?wait=60"
+    assert held(SPLASH + "?content=http://127.0.0.1:8000", 120) == SPLASH + "?content=http://127.0.0.1:8000&wait=120"
+    # A browser that has gone: RuntimeError at once, as every caller expects, never BrokenPipeError
+    gone = Browser(["true"])
+    gone.proc.wait()
+    for _ in range(2):  # the write fails, or the reader has already seen the pipe close
+        try:
+            gone.send("Page.reload", timeout=5)
+            raise AssertionError("send to a browser that has gone answered")
+        except RuntimeError:
+            pass
+    assert gone.events.get(timeout=5) is None and not gone.waiting
+    gone.stop()
+    gone.stop()  # twice: no error
+    try:
+        gone.send("Page.reload")
+        raise AssertionError("send after stop answered")
+    except RuntimeError:
+        pass
     for day, month in ((5, 4), (4, 10)):
         runs, now = [], at(2026, month, day - 1, 12)
         while now < at(2026, month, day + 1, 12):  # minute by minute, as the agent's loop sees it

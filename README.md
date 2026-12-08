@@ -15,8 +15,9 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 
 **Screen**
 - Any URL full screen in Chromium, eg a dashboard; the page refreshes itself.
-- An honest badge: live, or how old what is on screen is. A crashed, frozen or error page goes back to the splash and
-  returns by itself; the TV never shows a browser error.
+- An honest badge: live, or how old what is on screen is. A crashed, frozen or error page (5xx too) goes back to the
+  splash and returns by itself; the TV never shows a browser error, except a server's own empty 404 or 410, marked
+  `Board not found`.
 - A splash that says what it is waiting for, with the unit's name and IP for whoever is fixing it.
 - A new page link loads in the background and swaps in once loaded; optional daily browser restart.
 
@@ -49,7 +50,8 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 ![The fleet overview: each unit's screen, badge, TV state, last seen and version](docs/images/fleet-overview.png)
 
 **Reliability**
-- Nightly reboot (skipped while the page is down or an install runs), hardware watchdog, staged security updates.
+- Nightly reboot (skipped while the page is down with the network up, or an install runs), hardware watchdog, staged
+  security updates.
 - A boxed-in kiosk user, no browser writes to the card, and optionally a read-only root.
 
 ## How it works
