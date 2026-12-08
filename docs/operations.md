@@ -139,7 +139,11 @@ branch of it.
   `HDMI_FORCE_HOTPLUG=1` ([setup](setup.md#tv-settings-and-hdmi-cec)); `sudo tvlink doctor` says `(reboot to apply)`
   until the kernel uses them.
 - A server page such as 404 on the TV: the page answered, so tvlink shows its answer, with `Board not found` on the
-  badge.
+  badge; an empty 404 or 410 shows as Chromium's error page then, the one browser error the TV shows. A 5xx page
+  goes back to the splash instead.
+- `Can't Show the Board` on the splash: the probe says the page answers but Chromium keeps failing to show it (eg a
+  certificate only the system trusts, or a server whose HEAD works and GET fails); the kiosk log has `Recovering the
+  page`. It tries again at the time shown, waiting longer each time up to 30 min.
 - Black screen: the HDMI cable in HDMI0, the TV input, and `systemctl status tvlink`.
 - Undervoltage or heat: `vcgencmd get_throttled` should say `throttled=0x0`.
 - 4K output on a 4K TV: the TV refused `RESOLUTION`; check `journalctl -t tvlink -b | grep "Can't set"`.

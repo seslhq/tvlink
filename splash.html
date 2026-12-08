@@ -74,8 +74,13 @@
   const query = new URLSearchParams(location.search);
   const SRC = query.get("status") || "/run/tvlink/status.js";
   const WEB = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(query.get("content")) ? query.get("content") : "";
+  // ?wait= seconds: the agent's back-off after a page that keeps failing in the browser though the probe says it
+  // answers. Until then the splash does not hand over.
+  const HOLD = Date.now() + Math.min(Math.max(Number(query.get("wait")) || 0, 0), 3600) * 1000;
   const SETUP = "No board link yet. Run <code>sudo tvlink set BOARD_URL=…</code> or add it to tvlink.conf on the " +
     "SD card.";
+
+  const hhmm = d => d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
 
   // state -> [title, detail, dot colour]
   function copy(s) {
@@ -86,6 +91,8 @@
         "Use JPEG, PNG, WebP, GIF or SVG images, or H.264 MP4 video.", "--warn"];
       case "network": return ["No Network",
         "Plug in Ethernet, or put the Wi-Fi name and password in tvlink.conf on the SD card.", "--bad"];
+      case "failing": return ["Can't Show the Board", `${s.host} answers, but its page keeps failing in the browser. ` +
+        `Trying again at ${hhmm(new Date(HOLD))}.`, "--warn"];
       case "waiting": return ["Can't Reach the Board", s.code && s.code !== "000"
         ? `${s.host} answered HTTP ${s.code}. Retrying.` : `Retrying ${s.host}. The board shows as soon as it answers.`,
         "--warn"];
@@ -170,7 +177,7 @@
   // The last good screen full screen, with when it was taken in the badge's corner; false if there is none.
   let lastBad = false;
   function lastGood(s) {
-    const show = !lastBad && s.last > 0 && (s.state === "network" || s.state === "waiting");
+    const show = !lastBad && s.last > 0 && ["network", "waiting", "failing"].includes(s.state);
     $("last").hidden = $("mark").hidden = !show;
     if (!show) return false;
     if (!$("last").getAttribute("src")) {
@@ -192,10 +199,13 @@
     $("hotspot").hidden = !s.hotspot?.ssid;
     if (s.hotspot?.ssid) ["ssid", "password", "url"].forEach(k => { $(`hs-${k}`).textContent = s.hotspot[k]; });
     if (s.state === "ready" && s.url) {
-      if (Date.now() - away > 30000) { away = Date.now(); location.replace(s.url); }
-      return;
+      if (Date.now() >= HOLD) {
+        if (Date.now() - away > 30000) { away = Date.now(); location.replace(s.url); }
+        return;
+      }
+      s = {...s, state: "failing"}; // backing off: local files, the last good screen or why, as while it is down
     }
-    if (s.state === "folder" && s.files?.length) { lastGood({}); return folder(s); }
+    if ((s.state === "folder" || s.state === "failing") && s.files?.length) { lastGood({}); return folder(s); }
     stop();
     broken = "";
     if (!lastGood(s)) render(s);
@@ -208,9 +218,7 @@
     document.head.append(tag);
   }
 
-  const tick = () => {
-    $("clock").textContent = new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hourCycle: "h23"});
-  };
+  const tick = () => { $("clock").textContent = hhmm(new Date()); };
   // Small drift so a screen left on this page never holds one image.
   const shift = () => {
     const r = () => Math.round(Math.random() * 16 - 8);

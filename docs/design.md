@@ -7,7 +7,8 @@ handled and no site visits. The page is the content; tvlink keeps it on screen.
 
 - Zero-touch after install: power cuts, network drops, browser crashes and TV power cycles recover by themselves.
 - One setting per unit (the page link); everything else has a working default.
-- An honest screen: never a browser error page, and a visible marker when what is shown is not live.
+- An honest screen: never a browser error page (except a server's own empty 404 or 410, marked `Board not found`),
+  and a visible marker when what is shown is not live.
 - Remote first: change, restart, check and see the screen without visiting.
 
 Out of scope: playlists and per-item scheduling, video walls, touch or interactive kiosks, anything drawn inside the
@@ -20,7 +21,7 @@ infrared discrete codes nor the HDMI signal.
 | --- | --- | --- |
 | `tvlink` | root or kiosk | The CLI, the settings parser and the kiosk launcher |
 | `tvlink kiosk` (`tvlink.service`) | kiosk | Starts the status loop and cage with Chromium on tty1 |
-| status loop (in `tvlink kiosk`) | kiosk | Probes the page (HTTP below 500 counts as up), scans the local folder, and writes `/run/tvlink/status.js` |
+| status loop (in `tvlink kiosk`) | kiosk | Probes the page (HTTP below 500 counts as up; HEAD, and GET when HEAD gets a 5xx), scans the local folder, and writes `/run/tvlink/status.js` |
 | `splash.html` | Chromium | Shows what the loop reports, plays local content, and hands over to the page once it answers |
 | `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge, recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
 | `tvlink-power` (`tvlink-power.service`) | root | The only process that turns the TV on and off by itself (CEC, IR or the HDMI signal), and the only user of the motion sensor: power modes, overrides, clock trust, power-cut handling |
@@ -31,7 +32,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink-content` (`tvlink-content.service`) | root, no capabilities | Optional: syncs the files `CONTENT_URL`'s manifest lists to `/var/lib/tvlink/content` |
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
-| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs |
+| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network up |
 | `tvlink boot` | root | Writes `cmdline.txt` and `config.txt` from the settings; run by install.sh, `tvlink set` and `tvlink edid` |
 | `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
 | `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |
@@ -54,9 +55,14 @@ of the kiosk's group, and no other local account can.
   badge and identify run in a JavaScript world of their own: the page shares the DOM but not their globals or
   prototypes, so its scripts (or a third party's on it) can't read the hotspot password or the claim code, nor change
   the badge.
-- **Recovery.** A crashed tab, two missed health checks in a row, a Chromium error page, or a 5xx page while the probe
-  says the server is up: go back to the splash, which hands over again when the page answers. At most once a minute;
-  after three tries in 10 minutes the browser restarts. An empty 404 or 410 is the server's own answer, so it stays
+- **Recovery.** A crashed tab, two missed health checks in a row, a Chromium error page, or a 5xx page (also one a
+  page reloaded into during an outage: a proxy's error page is no cached board): go back to the splash, which hands
+  over again when the page answers. At most once a minute; a crash that comes sooner waits for it, never dropped.
+  After three tries in 10 minutes Chromium restarts, as the daily restart does (cage and the agent stay, so the count
+  does too). From the fifth recovery in a row the splash waits before it hands over: 1 minute, doubling up to 30,
+  showing local files, the last good screen or `Can't Show the Board`, until the page stays up 10 minutes. This
+  covers the probe and Chromium disagreeing (a CA only curl trusts, a server whose HEAD works and GET fails), which
+  would otherwise flip between splash and error for good. An empty 404 or 410 is the server's own answer, so it stays
   with `Board not found` on the badge.
 - **Badge order.** First match wins: `Clock not set`, red `Offline` (no route or no answer), amber `Cached` (the
   server answers with an error), amber `Board not found` (404 or 410); otherwise live, with the network type and the
@@ -138,7 +144,9 @@ of the kiosk's group, and no other local account can.
   the splash shows until the page answers. The time is an instant, as in tvlink-power; never in the first hour after
   boot, and not while the HDMI signal is off (Chromium makes no page then).
 - **Nightly reboot as the backstop.** At 03:30, never in the first hour after boot, never while an upgrade runs, and
-  skipped for up to a week while a configured page is down, so an outage keeps the last good screen.
+  skipped for up to a week while a configured page is down with the unit's own network up (a default route, no setup
+  hotspot), so an outage keeps the last good screen. With no route or the hotspot up the fault may be the unit's
+  (wedged Wi-Fi, NetworkManager), so it reboots.
 - **Read-only root: raspi-config's overlay, root partition only, updates refused.** `tvlink overlay` wraps
   `raspi-config nonint enable_overlayfs` and `disable_overlayfs` (overlayroot), never `do_overlayfs`, which also
   makes the boot partition read-only and so would freeze tvlink.conf, `tvlink set` and the local content folder. Under

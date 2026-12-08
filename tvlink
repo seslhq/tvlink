@@ -206,7 +206,15 @@ board_host() { local h=${BOARD_URL#*://}; h=${h%%[/?#]*}; echo "${h##*@}"; }
 signal_off() { [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" = off ]; }
 
 # One probe: BOARD_URL answers below 500. Sets code. -g: [ ] and { } in the link are sent as they are, not ranges.
-board_up() { code=$(curl -gsS -o /dev/null -I -m 10 -w '%{http_code}' "$BOARD_URL") && [ "$code" -lt 500 ]; }
+# HEAD first; a 5xx to it is asked again with GET, as Chromium asks: some servers don't do HEAD (eg 501).
+board_up() {
+  code=$(curl -gsS -o /dev/null -I -m 10 -w '%{http_code}' "$BOARD_URL") || return 1
+  [ "$code" -lt 500 ] || code=$(curl -gsS -o /dev/null -m 10 -w '%{http_code}' "$BOARD_URL") || return 1
+  [ "$code" -lt 500 ]
+}
+
+# The unit's own network is up: a default route, and no setup hotspot on the radio.
+net_up() { [ -n "$(ip -4 route show default 2>/dev/null)" ] && [ ! -s "$HOTSPOT_STATE" ]; }
 
 # A JSON string: quotes, backslashes and tabs escaped, other control characters dropped. Into variable $2 if given.
 # shellcheck disable=SC2059 # the format is fixed; ${2:+...} adds -v NAME
@@ -282,7 +290,7 @@ content() {
   printf '%s\n%s\n' "${out:+$src}" "$out"
 }
 
-# Feed the splash: hand over to the board only after a probe answers below 500 (never a browser error page); local
+# Feed the splash: hand over to the board only after a probe answers below 500 (no browser error page); local
 # content while it does not, or with SOURCE=folder; else what it waits for. Rescans the folders every 2 s, so new
 # files show and a stick pulled out stops playing; rereads the settings too, so a new BOARD_URL needs no restart.
 status_loop() {
@@ -1094,13 +1102,15 @@ restart() { # [try] unit
 
 case $1 in
   check) # Nightly reboot gate: never in the first hour after boot (eg a timer fired by a clock jump), nor during an
-    # upgrade or install. While a configured board is unreachable, skip for up to a week, so an outage keeps the last
-    # good board on screen.
+    # upgrade or install. While a configured board is unreachable with the unit's own network up, skip for up to a
+    # week, so an outage keeps the last good board on screen. With no route or the setup hotspot up, reboot: the fault
+    # may be ours (wedged Wi-Fi, NetworkManager) and a reboot may clear it.
     read -r up _ <"${TVLINK_UPTIME:-/proc/uptime}"
     ((${up%.*} > 3600)) || exit 1
     [ "$(systemctl is-active apt-daily-upgrade.service 2>/dev/null)" != activating ] || exit 1 # upgrade running
     ! installing || { echo "An install or settings change is running: no reboot tonight"; exit 1; }
-    [ "$SOURCE" = folder ] || [ -z "$BOARD_URL" ] || ((${up%.*} > 604800)) || board_up ;;
+    [ "$SOURCE" = folder ] || [ -z "$BOARD_URL" ] || ((${up%.*} > 604800)) || ! net_up || board_up 2>/dev/null ||
+      { echo "The board gives ${code:-no answer} with the network up: no reboot tonight"; exit 1; } ;;
   kiosk) kiosk ;;
   browser) browser ;;
   on | off) tv "$1" ;;
