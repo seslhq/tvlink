@@ -237,6 +237,7 @@ def test_main():
         assert [(t, w) for t, w, _ in got] == [(300, "start"), (900, "stop"), (900, "-w 45 device connect wlan0"),
                                                (900, "start"), (1000, "stop"), (1390, "start")], got
         assert len({p for _, w, p in got if w == "start"}) == 3
+        assert not [m for m in sc["out"] if "iw" in m], sc["out"]  # iw working throughout: nothing said about it
         # The try finds a network: off, and it stays off
         got = drive(lambda now: any("device connect" in w for _, w, _ in log))
         assert [w for _, w, _ in got if w in ("start", "stop")] == ["start", "stop"], got
@@ -245,8 +246,6 @@ def test_main():
         assert [t for t, w, _ in got if w == "start"] == [300, 600, 900], got
         assert drive(lambda now: False, conf={"HOTSPOT": "0"}) == [] and clock[0] == 0  # off: gone at once
         # iw broken throughout: said once, and the hotspot going down (iw not run) doesn't claim it works again
-        cant, again = [m for m in sc["out"] if "Can't list" in m], [m for m in sc["out"] if "iw lists" in m]
-        assert cant == again == [], sc["out"]
         drive(lambda now: 1000 <= now < 1100, iw=lambda now: False)
         assert [m for m in sc["out"] if "iw" in m] == [
             "Can't list the hotspot's phones (iw): trying the networks every 30 min only"], sc["out"]
