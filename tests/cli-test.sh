@@ -212,6 +212,11 @@ apt() {
     TVLINK_APT_UNIT=$unit TVLINK_CONF=$t/apt.conf "$PWD/tvlink" "$@" 2>&1
 }
 hold=$t/apt/apt.conf.d/52tvlink
+# install.sh writes apt's settings as stage does, beside them then renamed: never in place, where a power cut would
+# leave them cut short and stop every apt command (its own apt-get update too, before it could write them again)
+# shellcheck disable=SC2016 # the variable's name, as install.sh spells it
+check "install.sh: apt's settings never written in place" \
+  no grep -nE '(>|sed -i.*)("?\$apt_conf"?|/etc/apt/apt\.conf\.d/[^ ]*)( |$)' install.sh
 mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
 held() { grep -qxF "  \"$1\$\";" "$hold"; }
 printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm64]) []' \
@@ -278,7 +283,8 @@ if [ ! -e "$t/bin/flock" ]; then
   apt stage >/dev/null &
   sleep 0.5
   : >"$t/apt.conf" && canary
-  { flock 6 && sed -i '/^\/\/ tvlink stage:/,$d' "$hold" && rm -f "$t/seen"; } 6>>"$t/apt.lock"
+  { flock 6 && sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold.tvlink-new" && mv -f "$hold.tvlink-new" "$hold" &&
+    rm -f "$t/seen"; } 6>>"$t/apt.lock"
   wait
   rm "$t/apt.slow"
   check "stage: a unit made a canary while it ran writes no hold list back" \

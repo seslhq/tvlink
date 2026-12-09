@@ -104,10 +104,13 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # hold list (tvlink stage, below) is a block at the end, kept here. Every install.sh before them writes the file
 # whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.) Under the hold
 # list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
+# Written whole, as tvlink stage does: beside it (apt skips a name with that extension), flushed, renamed over it. One
+# cut short by a power cut would stop every apt command, this script's apt-get update included, before it got here.
 (umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
+apt_conf=/etc/apt/apt.conf.d/52tvlink
 {
   flock 6
-  hold=$(sed -n '/^\/\/ tvlink stage:/,$p' /etc/apt/apt.conf.d/52tvlink 2>/dev/null) || hold=
+  hold=$(sed -n '/^\/\/ tvlink stage:/,$p' "$apt_conf" 2>/dev/null) || hold=
   {
     cat <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
@@ -116,7 +119,9 @@ Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=
 Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
     [ -z "$hold" ] || printf '%s\n' "$hold"
-  } >/etc/apt/apt.conf.d/52tvlink
+  } >"$apt_conf.tvlink-new"
+  sync "$apt_conf.tvlink-new"
+  mv -f "$apt_conf.tvlink-new" "$apt_conf"
   rm -f /etc/apt/apt.conf.d/53tvlink-stage
 } 6>>/run/tvlink-apt.lock
 
@@ -199,7 +204,9 @@ done
 if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits
   {
     flock 6
-    sed -i '/^\/\/ tvlink stage:/,$d' /etc/apt/apt.conf.d/52tvlink
+    sed '/^\/\/ tvlink stage:/,$d' "$apt_conf" >"$apt_conf.tvlink-new"
+    sync "$apt_conf.tvlink-new"
+    mv -f "$apt_conf.tvlink-new" "$apt_conf"
     rm -f /var/lib/tvlink/apt-seen
   } 6>>/run/tvlink-apt.lock
 fi
