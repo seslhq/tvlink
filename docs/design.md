@@ -105,7 +105,9 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   be trusted. tvlink-power rereads the root-only file every second (cheap, no card writes) instead of being restarted,
   and its `override` subcommand holds the parsing, so the logic and its self-tests sit in one place. Without a length
   it ends at the next `TV_ON` or `TV_OFF`, the thermostat's "hold until the next change"; modes without hours need
-  one, rather than a made-up default.
+  one, rather than a made-up default. One set or clear at a time, under a lock on `override.lock` beside it, root's
+  alone like the shared lock (anyone can open the folder, so a lock on it could be held by any account); one waits
+  up to 30 s, then says another is running. A set or a clear is flushed, folder and all, before it answers.
 - **Infrared: discrete codes only, sourced or learned.** A toggle code can't be used without knowing the TV's state,
   which IR can't give, so the built-in table holds only discrete on and off codes with a cited source (IRDB, Tasmota's
   code list), and anything else is learned from the TV's own remote as raw pulses, which works for any protocol.

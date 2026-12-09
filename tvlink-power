@@ -51,6 +51,7 @@ SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd creates it once NTP h
 RTC = "/sys/class/rtc/rtc0/since_epoch"  # Pi 5 RTC: kept across a warm reboot, across a power cut only with a battery
 CLOCK_FLOOR = 1793491200  # 2026-11-01: an RTC reading before this has lost power
 OVERRIDE = "/var/lib/tvlink/override"  # root only: {"power": "on", "until": epoch}
+LOCK_WAIT = 30  # s tvlink override waits for another to finish (the console gives it 60)
 MAX_OVERRIDE = 31 * 86400
 CUT = 600  # after a power cut: standby re-sent (modes with hours) or wakes tried (manual modes) for 10 min
 RETRY = (30, 120, 300, 900, 3600)  # seconds before a failed on or off is sent again; the last repeats
@@ -235,7 +236,8 @@ def when(ts):
 
 def override(args, path=None):
     """tvlink override: show, set (on|off [DURATION|until HH:MM]) or clear. One writer at a time (a lock on the
-    folder); written root only under a name of its own, flushed, renamed over, the folder flushed."""
+    file of root's beside it, override.lock); written root only under a name of its own, flushed, renamed over, the
+    folder flushed (a clear's too)."""
     path = path or OVERRIDE
     if not args:
         o = read_override(path)
@@ -254,14 +256,29 @@ def override(args, path=None):
             raise ValueError(f"POWER_MODE={set_as} has no on-hours to end it without different TV_ON and TV_OFF: "
                              "give a time, eg 4h or until 07:00")
         end = until(args[1:], datetime.now(), mode, on, off)
-    folder = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
+    # The lock is a file of root's alone (0600), not the folder: anyone can open a folder of mode 755, and flock works
+    # on a read-only fd, so any account could hold it. O_NOFOLLOW: never a link planted there. A bounded wait: a stuck
+    # holder gives an error, not a hang.
+    lock = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    folder = None
     try:
-        fcntl.flock(folder, fcntl.LOCK_EX)
+        os.fchmod(lock, 0o600)
+        give_up = time.monotonic() + LOCK_WAIT
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= give_up:
+                    raise ValueError("Another tvlink override is running: try again") from None
+                time.sleep(0.1)
+        folder = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
         if args == ["clear"]:
             try:
                 os.remove(path)
             except FileNotFoundError:
                 pass
+            os.fsync(folder)  # as a set is: a power cut just after must not bring it back
             return "Override cleared: back to the power mode"
         fd, tmp = tempfile.mkstemp(prefix=".override.", dir=os.path.dirname(path) or ".")  # 0600
         try:
@@ -275,7 +292,9 @@ def override(args, path=None):
             raise
         os.fsync(folder)
     finally:
-        os.close(folder)
+        if folder is not None:
+            os.close(folder)
+        os.close(lock)
     return f"Override: TV {args[0]} until {when(end)}"
 
 
@@ -452,7 +471,7 @@ def main():
 def test():
     import contextlib
     import io
-    global STARTED, PLANNED, SYNCED, RTC, CLI
+    global STARTED, PLANNED, SYNCED, RTC, CLI, LOCK_WAIT
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
         cli = os.path.join(tmp, "tvlink")
         with open(cli, "w") as f:
@@ -725,9 +744,38 @@ def test():
         open(SYNCED, "w").close()
         assert override(["off", "90m"], path).startswith("Override: TV off until ")
         assert os.stat(path).st_mode & 0o777 == 0o600 and read_override(path)[0] == "off"
-        assert sorted(os.listdir(tmp)) == ["override", "synced", "tvlink.conf"]  # no temp file left
-        assert override([], path).startswith("off until ") and override(["clear"], path).startswith("Override cleared")
+        assert sorted(os.listdir(tmp)) == ["override", "override.lock", "synced", "tvlink.conf"]  # no temp file left
+        assert os.stat(path + ".lock").st_mode & 0o777 == 0o600  # root's alone: nobody else can hold it
+        assert override([], path).startswith("off until ")
+        synced, real_fsync = [], os.fsync  # a clear flushes the folder, as a set does: a power cut can't undo it
+
+        def fsync(fd):
+            synced.append(os.path.isdir(f"/proc/self/fd/{fd}") and not os.path.exists(path))
+            real_fsync(fd)
+        os.fsync = fsync
+        try:
+            assert override(["clear"], path).startswith("Override cleared")
+        finally:
+            os.fsync = real_fsync
+        assert synced == [True], synced
         assert override([], path) == "none" and override(["clear"], path)
+        # A lock held on the folder (anyone can open it) holds nothing up; one on the lock file (root's) a while
+        # only: then an error, not a hang
+        held = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY)
+        fcntl.flock(held, fcntl.LOCK_EX)
+        assert override(["off", "90m"], path).startswith("Override: TV off until ")
+        os.close(held)
+        held, LOCK_WAIT, started = os.open(path + ".lock", os.O_RDONLY), 0.3, time.monotonic()
+        fcntl.flock(held, fcntl.LOCK_EX)
+        try:
+            override(["clear"], path)
+            raise AssertionError("cleared under another's lock")
+        except ValueError as e:
+            assert "Another tvlink override" in str(e) and 0.3 <= time.monotonic() - started < 5, e
+        assert read_override(path)[0] == "off"
+        os.close(held)
+        LOCK_WAIT = 30
+        assert override(["clear"], path).startswith("Override cleared") and not os.path.exists(path)
         for bad in (["on"], ["sideways"], ["on", "until", "noon"]):  # always has no hours to end it
             try:
                 override(bad, path)
