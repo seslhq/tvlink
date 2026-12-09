@@ -436,7 +436,7 @@ def read_status(path=STATUS):
     try:
         text = kiosk_file(path, 2**20)[0].decode(errors="replace").strip()
         s = json.loads(text[text.index("(") + 1:text.rindex(")")])
-    except (AttributeError, ValueError):
+    except (AttributeError, ValueError, RecursionError):  # json raises RecursionError on deep nesting
         return {}
     return s if isinstance(s, dict) else {}
 
@@ -734,7 +734,7 @@ class Remote:
         code, text, ctype = self.call(method, path, body, timeout)
         try:
             data = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):  # json raises RecursionError on deep nesting
             data = None
         if ctype != "application/json" or not isinstance(data, dict):
             raise UnitError(f"{self.name} answered HTTP {code}, not as a tvlink console")
@@ -1762,7 +1762,7 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST":
             try:
                 data = json.loads(self.body() or "{}")
-            except ValueError:
+            except (ValueError, RecursionError):  # json raises RecursionError on deep nesting
                 return self.json(400, {"error": "Body is not JSON"})
             if not isinstance(data, dict):
                 return self.json(400, {"error": "Body is a JSON object"})
@@ -1965,10 +1965,11 @@ def test():
         write_file(path("status.js"), 'tvlink({"state":"ready"})\n')
         write_file(path("big"), 'tvlink({"state":"ready","x":"' + "x" * 2**20 + '"})')
         write_file(path("list"), "tvlink([1])")
+        write_file(path("deep"), "tvlink(" + "[" * 100000 + "]" * 100000 + ")")
         os.symlink(path("status.js"), path("link"))
         os.mkfifo(path("fifo"))
         assert read_status(path("status.js")) == {"state": "ready"}
-        assert all(read_status(path(n)) == {} for n in ("link", "fifo", "big", "list", "none"))
+        assert all(read_status(path(n)) == {} for n in ("link", "fifo", "big", "list", "deep", "none"))
         write_file(path("badge"), '{"level": "warn", "text": "Board not found"}')  # the agent's, while fresh
         assert tv_badge(path("badge")) == ("warn", "Board not found")
         assert tv_badge(path("badge"), time.time() + 91) == ("", "")  # the agent has stopped saying
@@ -2313,8 +2314,8 @@ def test_api():
                 assert call("GET", "/api/tokens", Authorization=bad)[0] == 401, bad
             assert act("identify", **bearer) == 200 and calls() == ["tvlink identify"]
             assert act("rm", **bearer) == 400 and calls() == []
-            for body in ("[]", '"x"', "{", "\xff"):
-                assert call("POST", "/api/action", body, **bearer)[0] == 400, body
+            for body in ("[]", '"x"', "{", "\xff", "[" * 30000 + "]" * 30000):
+                assert call("POST", "/api/action", body, **bearer)[0] == 400, body[:9]
             with socket.create_connection(("127.0.0.1", srv.server_port), timeout=5) as sock:
                 sock.sendall(b"POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 70000\r\n\r\n")
                 assert sock.recv(64).startswith(b"HTTP/1.0 400 ")
@@ -2420,7 +2421,8 @@ def test_fleet():
                            "health": "<b>", "hotspot": {"ssid": 7}},
             "api/settings": {"version": 1, "error": {}, "keys": [5, {"key": "<b>"}, {"key": "FIT", "type": 3,
                                                                                       "choices": "ab", "value": [1]}]},
-            "api/wifi": {"networks": [{"ssid": 1, "signal": "<h1>", "security": None}, "x"]}}
+            "api/wifi": {"networks": [{"ssid": 1, "signal": "<h1>", "security": None}, "x"]},
+            "api/deep": b'{"a":' + b"[" * 100000 + b"]" * 100000 + b"}"}  # json raises RecursionError, not ValueError
 
     class Unit(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -2520,6 +2522,11 @@ def test_fleet():
     assert sch["keys"][0]["type"] == "text" and sch["keys"][0]["value"] == "" and 'name="FIT"' in field(sch["keys"][0])
     assert ev.networks() == [{"ssid": "", "signal": 0, "security": ""}]
     assert ev.action("reload") == (False, "") and ev.save({"FIT": "x"}) == (False, "", None)
+    try:  # nested too deep to parse: not a tvlink console, so a 502 page rather than a 500
+        ev.json("GET", "/api/deep")
+        raise AssertionError("deep")
+    except UnitError as err:
+        assert "not as a tvlink console" in str(err), err
     # poll: all at once; a slow or dead unit shows as such without holding up the page, and lands later
     dead = {"url": "http://127.0.0.1:9/x", "token": "tvl_t"}  # the discard port: refused
     t0 = time.monotonic()
