@@ -34,6 +34,7 @@ import http.server
 import json
 import os
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -114,10 +115,13 @@ IDENTIFY = r"""(() => {
 class Content(http.server.SimpleHTTPRequestHandler):
     """Local content over http://127.0.0.1, for a local index.html and what it loads. A web page can't open file://
     links; from file:// it could read status.js (the page link, claim code and hotspot password). Regular files in the
-    content folders only, links resolved first; no folder listings, nothing logged."""
+    content folders only, links resolved first; no folder listings. Only for Host 127.0.0.1:<port>, else 421, so a web
+    page can't rebind a name of its own to it. One byte range a request (206), so videos can seek. Never cached: a
+    file replaced by one with an older time must show. Nothing logged but errors, a line each."""
     roots = CONTENT
 
     def __init__(self, *args, **kwargs):
+        self.left = None  # bytes still to send of a range; None: all
         super().__init__(*args, directory="/", **kwargs)
 
     def translate_path(self, path):
@@ -125,18 +129,88 @@ class Content(http.server.SimpleHTTPRequestHandler):
         inside = any(real.startswith(os.path.realpath(r) + os.sep) for r in self.roots)
         return real if inside and os.path.isfile(real) else "/nonexistent/"  # a 404
 
+    def send_head(self):
+        """The file opened at its start or the range's, headers sent; None after an error. Never 304."""
+        self.left = None
+        if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
+            self.send_error(421)  # DNS rebinding: another name pointed at 127.0.0.1
+            return None
+        path = self.translate_path(self.path)
+        try:
+            f = open(path, "rb")
+        except OSError:
+            self.send_error(404)
+            return None
+        try:
+            size = os.fstat(f.fileno()).st_size
+            span = byte_range(self.headers.get("Range"), size) if "If-Range" not in self.headers else None
+            if span == ():
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                f.close()
+                return None
+            if span:
+                f.seek(span[0])
+                self.left = span[1] - span[0] + 1
+                self.send_response(206)
+                self.send_header("Content-Range", f"bytes {span[0]}-{span[1]}/{size}")
+            else:
+                self.send_response(200)
+            self.send_header("Content-Type", self.guess_type(path))
+            self.send_header("Content-Length", str(self.left if span else size))
+            self.end_headers()
+            return f
+        except BaseException:
+            f.close()
+            raise
+
+    def copyfile(self, source, outputfile):
+        if self.left is None:
+            return super().copyfile(source, outputfile)
+        while self.left > 0 and (chunk := source.read(min(self.left, 65536))):
+            outputfile.write(chunk)
+            self.left -= len(chunk)
+
     def end_headers(self):
-        self.send_header("Cache-Control", "no-cache")  # files change in place: always check
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "no-store")  # files change in place, times can go back: fetch each time
         super().end_headers()
 
     def log_message(self, *args):
         pass
 
 
+def byte_range(header, size):
+    """The (first, last) bytes of a single `bytes=` range in a file of size; () if it starts past the end (a 416);
+    None for the whole file (no range, several, or one that doesn't parse: RFC 9110 lets a server ignore those)."""
+    m = re.fullmatch(r"\s*bytes\s*=\s*([0-9]*)-([0-9]*)\s*", header or "", re.I)
+    if not m or not any(m.groups()):
+        return None
+    first, last = (int(n) if n else None for n in m.groups())
+    if first is None:  # bytes=-n: the last n
+        return (max(size - last, 0), size - 1) if last and size else ()
+    if first >= size:
+        return ()
+    if last is not None and last < first:
+        return None
+    return first, size - 1 if last is None else min(last, size - 1)
+
+
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        """Chromium drops requests all the time (a video restarted, a frame removed): not worth a line. Others: one."""
+        e = sys.exc_info()[1]
+        if not isinstance(e, ConnectionError):
+            print(f"Content server: {type(e).__name__}: {e}", flush=True)
+
+
 def serve(roots=CONTENT):
     """The content server on a free port of 127.0.0.1, in the background; its URL."""
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Handler", (Content,), {"roots": roots}))
-    server.daemon_threads = True
+    server = Server(("127.0.0.1", 0), type("Handler", (Content,), {"roots": roots}))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return f"http://127.0.0.1:{server.server_address[1]}"
 
@@ -863,11 +937,52 @@ def test():
                     return r.status, r.read().decode(), r.headers.get("Cache-Control")
             except urllib.error.HTTPError as e:
                 return e.code, "", None
-        assert get(root + "/index.html") == (200, "<p>hi", "no-cache")
+        assert get(root + "/index.html") == (200, "<p>hi", "no-store")
         assert get(root + "/sub/a%20b.svg")[:2] == (200, "<svg/>")
         for bad in (other, root + "/link.js", root + "/../status.js", root + "/sub/", root, root + "/", "/etc/passwd",
                     root + "/none.png", "/"):
             assert get(bad)[0] == 404, bad
+        # Byte ranges (videos seek), never a 304 (a file can be swapped for one with an older time), Host checked
+        import contextlib
+        import http.client
+        import io
+
+        def ask(path, method="GET", **headers):
+            c = http.client.HTTPConnection(web.removeprefix("http://"), timeout=10)
+            c.request(method, path, headers=headers)
+            r = c.getresponse()
+            body = (r.status, r.read(), r.headers)
+            c.close()
+            return body
+        with open(os.path.join(root, "v.mp4"), "wb") as f:
+            f.write(bytes(range(256)) * 4)
+        status, body, headers = ask(root + "/v.mp4", Range="bytes=1000-1009")
+        assert (status, body, headers["Content-Range"]) == (206, bytes(range(232, 242)), "bytes 1000-1009/1024")
+        assert headers["Accept-Ranges"] == "bytes" and headers["Content-Type"] == "video/mp4"
+        assert ask(root + "/v.mp4", Range="bytes=1020-")[:2] == (206, bytes(range(252, 256)))
+        assert ask(root + "/v.mp4", Range="bytes=-2")[:2] == (206, b"\xfe\xff")
+        assert ask(root + "/v.mp4", Range="bytes=0-9999")[0] == 206
+        status, body, headers = ask(root + "/v.mp4", Range="bytes=1024-")
+        assert (status, body, headers["Content-Range"]) == (416, b"", "bytes */1024")
+        for whole in ("bytes=0-1,5-6", "bytes=9-1", "pages=1-2", "bytes=x-"):
+            assert ask(root + "/v.mp4", Range=whole)[:2] == (200, bytes(range(256)) * 4), whole
+        assert ask(root + "/v.mp4", Range="bytes=0-1", **{"If-Range": "Wed, 01 Jan 2020 00:00:00 GMT"})[0] == 200
+        status, body, headers = ask(root + "/v.mp4", "HEAD", Range="bytes=0-9")
+        assert (status, body, headers["Content-Length"]) == (206, b"", "10")
+        os.utime(os.path.join(root, "index.html"), (1e9, 1e9))
+        later = {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+        assert ask(root + "/index.html", **later)[:2] == (200, b"<p>hi")
+        assert "Last-Modified" not in ask(root + "/index.html")[2]
+        for host in ("evil.example", "localhost" + web[16:], "127.0.0.1", "127.0.0.1:1"):
+            assert ask(root + "/index.html", Host=host)[0] == 421, host
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):  # a client gone mid-file: no line; anything else: one
+            for e in (BrokenPipeError(32, "Broken pipe"), ConnectionResetError(104, "reset"), ValueError("odd")):
+                try:
+                    raise e
+                except Exception:
+                    Server.handle_error(None, None, ("127.0.0.1", 1))
+        assert out.getvalue() == "Content server: ValueError: odd\n", out.getvalue()
     test_run()
     print("ok")
 
