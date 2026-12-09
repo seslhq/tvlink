@@ -201,7 +201,8 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   way back in, so a release that breaks it must not stay. One lock, `/run/tvlink.lock` (a file no install replaces,
   root's alone since any user who can open it can hold it), serializes install.sh, `tvlink set`, `tvlink boot`,
   `tvlink edid` and `tvlink overlay`; the nightly reboot and `tvlink reboot` wait while it is held or `tvlink-update`
-  runs. Not a versioned folder and a symlink: the programs
+  runs. The staged updates' hold list has a lock of its own, `/run/tvlink-apt.lock`, so `tvlink stage` (apt-daily, at
+  any hour) is never taken for an install. Not a versioned folder and a symlink: the programs
   call each other by path, and a rename per file gives the same guarantee for far less.
 - **Staged updates.** unattended-upgrades for Debian security and the whole Raspberry Pi repo at 02:30 (not
   `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly, the rest weekly

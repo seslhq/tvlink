@@ -193,12 +193,16 @@ mkdir "$t/console" && touch "$t/console/password"
 out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
 
 echo "== Apt: staged updates, update age, Cloudflare's source"
-# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer
+# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow)
 mkdir -p "$t/abin" "$t/apt"
 # shellcheck disable=SC2016 # the stub's own $
-printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\ncat "%s/offer" 2>/dev/null\n' "$t" "$t" >"$t/abin/apt-get"
+printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
+  "$t" "$t" "$t" >"$t/abin/apt-get"
 chmod 755 "$t/abin/apt-get"
-apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp "$PWD/tvlink" "$@" 2>&1; }
+apt() {
+  PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp TVLINK_APT_LOCK=$t/apt.lock \
+    "$PWD/tvlink" "$@" 2>&1
+}
 hold=$t/apt/apt.conf.d/52tvlink
 mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
 held() { grep -qxF "  \"$1\$\";" "$hold"; }
@@ -228,6 +232,19 @@ out=$(apt doctor); check "doctor: when updates last ran, and what waits" \
 out=$(TVLINK_MOUNTS=$t/mounts apt doctor); check "... the read-only root named as the cause" \
   says 'not reaching this unit (the read-only root is on'
 touch "$t/stamp" && out=$(apt doctor); check "... a recent run: no warning" says '^Updates: last run today, 1 waiting'
+if [ ! -e "$t/bin/flock" ]; then
+  # Its own lock, waited for without a limit (giving up would let the upgrade run install a new upgrade); not the
+  # install lock, which the nightly reboot, tvlink update and reboot would read as an install (checked there).
+  echo 'Inst newpkg [1] (2 Debian:13.1/stable [arm64])' >>"$t/offer"
+  flock "$TVLINK_LOCK" sleep 3 &
+  install=$!
+  flock "$t/apt.lock" sleep 1.5 &
+  sleep 0.5
+  out=$(apt stage); check "stage: waits for the hold list's lock, then holds a new upgrade" held newpkg
+  check "... not for the install lock" kill -0 "$install"
+  check "... its lock root's alone" test "$(stat -c %a "$t/apt.lock")" = 600
+  wait
+fi
 # A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
 python3 -c 'import sys
 k = lambda b: b"\x99" + len(b).to_bytes(2, "big") + b
@@ -352,6 +369,14 @@ if [ ! -e "$t/bin/flock" ]; then
   tl set IDLE_MIN=9 >/dev/null
   check "tvlink set waits for it, then saves" setting IDLE_MIN=9
   wait
+  # tvlink stage, from apt-daily at any hour, is not an install: its lock is the hold list's own
+  touch "$t/apt.slow"
+  apt stage >/dev/null &
+  sleep 1
+  check "nightly reboot: due while tvlink stage runs" gate
+  out=$(tl update "$c1" "$sum"); check "tvlink update: not refused while it does" says 'Download failed'
+  wait
+  rm "$t/apt.slow"
 fi
 # The probe and the gate with a board: curl answers $TL_HEAD to HEAD and $TL_GET to GET (000: no answer), and ip
 # gives a default route unless TL_ROUTE is blank.

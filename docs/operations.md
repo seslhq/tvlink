@@ -108,7 +108,9 @@ Either way the install is safe to cut short:
   `tvlink edid` and `tvlink overlay on|off` take the same one, so a settings change waits for an install and the
   other way round. While an install runs, the nightly reboot skips that night, `tvlink reboot` (and the console's
   Reboot) refuses, and a second `tvlink update` refuses. Only root can open the lock (mode 600), so another user
-  (the kiosk, say) cannot hold it to stop reboots and updates.
+  (the kiosk, say) cannot hold it to stop reboots and updates. `tvlink stage` (from apt's units, at any hour) is not
+  an install: it and install.sh write the hold list under a lock of its own (`/run/tvlink-apt.lock`, root's alone),
+  held only for that write, and stage waits for it as long as it takes, so an upgrade run never starts on an old list.
 - **Whole files.** Each program, unit, the sudoers file, the udev rule and the splash go in beside the old one, are
   flushed to the card, then renamed over it, and everything is flushed again before a service restarts: a power cut
   leaves the old file or the new one, never an empty one.
