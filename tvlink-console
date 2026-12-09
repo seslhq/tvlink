@@ -2322,6 +2322,13 @@ def test_api():
             body = json.dumps({"url": f" {gh} ", "sha256": " " + "AB" * 32})
             code, _, _ = call("POST", "/api/update", body, **bearer)
             assert code == 200 and calls() == [f"tvlink update {gh} {'ab' * 32}"]
+            # A failed update or screenshot: the answers docs/console.md gives (the update's has no error key)
+            write_file(SUDO, '#!/bin/sh\ncat >/dev/null\necho "Not a commit" >&2\nexit 1\n', 0o755)
+            code, page, _ = call("POST", "/api/update", json.dumps({"url": gh, "sha256": "ab" * 32}), **bearer)
+            assert code == 400 and json.loads(page) == {"ok": False, "message": "Not a commit"}, (code, page)
+            code, page, _ = call("POST", "/api/screenshot", **bearer)
+            assert code == 500 and json.loads(page) == {"error": "Not a commit"}, (code, page)
+            write_file(SUDO, f'#!/bin/sh\ncat >/dev/null\nprintf "root %s\\n" "$*" >>"{log}"\n', 0o755)
             # A token made with a session (the password again), then revoked: refused from then on
             code, page, _ = call("POST", "/api/tokens", json.dumps({"name": "phone", "password": "long enough pw"}),
                                  Cookie=session, X_CSRF_Token=hx)

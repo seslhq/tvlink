@@ -102,7 +102,7 @@ keeps the current one, and Clear removes it.
 
 JSON over HTTP under `/api/`. Authenticate with a token (`Authorization: Bearer TOKEN`), or with a logged-in session
 plus the `X-CSRF-Token` header on changes (every page sends the token in that response header). Without either:
-`401`. Errors are `{"error": "..."}`.
+`401`. Errors are `{"error": "..."}`, except where the table says `"ok": false` and its `message`.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -113,10 +113,10 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `POST /api/override` | `{"override": "on", "for": "4h"}`; `"until": "07:00"` instead of `for`; neither: until the next TV On or TV Off; `{"override": "clear"}` | `ok` and `message`, or `400` with `error` |
 | `POST /api/overlay` | `{"overlay": "on"}` or `off`: the read-only root from the next boot | `ok` and `message`, or `400` with `error` |
 | `GET /api/screenshot` | | The last screenshot (JPEG), or `404` |
-| `POST /api/screenshot` | | Takes one, then answers as GET |
+| `POST /api/screenshot` | | Takes one, then answers as GET; `500` with `error` when taking it fails |
 | `GET /api/logs?part=kiosk` | | `{"kiosk": "..."}`; without `part`: kiosk, power and net |
 | `GET /api/wifi` | | `networks`: `ssid`, `signal` (%), `security` |
-| `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone; with a session, also `"password"` | `ok` and `message` (the install started), or `400`; `403` with a session and no or a wrong password |
+| `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone; with a session, also `"password"` | `ok` and `message` (the install started); `400` with `"ok": false` and its `message` (eg a bad checksum, not a commit, an install already running); `403` with a session and no or a wrong password |
 | `GET /api/tokens` | | `tokens`: `name`, `created` |
 | `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once, and `warning` while the read-only root is on (the token is gone at the next reboot); `403` with a session and no or a wrong password |
 | `DELETE /api/tokens/NAME` | | `{"ok": true}`, and `warning` while the read-only root is on (the token works again after the next reboot), or `404` |
