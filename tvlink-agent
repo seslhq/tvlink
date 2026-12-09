@@ -125,7 +125,10 @@ class Content(http.server.SimpleHTTPRequestHandler):
         super().__init__(*args, directory="/", **kwargs)
 
     def translate_path(self, path):
-        real = os.path.realpath(super().translate_path(path))  # no .. by then; links resolved here
+        path = super().translate_path(path)  # %-decoded, no .. by then
+        if "\0" in path:
+            return "/nonexistent/"  # a %00: os calls raise ValueError, not a 404
+        real = os.path.realpath(path)  # links resolved here
         inside = any(real.startswith(os.path.realpath(r) + os.sep) for r in self.roots)
         return real if inside and os.path.isfile(real) else "/nonexistent/"  # a 404
 
@@ -983,6 +986,11 @@ def test():
                 except Exception:
                     Server.handle_error(None, None, ("127.0.0.1", 1))
         assert out.getvalue() == "Content server: ValueError: odd\n", out.getvalue()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):  # a NUL in the path: a 404, not an error line
+            for nul in (root + "/index.html%00", "/%00", root + "/%00/index.html"):
+                assert get(nul)[0] == 404, nul
+        assert out.getvalue() == "", out.getvalue()
     test_run()
     print("ok")
 
