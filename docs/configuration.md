@@ -122,7 +122,9 @@ sudo tvlink override clear
   (off: standby once, then left alone; motion and `manual+motion` wakes wait). It works with every mode and power
   method except `none`.
 - Without a length it ends at the next `TV_ON` or `TV_OFF`, as a thermostat's hold ends at the next scheduled
-  change; `always`, `manual` and `manual+motion` have no such time, so they need a length or `until`.
+  change; `always`, `manual` and `manual+motion` have no such time, so they need a length or `until`. Nor do
+  `schedule` and `motion` with a blank (or the same) `TV_ON` and `TV_OFF`, which run as `always`: the console then
+  leaves Until TV On or TV Off out of its choices.
 - It ends at a fixed instant, kept in `/var/lib/tvlink/override` (root only): it holds through restarts, reboots and
   power cuts, and a clock change in between counts real hours. Then the mode takes over again: `schedule` turns the
   TV on or off as the hours say, `manual` modes leave it as it is (a send of the override's that has not got through

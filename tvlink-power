@@ -122,16 +122,16 @@ def step(want, prev, due, settling=False):
     return None
 
 
-def settings(conf):
+def settings(conf, note=lambda m: print(m, flush=True)):
     """(mode, on, off, idle seconds, pin). An unknown mode is the default, schedule, as tvlink show already makes it;
-    schedule or motion without usable hours is always."""
+    schedule or motion without usable hours is always. note: what to do with each fallback's line (the journal)."""
     mode = conf.get("POWER_MODE", "schedule").lower()
     on, off = hhmm(conf.get("TV_ON", "")), hhmm(conf.get("TV_OFF", ""))
     if mode not in MODES:
-        print(f"Unknown POWER_MODE={mode}, using schedule", flush=True)
+        note(f"Unknown POWER_MODE={mode}, using schedule")
         mode = "schedule"
     if mode in ("schedule", "motion") and not (on and off and on != off):
-        print(f"POWER_MODE={mode} needs different TV_ON and TV_OFF, using always", flush=True)
+        note(f"POWER_MODE={mode} needs different TV_ON and TV_OFF, using always")
         mode = "always"
     idle = conf.get("IDLE_MIN", "15")
     pin = conf.get("MOTION_PIN", "17")
@@ -248,7 +248,11 @@ def override(args, path=None):
             raise ValueError("POWER_METHOD=none: the Pi never turns the TV on or off")
         if not clock_ok():  # its end would come from a wrong clock
             raise ValueError("The clock is not set yet (no NTP sync, no RTC time): try again once it has synced")
-        mode, on, off, _, _ = settings(conf)
+        mode, on, off, _, _ = settings(conf, note=lambda m: None)  # its fallback lines are for the journal
+        set_as = conf.get("POWER_MODE", "schedule").lower()
+        if len(args) == 1 and mode == "always" and set_as in ("schedule", "motion"):  # blank or equal TV_ON, TV_OFF
+            raise ValueError(f"POWER_MODE={set_as} has no on-hours to end it without different TV_ON and TV_OFF: "
+                             "give a time, eg 4h or until 07:00")
         end = until(args[1:], datetime.now(), mode, on, off)
     folder = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -730,6 +734,20 @@ def test():
                 raise AssertionError(bad)
             except ValueError:
                 pass
+        # schedule with a blank TV_ON ("Blank: always on") runs as always: no default end, and no fallback line
+        # printed into what tvlink override shows (the console's message)
+        with open(conf, "w") as f:
+            f.write("POWER_MODE=schedule\nTV_ON=\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                override(["on"], path)
+                raise AssertionError("schedule without hours")
+            except ValueError as e:
+                assert "POWER_MODE=schedule has no on-hours" in str(e) and "TV_ON and TV_OFF" in str(e), e
+            assert override(["on", "1h"], path).startswith("Override: TV on until ")
+        assert out.getvalue() == "", out.getvalue()
+        override(["clear"], path)
         with open(conf, "w") as f:
             f.write("POWER_METHOD=none\n")
         try:

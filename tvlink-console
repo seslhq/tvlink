@@ -491,6 +491,15 @@ def power_method(sch):
     return next((k.get("value") for k in sch.get("keys", []) if k.get("key") == "POWER_METHOD"), None) or "cec"
 
 
+def has_hours(sch):
+    """True when a schema's POWER_MODE runs with on-hours (schedule or motion with different TV_ON and TV_OFF, as
+    tvlink-power checks; else it runs as always), so an override can end at the next TV On or TV Off."""
+    v = {k.get("key"): k.get("value") or "" for k in sch.get("keys", [])}
+    on, off = (tuple(map(int, m.groups())) if (m := re.fullmatch(r"(\d{1,2}):(\d\d)", v.get(k, ""))) else None
+               for k in ("TV_ON", "TV_OFF"))
+    return v.get("POWER_MODE", "").lower() in ("schedule", "motion") and bool(on and off) and on != off
+
+
 def status(brief=False):
     """The unit's state; brief: without doctor's health lines, which can take seconds (the fleet page)."""
     jobs = [POOL.submit(f) for f in (  # at once; status then doctor in one job, so the two CEC queries never overlap
@@ -1594,8 +1603,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def override_form(self, sch, held):
         """The Override section: what is in force, and on or off for a while (a length, or until a time)."""
-        mode = next((k.get("value") for k in sch.get("keys", []) if k.get("key") == "POWER_MODE"), "")
-        lengths = ((("", "Until TV On or TV Off"),) if mode in ("schedule", "motion") else ()) + LENGTHS
+        lengths = ((("", "Until TV On or TV Off"),) if has_hours(sch) else ()) + LENGTHS
         opts = "".join(f'<option value="{v}">{label}</option>' for v, label in lengths)
         clear = '<button class="quiet" name="override" value="clear">Clear Override</button>' if held not in (
             "none", "unknown") else ""
@@ -2025,6 +2033,13 @@ def test():
         keys[0], "bogus")
     form = {"POWER_MODE": "always", "BOARD_URL": 'https://e.example/"<', "WIFI1_PSK": "", "NEW_KEY": "x"}
     assert form_changes(keys, form) == {"POWER_MODE": "always"}
+    # The override's default end, the next TV On or TV Off, only where tvlink-power runs on-hours
+    hours = lambda mode, on, off: has_hours({"keys": [{"key": "POWER_MODE", "value": mode},
+                                                      {"key": "TV_ON", "value": on}, {"key": "TV_OFF", "value": off}]})
+    assert hours("schedule", "06:00", "22:00") and hours("motion", "6:00", "22:00")
+    assert not hours("schedule", "", "22:00") and not hours("motion", "06:00", "")  # blank: always on
+    assert not hours("schedule", "06:00", "6:00") and not hours("always", "06:00", "22:00")
+    assert not hours("manual", "06:00", "22:00") and not has_hours({"keys": []})
     assert form_changes(keys, {**form, "clear_WIFI1_PSK": "on"})["WIFI1_PSK"] == ""
     assert form_changes(keys, {**form, "WIFI1_PSK": "new-pass-1"})["WIFI1_PSK"] == "new-pass-1"
     assert error_key("WIFI1_PSK is 8 to 63 characters", ["WIFI1_SSID", "WIFI1_PSK"]) == "WIFI1_PSK"
