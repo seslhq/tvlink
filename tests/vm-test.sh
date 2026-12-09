@@ -490,13 +490,16 @@ logs=(-u tvlink-tunnel -u tvlink-console)
 session
 tvlink set TUNNEL_TOKEN= >/dev/null # left by an earlier run; and cloudflared goes, so the install is checked each run
 apt-get purge -y -q cloudflared >/dev/null 2>&1
-rm -f /etc/apt/sources.list.d/cloudflared.list
+rm -f /etc/apt/sources.list.d/cloudflared.list /etc/apt/preferences.d/tvlink-cloudflared \
+  /etc/apt/keyrings/tvlink-cloudflare.gpg
 since=$(date '+%F %T')
 check "a malformed token is refused" test "$(web -H "X-CSRF-Token: $t" -d '{"TUNNEL_TOKEN": "not-a-token"}' \
   /api/settings)/$(field key)" = 400/TUNNEL_TOKEN
 check "set through the console API (as Settings does)" test "$(web -H "X-CSRF-Token: $t" \
-  -d "{\"TUNNEL_TOKEN\": \"$fake\"}" --max-time 300 /api/settings)" = 200
+  -d "{\"TUNNEL_TOKEN\": \"$fake\"}" --max-time 720 /api/settings)" = 200
 check "... cloudflared installed from Cloudflare's repo" grep -q pkg.cloudflare.com <(apt-cache policy cloudflared)
+check "... (so signed by the key tvlink pins), the repo pinned to it alone" \
+  grep -q -- '-1 https://pkg.cloudflare.com/' <(apt-cache policy)
 check "... token file root only" test "$(stat -c '%U %a' /etc/tvlink/tunnel-token)" = "root 600"
 check "... not in tvlink.conf" quiet test "$(grep -c TUNNEL /boot/firmware/tvlink.conf)" = 0
 check "... tvlink show says (set)" grep -qx 'TUNNEL_TOKEN=(set)' <(tvlink show)

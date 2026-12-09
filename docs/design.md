@@ -196,8 +196,13 @@ of the kiosk's group, and no other local account can.
   `tvlink edid` and `tvlink overlay`; the nightly reboot and `tvlink reboot` wait while it is held or `tvlink-update`
   runs. Not a versioned folder and a symlink: the programs
   call each other by path, and a rename per file gives the same guarantee for far less.
-- **Staged updates.** unattended-upgrades for Debian and the Raspberry Pi repo at 02:30: canary units nightly, the
-  rest weekly on `UPDATE_DAY`, so a bad package can be held before it reaches everyone.
+- **Staged updates.** unattended-upgrades for Debian security and the whole Raspberry Pi repo at 02:30 (not
+  `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly, the rest
+  weekly on `UPDATE_DAY` and only with upgrades they first saw 3 days before (`tvlink stage`, from apt's own units,
+  writing unattended-upgrades' blacklist), so the canaries run each one first and a bad package can be held before it
+  reaches everyone. The age is counted per unit from its own list updates, not from a snapshot or an approved version
+  list, which would need a server; a package waiting 14 days goes ahead, so a fast release cycle (Chromium) can't
+  starve a unit. Nothing upgrades under the read-only root, so `tvlink doctor` says when updates last ran.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
   off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on
@@ -274,7 +279,12 @@ of the kiosk's group, and no other local account can.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and
-  unattended-upgrades then keeps it current with the staged updates. The token lives in `/etc/tvlink`, root-only,
+  unattended-upgrades then keeps it current with the staged updates. The key it downloads is kept only if its
+  fingerprint is the one in `tvlink` (`CF_KEYS`; anything else in the file is dropped), and an apt pin lets that repo
+  supply cloudflared alone, so neither a swapped key nor a bad package there reaches past cloudflared. Key, source and
+  pin are written again at each install.sh run and token change, so a key roll needs only a tvlink update; a failure
+  there only warns, and install.sh updates the other sources' lists apart, so Cloudflare's repo never stops an
+  install. The token lives in `/etc/tvlink`, root-only,
   not on the FAT card any PC can read; systemd passes it to cloudflared (a `DynamicUser`) as a credential file for
   `--token-file`, so it is never on a command line. Remotely managed tunnels keep the hostname and the route to
   `http://localhost:80` in the dashboard, so the unit holds one secret and no tunnel config. cloudflared's `/ready`
@@ -312,6 +322,9 @@ of the kiosk's group, and no other local account can.
 | The Pi 5 RTC keeps time across a power cut only with a battery | Clock trust rule; battery recommended |
 | A Pi 5 boots by itself when power returns, but halt needs a power cycle | Reboot remotely, never halt |
 | unattended-upgrades applies only Debian origins by default | install.sh adds `origin=Raspberry Pi Foundation` |
+| The Raspberry Pi repo has no security suite: kernel, firmware, bootloader and Chromium updates come together | All of it staged; `rpi-eeprom` by hand |
+| A repo's `signed-by` key limits who signs, not which packages it can supply | Cloudflare's repo pinned to cloudflared, its key to a fingerprint |
+| Pi OS calls itself `debian`; only its sources tell it from plain Debian | get.sh looks for `archive.raspberrypi.com` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |
 | Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh makes sure |
 | Before systemd 254, kernel and namespace settings give a `User=` service no new privileges, so sudo refuses | install.sh turns them off for the console there |

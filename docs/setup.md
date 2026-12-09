@@ -35,8 +35,9 @@ Image every unit fresh; never clone a configured card (clones share SSH host key
 
    It downloads `main` from GitHub over HTTPS into a temporary folder, unpacks it whole, runs its `install.sh` and
    cleans up. `... | sudo bash -s -- <commit>` installs a commit (or a branch or tag, eg `feature/x`) instead.
-   Anything but Raspberry Pi OS or Debian Trixie on arm64 is refused unless given `--force`. Or install from a clone
-   on your computer:
+   Only Raspberry Pi OS Lite trixie 64-bit goes on without `--force`: it is told from plain Debian (which it also
+   calls itself) by its Raspberry Pi repo, `archive.raspberrypi.com`, in the apt sources. Anything else, plain Debian
+   trixie included, is refused unless given `--force`. Or install from a clone on your computer:
 
    ```bash
    git clone https://github.com/seslhq/tvlink

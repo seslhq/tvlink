@@ -30,14 +30,17 @@ branch, a wrong checksum or another commit's archive refused; https redirects on
 not owned as in the archive, its install.sh started with the commit and noninteractive), the nightly reboot gate
 (skipped while the board fails with a route, due with none; a board that refuses HEAD with 501 probed again with GET)
 and `tvlink reboot` held back while `tvlink-update` runs, get.sh's branch names (a slash allowed; `..`, an empty or
-dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a comma once, `tvlink
+dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a comma once, staged
+updates (`tvlink stage`: a new upgrade held under its escaped name, one seen 3 days ago let through, a package waiting
+14 days let through whatever its version, gone ones forgotten), `tvlink doctor`'s update age and its warning past 14
+days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from a file of two, the source signed
+by it, the repo pinned to cloudflared, only its lists updated; a key not pinned refused, the trusted one kept), `tvlink
 usb unmount` finding its stick under another, `tvlink edid` refused under the read-only root and `tvlink overlay on`
-while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with one
-mounted and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once
-both saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out
-back to its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with
-`tvlink set` waiting for it, and the console's calls run in a unit of their own, stopped when the console gives up on
-them.
+while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with one mounted
+and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once both saved, a
+set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out back to its
+default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set`
+waiting for it, and the console's calls run in a unit of their own, stopped when the console gives up on them.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as the
 default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,
@@ -142,10 +145,10 @@ tests/vm.sh
   `Cf-Visitor` or `X-Forwarded-Proto` saying HTTPS, and not otherwise; another site's name in `Host` refused (DNS
   rebinding), the unit's own `.local` name answered;
 - the tunnel: a malformed token refused; a made-up one set through the console API installs cloudflared from
-  Cloudflare's repo, is stored root-only and not in tvlink.conf, shows only as `(set)`, and starts `tvlink-tunnel`
-  (not as root, the token not on its command line); Cloudflare refuses it and `tvlink tunnel`, `tvlink doctor` and the
-  console's status say `not connected`; the token is in no log; clearing it stops and disables the service and
-  removes the file;
+  Cloudflare's repo (so its key matched the pinned fingerprint), with the repo pinned to cloudflared, is stored
+  root-only and not in tvlink.conf, shows only as `(set)`, and starts `tvlink-tunnel` (not as root, the token not on its
+  command line); Cloudflare refuses it and `tvlink tunnel`, `tvlink doctor` and the console's status say `not
+  connected`; the token is in no log; clearing it stops and disables the service and removes the file;
 - the fleet console: on loopback only, a root-only claim code, claimed; this unit added with an API token (stored for
   the fleet user only; its `http://` URL refused until Plain HTTP is ticked) and an unreachable one (`192.0.2.1`); the overview shows the unit Live and the other
   Unreachable without waiting on it; the screenshot, Status (with health), Settings (a bad value's error) and Logs

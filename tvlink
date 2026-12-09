@@ -5,7 +5,7 @@
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
-#        set --stdin, wake; install.sh boot)
+#        set --stdin, wake; install.sh boot and tunnel repo; apt's units stage)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 # No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
@@ -22,6 +22,13 @@ WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOK
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
 TUNNEL=/etc/tvlink/tunnel-token
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
+APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin; the staged updates' hold list (the CLI test widens it)
+# Cloudflare's package signing key, by fingerprint: of what pkg.cloudflare.com serves, only this key is kept. Rolled
+# 2025-10-30 ("CloudFlare Software Packaging 2025"); at the next roll, add the new one and update the units.
+CF_KEYS=${TVLINK_CF_KEYS:-CC94B39C77AE7342A68B89628A682D308D4E5E73}
+STAGE=${TVLINK_STAGE:-/var/lib/tvlink/apt-seen} # staged updates: each upgrade on offer, and when this unit saw it
+STAGE_DAYS=3 # days a unit with UPDATE_DAY waits after first seeing an upgrade; 14 at most for a package
+UPGRADED=${TVLINK_UPGRADED:-/var/lib/apt/periodic/upgrade-stamp} # apt.systemd.daily: unattended-upgrades last ran
 IR=/var/lib/tvlink/ir # learned IR codes, on and off: root only
 SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
 BOOT=${TVLINK_BOOT:-/boot/firmware}             # cmdline.txt and config.txt
@@ -673,6 +680,7 @@ doctor() {
   echo "Watchdog: $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null), read-only root $(overlay status \
     2>/dev/null)"
   [ ! -s "$LAST_INSTALL" ] || echo "Last install: $(head -n 1 "$LAST_INSTALL")"
+  updates
   echo "Versions: $(dpkg-query -W -f '${Package} ${Version}, ' cage chromium wlr-randr v4l-utils 2>/dev/null)"
 }
 
@@ -684,18 +692,142 @@ tunnel_state() {
   fi
 }
 
-# cloudflared from Cloudflare's own apt repo, signed by its key. Only when a token is first set: a unit without a
-# tunnel never gets the repo or the package. Updates then come with the security updates (install.sh).
+# The certificates in an OpenPGP key file (binary or armored) whose primary key has one of the fingerprints (v4 or
+# v6), as a binary keyring on stdout; fails if there are none. Anything else in the file (another key) is dropped.
+pgp_keep() { # file fingerprint...
+  python3 -I - "$@" <<'PY' 2>/dev/null
+import base64, hashlib, re, sys
+d, pins, out, keep, i = open(sys.argv[1], "rb").read(), {f.upper() for f in sys.argv[2:]}, b"", False, 0
+armor = re.findall(rb"-----BEGIN PGP PUBLIC KEY BLOCK-----\r?\n(?:[^\r\n]+\r?\n)*\r?\n(.*?)-----END", d, re.S)
+if armor:  # each block's base64 lines, less its checksum line (=XXXX)
+    d = b"".join(base64.b64decode(b"".join(x for x in a.split() if not x.startswith(b"="))) for a in armor)
+while i < len(d):
+    h = d[i]
+    if h & 0xC0 == 0xC0:  # new format length
+        tag, n = h & 0x3F, d[i + 1]
+        if n < 192:
+            hl = 2
+        elif n < 224:
+            hl, n = 3, ((n - 192) << 8) + d[i + 2] + 192
+        elif n == 255:
+            hl, n = 6, int.from_bytes(d[i + 2:i + 6], "big")
+        else:
+            sys.exit(1)  # partial lengths: not in a key
+    elif h & 0xC0 == 0x80 and h & 3 < 3:  # old format
+        tag, hl = h >> 2 & 0xF, 1 + (1, 2, 4)[h & 3]
+        n = int.from_bytes(d[i + 1:i + hl], "big")
+    else:
+        sys.exit(1)
+    body = d[i + hl:i + hl + n]
+    if len(body) < n:
+        sys.exit(1)
+    if tag == 6:  # a primary key: the packets up to the next one go with it
+        v = body[:1]
+        fp = (hashlib.sha1(b"\x99" + n.to_bytes(2, "big") + body) if v == b"\x04" else
+              hashlib.sha256(b"\x9b" + n.to_bytes(4, "big") + body) if v == b"\x06" else None)
+        keep = bool(fp) and fp.hexdigest().upper() in pins
+    if keep:
+        out += d[i:i + hl + n]
+    i += hl + n
+if not out:
+    sys.exit(1)
+sys.stdout.buffer.write(out)
+PY
+}
+
+# Cloudflare's apt repo for cloudflared, written whole each time (tvlink set TUNNEL_TOKEN, and install.sh on a unit
+# with a tunnel), so a new key or source line reaches a unit: its key only if it is the one tvlink pins (CF_KEYS), the
+# source, and a pin so the repo can supply cloudflared and nothing else (not libc or sudo). Then its lists alone,
+# retried for 2 min while apt-daily holds their lock; the other sources' lists are kept.
+cloudflared_repo() {
+  local key=$APT/keyrings/tvlink-cloudflare.gpg list=$APT/sources.list.d/cloudflared.list
+  local pin=$APT/preferences.d/tvlink-cloudflared i
+  mkdir -p "${key%/*}" "${list%/*}" "${pin%/*}" || return 1
+  if ! curl -fsSL --proto =https --proto-redir =https -m 60 -o "$key.dl" https://pkg.cloudflare.com/cloudflare-main.gpg
+  then
+    rm -f "$key.dl"
+    echo "Can't download Cloudflare's apt key" >&2
+    return 1
+  fi
+  # shellcheck disable=SC2086 # a list of fingerprints
+  if ! pgp_keep "$key.dl" $CF_KEYS >"$key.tmp" || ! settle "$key"; then
+    rm -f "$key.dl" "$key.tmp"
+    echo "pkg.cloudflare.com's key is not the one tvlink trusts ($CF_KEYS): a newer tvlink may know it" >&2
+    return 1
+  fi
+  rm -f "$key.dl"
+  printf 'Package: %s\nPin: origin pkg.cloudflare.com\nPin-Priority: %s\n\n' cloudflared 500 '*' -1 >"$pin.tmp" &&
+    settle "$pin" || return 1
+  echo "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" >"$list.tmp" && settle "$list" ||
+    return 1
+  for i in {1..12}; do
+    apt-get -q -o Dir::Etc::SourceList="$list" -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 update \
+      >/dev/null 9>&- && return
+    ((i == 12)) || sleep 10
+  done
+  echo "Can't read pkg.cloudflare.com's package lists" >&2
+  return 1
+}
+
+# cloudflared, from Cloudflare's repo: only when a token is first set, so a unit without a tunnel never gets the repo or
+# the package. Updates then come with the staged updates (install.sh). With cloudflared already in, a source that
+# can't be refreshed only warns: a token change never waits on Cloudflare's repo.
 cloudflared_install() {
-  local key=/usr/share/keyrings/cloudflare-main.gpg
-  command -v cloudflared >/dev/null && return
+  if command -v cloudflared >/dev/null; then
+    cloudflared_repo || echo "Note: Cloudflare's apt source was not refreshed; cloudflared keeps the version it has"
+    return 0
+  fi
   echo "Installing cloudflared from pkg.cloudflare.com"
-  curl -fsSL --proto =https --proto-redir =https -m 60 -o "$key.tmp" https://pkg.cloudflare.com/cloudflare-main.gpg &&
-    settle "$key" &&
-    echo "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" \
-      >/etc/apt/sources.list.d/cloudflared.list &&
-    apt-get -q -o DPkg::Lock::Timeout=120 update >/dev/null 9>&- &&
+  cloudflared_repo &&
     DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=120 install cloudflared >/dev/null 9>&-
+}
+
+# Staged updates, on units with UPDATE_DAY (install.sh runs this after apt-daily's list update and before each
+# unattended upgrade): an upgrade this unit first saw under STAGE_DAYS days ago waits, so canary units (UPDATE_DAY
+# blank) run it for a night and a reboot first, and there is time to hold a bad one. A package with upgrades on offer
+# for 14 days goes ahead (Chromium can release faster than that). Each upgrade on offer, with the day (since 1970) this
+# unit first saw that version and any upgrade of the package, in $STAGE; the waiting ones in unattended-upgrades'
+# blacklist, which it reads as it starts.
+stage() {
+  local hold=$APT/apt.conf.d/53tvlink-stage today offer
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
+  today=$(($(date +%s) / 86400))
+  offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade 9>&-) || die "Can't list the upgrades on offer"
+  # Inst name [old version] (new version origin...): a new package has no old version
+  awk -v t="$today" -v f="$STAGE" 'BEGIN {while ((getline l <f) > 0) {split(l, a, " "); v[a[1]] = a[2]
+      seen[a[1]] = a[3]; since[a[1]] = a[4]}}
+    $1 == "Inst" {p = $2; sub(/:.*/, "", p); n = ($3 ~ /^\[/) ? $4 : $3; sub(/^\(/, "", n)
+      print p, n, (v[p] == n ? seen[p] : t), (p in since ? since[p] : t)}' <<<"$offer" >"$STAGE.tmp" ||
+    die "Can't write $STAGE"
+  settle "$STAGE" || die "Can't write $STAGE"
+  mkdir -p "${hold%/*}" || exit 1
+  { echo "// tvlink stage: upgrades this unit first saw under $STAGE_DAYS days ago (tvlink doctor, docs/operations.md)"
+    echo 'Unattended-Upgrade::Package-Blacklist {'
+    awk -v t="$today" -v d="$STAGE_DAYS" 't - $3 < d && t - $4 < 14 {print $1}' "$STAGE" |
+      sed 's/[.+]/\\&/g; s/.*/  "&$";/'
+    echo '};'
+  } >"$hold.tmp" || die "Can't write $hold"
+  settle "$hold" || die "Can't write $hold"
+}
+
+# When unattended-upgrades last ran, and how many upgrades wait for staging. Past 14 days, security fixes are not
+# reaching the unit: under the read-only root none run.
+updates() {
+  local days held
+  held=$(grep -c '\$";$' "$APT/apt.conf.d/53tvlink-stage" 2>/dev/null)
+  if [ -e "$UPGRADED" ]; then
+    days=$((($(date +%s) - $(date -r "$UPGRADED" +%s)) / 86400))
+    printf 'Updates: last run %s' "$([ "$days" = 0 ] && echo today || echo "$days days ago")"
+  else
+    printf 'Updates: none run yet'
+    days=0
+  fi
+  [ "${held:-0}" = 0 ] || printf ', %s waiting for staging' "$held"
+  if ((days > 14)); then
+    printf ': security fixes are not reaching this unit'
+    ! overlay_on || printf ' (the read-only root is on: turn it off for a night of updates)'
+  fi
+  echo
 }
 
 # Set the tunnel's token (written root only, beside then renamed) and (re)start the tunnel; blank: stop it for good.
@@ -1174,7 +1306,14 @@ case $1 in
   keys) keys "${2:-}" ;;
   logs) logs "${2:-}" ;;
   console) console "${2:-}" "${3:-}" ;;
-  tunnel) tunnel_state ;;
+  tunnel) # tunnel repo: install.sh refreshes Cloudflare's source on a unit with a tunnel
+    if [ "${2:-}" = repo ]; then
+      [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink tunnel repo"
+      cloudflared_repo
+    else
+      tunnel_state
+    fi ;;
+  stage) stage ;;
   ir) shift; ir "$@" ;;
   usb) usb "${2:-}" "${3:-}" ;;
   content) content_cmd "${2:-}" "${3:-}" ;;

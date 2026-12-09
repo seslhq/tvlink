@@ -166,6 +166,68 @@ out=$(ro); check "overlay on: refused while the console has no password" says 'c
 mkdir "$t/console" && touch "$t/console/password"
 out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
 
+echo "== Apt: staged updates, update age, Cloudflare's source"
+# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer
+mkdir -p "$t/abin" "$t/apt"
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\ncat "%s/offer" 2>/dev/null\n' "$t" "$t" >"$t/abin/apt-get"
+chmod 755 "$t/abin/apt-get"
+apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp "$PWD/tvlink" "$@" 2>&1; }
+hold=$t/apt/apt.conf.d/53tvlink-stage
+held() { grep -qxF "  \"$1\$\";" "$hold"; }
+printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm64]) []' \
+  'Inst libstdc++6:arm64 [14.2] (14.3 Debian:13.1/stable [arm64])' \
+  'Inst linux-image-new (1:6.12 Raspberry Pi Foundation:stable [arm64])' \
+  'Conf chromium (1:141 Raspberry Pi Foundation:stable [arm64])' >"$t/offer"
+out=$(apt stage); check "stage: a new upgrade waits" held chromium
+check "... a package new to the unit too" held linux-image-new
+check "... its name as a regex, escaped, without the architecture" held 'libstdc\+\+6'
+check "... simulated, without apt's lock" grep -q -- '-s -o Debug::NoLocking=1 dist-upgrade' "$t/apt.args"
+today=$(($(date +%s) / 86400))
+printf '%s\n' "chromium 1:141 $((today - 3)) $((today - 3))" "libstdc++6 14.2.9 $((today - 1)) $((today - 20))" \
+  "gone 1 $today $today" "linux-image-new 1:6.12 $((today - 2)) $((today - 2))" >"$t/seen"
+out=$(apt stage); check "... seen 3 days ago: goes ahead" no held chromium
+check "... seen 2 days ago: still waits" held linux-image-new
+check "... a package with upgrades waiting 14 days goes ahead, whatever the version" no held 'libstdc\+\+6'
+check "... its first day kept while a newer version came" grep -qx "libstdc++6 14.3 $today $((today - 20))" "$t/seen"
+check "... one no longer on offer forgotten" no grep -q '^gone ' "$t/seen"
+python3 -c 'import os, sys, time; open(sys.argv[1], "w").close(); t = time.time() - 20 * 86400; os.utime(sys.argv[1],
+  (t, t))' "$t/stamp"
+out=$(apt doctor); check "doctor: when updates last ran, and what waits" \
+  says '^Updates: last run 20 days ago, 1 waiting for staging: security fixes are not reaching this unit$'
+out=$(TVLINK_MOUNTS=$t/mounts apt doctor); check "... the read-only root named as the cause" \
+  says 'not reaching this unit (the read-only root is on'
+touch "$t/stamp" && out=$(apt doctor); check "... a recent run: no warning" says '^Updates: last run today, 1 waiting'
+# A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
+python3 -c 'import sys
+k = lambda b: b"\x99" + len(b).to_bytes(2, "big") + b
+u = lambda s: b"\xb4" + bytes([len(s)]) + s
+open(sys.argv[1], "wb").write(k(b"\x04key one") + u(b"one") + k(b"\x04key two") + u(b"two"))' "$t/cf.gpg"
+fp=$(python3 -c 'import hashlib, sys; print(hashlib.sha1(open(sys.argv[1], "rb").read()[:11]).hexdigest())' "$t/cf.gpg")
+key=$t/apt/keyrings/tvlink-cloudflare.gpg
+: >"$t/apt.args"
+out=$(TL_FILE=$t/cf.gpg TVLINK_CF_KEYS=$fp apt tunnel repo)
+check "tunnel repo: only the pinned key kept" cmp -s "$key" <(head -c 16 "$t/cf.gpg")
+check "... the source signed by it" grep -qxF "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" \
+  "$t/apt/sources.list.d/cloudflared.list"
+check "... the repo pinned to cloudflared" test "$(grep -c Pin-Priority "$t/apt/preferences.d/tvlink-cloudflared") \
+$(grep -A2 'Package: \*' "$t/apt/preferences.d/tvlink-cloudflared" | tail -1)" = '2 Pin-Priority: -1'
+check "... its lists alone, the others kept" grep -q "SourceList=$t/apt/sources.list.d/cloudflared.list -o \
+Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 update" "$t/apt.args"
+python3 -c 'import base64, sys
+d = open(sys.argv[1], "rb").read()
+b = lambda x: b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n%s\n=AAAA\n-----END PGP PUBLIC KEY BLOCK-----\n" % (
+    base64.b64encode(x))
+open(sys.argv[2], "wb").write(b(d[16:]) + b(d[:16]))' "$t/cf.gpg" "$t/cf.asc"
+out=$(TL_FILE=$t/cf.asc TVLINK_CF_KEYS=$fp apt tunnel repo)
+check "... armored, the pinned key in the second block: the same" cmp -s "$key" <(head -c 16 "$t/cf.gpg")
+cp "$key" "$t/key.was"
+out=$(TL_FILE=$t/cf.gpg TVLINK_CF_KEYS=0123 apt tunnel repo)
+check "... a key that isn't pinned: refused" says "key is not the one tvlink trusts (0123)"
+check "... the trusted one stays" cmp -s "$key" "$t/key.was"
+check "... nothing left beside it" no test -e "$key.dl" -o -e "$key.tmp"
+out=$(TL_FILE=$t/a-file-that-is-not-there apt tunnel repo); check "... no download: fails" no test $? = 0
+
 if [ ! -e "$t/bin/flock" ]; then
   echo "== Lock"
   for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done
