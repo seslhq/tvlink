@@ -37,6 +37,12 @@ for f in tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.se
 done
 targets=() added=() placed=0
 for ((i = 2; i < ${#put[@]}; i += 3)); do targets+=("${put[i]}"); done
+# apt's settings and the drop-ins of its units, each written beside it first: under a name apt skips without a notice
+# (.dpkg-*; any other one would be named in every apt run's output) and one systemd skips (not .conf). finish removes
+# any left.
+apt_conf=/etc/apt/apt.conf.d/52tvlink
+apt_new=$apt_conf.dpkg-tvlink
+drop_ins=(/etc/systemd/system/apt-daily{,-upgrade}.service.d/tvlink.conf)
 version() { /usr/local/bin/tvlink show 2>/dev/null | sed -n 's/^VERSION=//p'; }
 result() { # line: when and how it went, for tvlink doctor
   printf '%s %s\n' "$(date '+%F %H:%M')" "$1" >"$RESULT.tmp" && sync "$RESULT.tmp" && mv -f "$RESULT.tmp" "$RESULT"
@@ -53,7 +59,7 @@ finish() {
   local rc=$?
   set +e
   trap - EXIT
-  rm -f "${targets[@]/%/.tvlink-new}"
+  rm -f "${targets[@]/%/.tvlink-new}" "$apt_new" "${drop_ins[@]/%/.tvlink-new}"
   if [ "$rc" = 0 ]; then
     result "installed $(version)"
   elif [ "$placed" = 1 ] && [ -d "$PREV" ]; then
@@ -104,10 +110,9 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # hold list (tvlink stage, below) is a block at the end, kept here. Every install.sh before them writes the file
 # whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.) Under the hold
 # list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
-# Written whole, as tvlink stage does: beside it (apt skips a name with that extension), flushed, renamed over it. One
-# cut short by a power cut would stop every apt command, this script's apt-get update included, before it got here.
+# Written whole, as tvlink stage does: beside it ($apt_new, above), flushed, renamed over it. One cut short by a power
+# cut would stop every apt command, this script's apt-get update included, before it got here.
 (umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
-apt_conf=/etc/apt/apt.conf.d/52tvlink
 {
   flock 6
   hold=$(sed -n '/^\/\/ tvlink stage:/,$p' "$apt_conf" 2>/dev/null) || hold=
@@ -119,9 +124,9 @@ Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=
 Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
     [ -z "$hold" ] || printf '%s\n' "$hold"
-  } >"$apt_conf.tvlink-new"
-  sync "$apt_conf.tvlink-new"
-  mv -f "$apt_conf.tvlink-new" "$apt_conf"
+  } >"$apt_new"
+  sync "$apt_new"
+  mv -f "$apt_new" "$apt_conf"
   rm -f /etc/apt/apt.conf.d/53tvlink-stage
 } 6>>/run/tvlink-apt.lock
 
@@ -191,8 +196,8 @@ printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\n
 # for it sees the unit is a canary and writes no list back. Each written whole, beside it (a name systemd skips),
 # flushed and renamed over it: a stage reading it at any hour, or the unit after a power cut, finds the old one or the
 # new one, never one cut short without its stage line (which stage would read as a canary's, and clear the list).
-for u in apt-daily:ExecStartPost apt-daily-upgrade:ExecStartPre; do
-  f=/etc/systemd/system/${u%:*}.service.d/tvlink.conf
+for u in "${drop_ins[0]}:ExecStartPost" "${drop_ins[1]}:ExecStartPre"; do
+  f=${u%:*}
   mkdir -p "${f%/*}"
   {
     printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'"
@@ -204,9 +209,9 @@ done
 if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits
   {
     flock 6
-    sed '/^\/\/ tvlink stage:/,$d' "$apt_conf" >"$apt_conf.tvlink-new"
-    sync "$apt_conf.tvlink-new"
-    mv -f "$apt_conf.tvlink-new" "$apt_conf"
+    sed '/^\/\/ tvlink stage:/,$d' "$apt_conf" >"$apt_new"
+    sync "$apt_new"
+    mv -f "$apt_new" "$apt_conf"
     rm -f /var/lib/tvlink/apt-seen
   } 6>>/run/tvlink-apt.lock
 fi
