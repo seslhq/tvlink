@@ -41,8 +41,9 @@ probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs,
 comma once, install.sh's apt settings (written beside them under a name apt skips silently, never in place; no hold
 list, the bootloader the only package held back, as apt-config reads them; apt's units with the read-only root's
 condition alone; an earlier build's hold list and its files removed), `tvlink doctor`'s update age and its warning past
-14 days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from a file of two, the source
-signed by it, the repo pinned to cloudflared, only its lists updated; a key not pinned refused, the trusted one kept),
+14 days (naming the read-only root) and its held packages (a new hold said to go at the reboot under the read-only
+root), `tvlink tunnel repo` (only the pinned key kept from a file of two, the source signed by it, the repo pinned to
+cloudflared, only its lists updated; a key not pinned refused, the trusted one kept),
 `tvlink usb unmount` finding its stick under another, `tvlink edid` refused under the read-only root and `tvlink overlay
 on` while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with one
 mounted and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once both
