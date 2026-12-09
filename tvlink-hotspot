@@ -163,7 +163,7 @@ def main():
         if on:
             since = now
         joined = stations(run("iw", "dev", DEV, "station", "dump")) if up else False
-        if (joined is not None) != iw_ok:  # logged when it changes, not every tick
+        if up and (joined is not None) != iw_ok:  # when iw ran, and logged when it changes, not every tick
             iw_ok = joined is not None
             print("Can't list the hotspot's phones (iw): trying the networks every 30 min only" if not iw_ok
                   else "iw lists the hotspot's phones again", flush=True)
@@ -207,23 +207,25 @@ def test_main():
         if clock[0] >= sc["end"]:
             raise End
 
-    def drive(net, end=1500, ok=lambda now: True, conf=None):
-        """[(time, what, password)]: start, stop and nmcli's calls"""
-        sc.update(net=net, end=end, ok=ok, conf=conf or {"HOTSPOT": "1", "HOTSPOT_MIN": "5"})
+    def drive(net, end=1500, ok=lambda now: True, conf=None, iw=lambda now: True):
+        """[(time, what, password)]: start, stop and nmcli's calls; main's printed lines go to sc["out"]"""
+        sc.update(net=net, end=end, ok=ok, conf=conf or {"HOTSPOT": "1", "HOTSPOT_MIN": "5"}, iw=iw)
         clock[0] = 0.0
         log.clear()
-        with contextlib.redirect_stdout(io.StringIO()):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
             try:
                 main()
             except End:
                 pass
+        sc["out"] = out.getvalue().splitlines()
         return list(log)
 
     read_conf, online = lambda: sc["conf"], lambda: sc["net"](clock[0])
-    def run(*cmd, timeout=60):  # nmcli noted; iw: nobody joined
+    def run(*cmd, timeout=60):  # nmcli noted; iw: nobody joined, or failed while sc["iw"] says so
         if cmd[0] == "nmcli":
             log.append((clock[0], " ".join(cmd[1:]), None))
-        return True, ""
+        return (True, "") if cmd[0] != "iw" or sc["iw"](clock[0]) else (False, "")
 
     start = lambda name, psk: (log.append((clock[0], "start", psk)), sc["ok"](clock[0]))[1]
     stop = lambda: log.append((clock[0], "stop", None))
@@ -242,6 +244,16 @@ def test_main():
         got = drive(lambda now: False, 1000, lambda now: now >= 900)
         assert [t for t, w, _ in got if w == "start"] == [300, 600, 900], got
         assert drive(lambda now: False, conf={"HOTSPOT": "0"}) == [] and clock[0] == 0  # off: gone at once
+        # iw broken throughout: said once, and the hotspot going down (iw not run) doesn't claim it works again
+        cant, again = [m for m in sc["out"] if "Can't list" in m], [m for m in sc["out"] if "iw lists" in m]
+        assert cant == again == [], sc["out"]
+        drive(lambda now: 1000 <= now < 1100, iw=lambda now: False)
+        assert [m for m in sc["out"] if "iw" in m] == [
+            "Can't list the hotspot's phones (iw): trying the networks every 30 min only"], sc["out"]
+        # iw broken, then working: each change said once
+        drive(lambda now: False, iw=lambda now: now >= 600)
+        assert [m.split(":")[0] for m in sc["out"] if "iw" in m] == ["Can't list the hotspot's phones (iw)",
+                                                                    "iw lists the hotspot's phones again"], sc["out"]
     finally:
         read_conf, online, run, start, stop, time.monotonic, time.sleep = was
 

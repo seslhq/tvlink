@@ -40,6 +40,10 @@ A later cross-group review found staged updates' hold list (`53tvlink-stage`) ou
 before them, which never rewrote or ran it, so its packages stayed held. The list is now a block at the end of
 install.sh's `52tvlink`, which every install.sh writes whole; `tvlink stage` takes the install lock to rewrite it.
 
+13-05's iw log line (d24a076) said "iw lists the hotspot's phones again" each time the hotspot went down, though iw
+was not run while it was down: with iw still broken, the journal alternated between the two lines. The hotspot now
+logs an iw change only on a tick where it ran iw; tvlink-hotspot's test mode covers it.
+
 ## Findings
 
 | ID | Severity | Title | Status | Resolution |
