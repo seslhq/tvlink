@@ -273,9 +273,37 @@ more than one reviewer) are listed with the commit that fixed them.
 | 3 | The content server still dropped the client for a lone-surrogate path such as `%ED%A0%80` | duplicate | 40395ac |
 | 3 | read_override still crashed on a deeply nested override file (RecursionError) | fixed | 5a96d43 |
 | 3 | The CLI test "nightly reboot: due while tvlink stage runs" never ran while stage held a lock | fixed | a13d999 |
+| 4 | `tvlink stage` read a missing or unreadable tvlink.conf as a canary and wiped the hold list and apt-seen | fixed | a06a390 |
+| 4 | stage read a missing or unreadable tvlink.conf as canary and wiped the seen history before an upgrade run | duplicate | a06a390 |
+| 4 | stage failed open: a missing conf, or an UPDATE_DAY hand edit not yet applied, wiped the hold list | duplicate | a06a390 |
+| 4 | stage acted on a hand-edited UPDATE_DAY before install.sh was rerun, so a revert restarted every clock | duplicate | a06a390 |
+| 4 | Console JSON parsing missed RecursionError, so a deeply nested unit answer, status.js or API body gave a 500 | fixed | c24eb77 |
+| 4 | After a Chromium restart onto a waiting splash, a reload or new BOARD_URL in the first 30 s did not end the wait | fixed | f01b6a8 |
+| 4 | For 30 s after a Chromium restart the agent did not see the waiting splash | duplicate | f01b6a8 |
+| 4 | A new BOARD_URL just after a Chromium restart or a recovery reset the streak but left the back-off wait | duplicate | f01b6a8 |
+| 4 | tvlink-power kept its silent state past an on-time ending, so the next day's first miss woke at once | fixed | b9850d9 |
+| 4 | docs/design.md recovery section did not say a new BOARD_URL or `tvlink reload` ends the splash wait | fixed | 566c0b9 |
+| 5 | `tvlink stage` took an empty or half-written apt-daily-upgrade drop-in for a canary and wiped the hold list | fixed | 4793e1b |
+| 5 | stage read an empty or half-written drop-in as a canary, clearing the hold list and the seen dates | duplicate | 4793e1b |
+| 5 | install.sh rewrote the drop-in stage reads in place, outside the lock, so a stage during a re-install cleared holds | duplicate | 4793e1b |
+| 5 | stage could read install.sh's drop-in mid-rewrite, take the unit for a canary and wipe the hold list | duplicate | 4793e1b |
+| 6 | install.sh still wrote 52tvlink in place, so a power cut mid-write could stop every apt command for good | fixed | d2470b2 |
+| 6 | POST /api/settings answered "Unknown setting" for a known key whose value was a JSON number or boolean | fixed | a4ad00e |
+| 6 | A crashed or frozen local index.html, now in an out-of-process iframe, was no longer detected or recovered | fixed | 9852d19 |
 
-Totals: 33 reports, 25 fixed, 7 duplicates, 1 not a bug, 0 open.
+Rounds 4 to 6 used the same method over each new HEAD; their reviewers covered the `tvlink` CLI, install.sh,
+tvlink-console, tvlink-agent, tvlink-power and the docs. Round 7, over the branch at 9852d19, came back empty: no
+reviewer reported a new regression, so the review stopped there.
 
-Open review problems: none. Every fix group's review closed with nothing left open. One limit remains: the
-systemd < 254 path of the console sudo rerun (a1fb2fc) was tested against stubs and checked against the systemd 252
-source only, since this container runs systemd 255; it has not run on a real Bookworm unit.
+Totals: 50 reports, 34 fixed, 15 duplicates, 1 not a bug, 0 open. Rounds 1 to 3: 33 reports, 25 fixed, 7
+duplicates, 1 not a bug. Rounds 4 to 6: 17 reports, 9 fixed, 8 duplicates.
+
+Open review problems: none. Every fix group's review closed with nothing left open. Limits that remain, since this
+container is not a Pi:
+
+- The systemd < 254 path of the console sudo rerun (a1fb2fc) was tested against stubs and checked against the systemd
+  252 source only, since this container runs systemd 255; it has not run on a real Bookworm unit.
+- The whole-file writes of 52tvlink and the apt drop-ins (4793e1b, d2470b2) were checked with apt-config and extracted
+  install.sh blocks in a temp dir; no real power cut was tried.
+- The iframe watch (9852d19) was checked end to end with headless Chrome on this container, not with the Pi's
+  Chromium on a real display.
