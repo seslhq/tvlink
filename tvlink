@@ -804,12 +804,25 @@ cloudflared_install() {
 # one too, writes whole, so going back to a version without staged updates holds nothing back. Both files under a lock
 # of their own, which install.sh takes around its writes of them: not write_lock's, which would make the reboot gate,
 # tvlink update and reboot see an install (apt-daily runs this at any hour). Waited for without a limit: a stage that
-# gave up before an upgrade run would leave a new upgrade off the hold list, and the run would install it.
+# gave up before an upgrade run would leave a new upgrade off the hold list, and the run would install it. UPDATE_DAY
+# read again under the lock: an install that made the unit a canary since this started (its units then never run this
+# again) has cleared the list, and a list written back would hold those upgrades until the next install.
 stage() {
   local hold=$APT/apt.conf.d/52tvlink today offer
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
   offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
   { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
+  [ ! -r "$CONF" ] || read_conf 2>/dev/null
+  check_conf 2>/dev/null
+  if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits, as install.sh leaves it
+    if [ -e "$hold" ]; then
+      sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold.tmp" || die "Can't write $hold"
+      settle "$hold" || die "Can't write $hold"
+    fi
+    rm -f "$STAGE" || die "Can't remove $STAGE"
+    echo "UPDATE_DAY is blank: a canary, nothing waits"
+    return 0
+  fi
   today=$(($(date +%s) / 86400))
   # Inst name [old version] (new version origin...): a new package has no old version
   awk -v t="$today" -v f="$STAGE" 'BEGIN {while ((getline l <f) > 0) {split(l, a, " "); v[a[1]] = a[2]
