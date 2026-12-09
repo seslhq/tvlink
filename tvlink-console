@@ -840,6 +840,25 @@ def claimed():
     return os.path.exists(os.path.join(STATE, "password"))
 
 
+RO_NOTE = ("The read-only root is on: this is undone at the next reboot. To keep it, turn the read-only root off "
+           "(Actions), reboot, do it again, then turn it back on.")
+
+
+def overlay_on(mounts="/proc/mounts"):
+    """Whether the root is the read-only overlay (tvlink overlay): a password or token change lasts until the next
+    boot, and a revoked token or a reset password works again after it."""
+    try:
+        with open(mounts) as f:
+            return any(line.split()[1:3] == ["/", "overlay"] for line in f)
+    except OSError:
+        return False
+
+
+def ro_warning():
+    """{"warning": RO_NOTE} for an API answer while the read-only root is on, else {}."""
+    return {"warning": RO_NOTE} if overlay_on() else {}
+
+
 CLAIM_LOCK = threading.Lock()
 # Logins and claims one at a time, from the limit check to the count: parallel guesses can't pass the limit together,
 # nor run PBKDF2 at once. ponytail: one global lock, so a login waits behind any guess in progress (under a second).
@@ -1068,6 +1087,11 @@ class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         self.rfile = io.BufferedReader(Deadline(self.connection, self.read_secs))
+
+    def log_request(self, code="-", size="-"):
+        """Server errors only: a journal line a request would wear the card where the journal is kept on it."""
+        if isinstance(code, int) and code >= 500:
+            super().log_request(code, size)
 
     def do_GET(self):
         self.route("GET")
@@ -1343,8 +1367,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.redirect("/", self.start_session(True), self.known_cookie())
         where = (f"the code from <code>sudo cat {e(RUN)}/claim</code> on the fleet server" if FLEET else
                  "the code shown on its TV (or from <code>sudo tvlink console claim</code>)")
+        ro = (" The read-only root is on: the password is gone at the next reboot, and the unit back in claim mode. "
+              "Turn it off first (<code>sudo tvlink overlay off</code>) and reboot.") if overlay_on() else ""
         body = (f'<div class="narrow"><p>This {"fleet console" if FLEET else "unit"} has no password yet. Enter '
-                f'{where} and choose the console password.</p>'
+                f'{where} and choose the console password.{ro}</p>'
                 f'<form method="post" action="/claim" class="card">{csrf_input(self.sess)}'
                 f'<div class="field"><label for="code">Claim Code</label><input id="code" name="code" '
                 f'autocomplete="off" autocapitalize="characters" placeholder="ABC-123" required></div>'
@@ -1574,7 +1600,8 @@ class Handler(BaseHTTPRequestHandler):
     def tokens_page(self, method, form):
         if method == "POST":
             ok = self.tokens.revoke(form.get("revoke", ""))
-            return self.flash_back("/tokens", f"Revoked {form['revoke']}" if ok else "No such token", not ok)
+            msg = f"Revoked {form['revoke']}" + (f". {RO_NOTE}" if overlay_on() else "")
+            return self.flash_back("/tokens", msg if ok else "No such token", not ok)
         flash, bad = self.take_flash()
         csrf = csrf_input(self.sess)
         rows = "".join(
@@ -1584,7 +1611,9 @@ class Handler(BaseHTTPRequestHandler):
             f'name="revoke" value="{e(t["name"])}">Revoke {e(t["name"])}</button></form></details></td></tr>'
             for t in self.tokens.list()) or '<tr><td colspan="3">None yet</td></tr>'
         body = (f'<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
-                f'can do anything the console can.</p><p><a class="button" href="/tokens/new">New Token</a></p>'
+                'can do anything the console can.</p>'
+                + (f'<p class="hint">Tokens made or revoked now: {e(RO_NOTE)}</p>' if overlay_on() else "") +
+                '<p><a class="button" href="/tokens/new">New Token</a></p>'
                 f'<section><table><thead><tr><th>Name</th><th>Created</th><th></th></tr></thead><tbody>{rows}</tbody>'
                 f'</table></section>')
         self.reply(200, self.page("API Tokens", body, "/tokens", flash, bad))
@@ -1598,7 +1627,8 @@ class Handler(BaseHTTPRequestHandler):
                 token = self.tokens.create(form.get("name", ""))
                 body = (f'<section><label for="token">Token for {e(form["name"].strip())}</label>'
                         f'<input id="token" class="secret" value="{e(token)}" readonly>'
-                        f'<p class="hint">Copy it now: it is shown only once.</p></section>'
+                        f'<p class="hint">Copy it now: it is shown only once.'
+                        f'{" " + e(RO_NOTE) if overlay_on() else ""}</p></section>'
                         f'<p><a href="/tokens">Back to API Tokens</a></p>')
                 return self.reply(200, self.page("New Token", body, "/tokens"))
             except ValueError as err:
@@ -1744,13 +1774,13 @@ class Handler(BaseHTTPRequestHandler):
         if route == ("POST", "/api/tokens"):
             try:
                 return self.json(200, {"name": str(data.get("name", "")).strip(),
-                                       "token": self.tokens.create(str(data.get("name", "")))})
+                                       "token": self.tokens.create(str(data.get("name", ""))), **ro_warning()})
             except ValueError as err:
                 return self.json(400, {"error": str(err)})
         if method == "DELETE" and path.startswith("/api/tokens/"):
             name = unquote(path[len("/api/tokens/"):])
             ok = self.tokens.revoke(name)
-            return self.json(200 if ok else 404, {"ok": True} if ok else {"error": "No such token"})
+            return self.json(200 if ok else 404, {"ok": True, **ro_warning()} if ok else {"error": "No such token"})
         return self.json(404, {"error": "Not found"})
 
 
@@ -2003,6 +2033,16 @@ def test():
     assert overlay_next("off") == "off" and overlay_next("off, on after a reboot") == "on"
     assert overlay_next("on, off after a reboot") == "off" and overlay_next("") == "" and overlay_next("unknown") == ""
     assert overlay("maybe") == (False, "overlay is on or off")
+    with tempfile.NamedTemporaryFile("w") as m:  # the read-only root, as overlayroot mounts it
+        m.write("/dev/mmcblk0p2 /media/root-ro ext4 ro 0 0\noverlayroot / overlay rw,lowerdir=/media/root-ro 0 0\n")
+        m.flush()
+        assert overlay_on(m.name) and not overlay_on("/nonexistent")
+    # The journal gets server errors only, not a line a request
+    logged, h = [], Handler.__new__(Handler)
+    h.requestline, h.log_message = "GET / HTTP/1.1", lambda *args: logged.append(args)
+    for code in (200, 303, 404, http.HTTPStatus.FORBIDDEN, 500, http.HTTPStatus.BAD_GATEWAY):
+        h.log_request(code)
+    assert [args[2] for args in logged] == ["500", "502"], logged
     # Behind a tunnel: the Secure flag from either header; the visitor's IP only from cloudflared (not just loopback)
     req = lambda peer, tunnel=False, **h: types.SimpleNamespace(
         client_address=(peer, 1), via_tunnel=tunnel, headers={k.replace("_", "-"): v for k, v in h.items()})
@@ -2041,7 +2081,7 @@ def test_server(tmp):
     never shut out a known browser; only the tunnel names visitors. Host and Origin checks, a non-ASCII CSRF token, the
     password again for a token, a negative Content-Length, slow clients and too many at once."""
     import http.client
-    global check_password
+    global check_password, overlay_on
     stored = hash_password("long enough pw", 1000)
     write_file(os.path.join(tmp, "password"), stored + "\n")
     checked, real, tunnel = [], check_password, [None]
@@ -2109,7 +2149,14 @@ def test_server(tmp):
         api = lambda body: call("POST", "/api/tokens", json.dumps(body), Cookie=session, X_CSRF_Token=h["X-CSRF-Token"])
         assert api({"name": "x"})[0] == 403 and api({"name": "x", "password": "nope"})[0] == 403
         code, _, page, _ = api({"name": "x", "password": "long enough pw"})
-        assert code == 200 and json.loads(page)["token"].startswith("tvl_")
+        assert code == 200 and json.loads(page)["token"].startswith("tvl_") and "warning" not in json.loads(page)
+        # Under the read-only root a revocation is undone at the next boot: the answer says so
+        ro, overlay_on = overlay_on, lambda: True
+        try:
+            code, _, page, _ = call("DELETE", "/api/tokens/x", Cookie=session, X_CSRF_Token=h["X-CSRF-Token"])
+            assert code == 200 and "undone at the next reboot" in json.loads(page)["warning"], page
+        finally:
+            overlay_on = ro
         with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
             sock.sendall(b"POST /login HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n" + b"a" * 1000)
             assert sock.recv(64).startswith(b"HTTP/1.0 400 "), "a negative Content-Length was read"

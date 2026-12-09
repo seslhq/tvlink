@@ -146,7 +146,7 @@ settings=$(TVLINK_CONF="$CONF" ./tvlink show)
 # on UPDATE_DAY, days later, leaving time to hold a bad package (apt-mark hold). No mid-day catch-up after a cut.
 UPDATE_DAY=$(sed -n 's/^UPDATE_DAY=//p' <<<"$settings")
 mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d /etc/systemd/system.conf.d /etc/NetworkManager/conf.d \
-  /etc/chromium/policies/managed
+  /etc/chromium/policies/managed /etc/systemd/journald.conf.d
 printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\nPersistent=false\n' \
   "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 # Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
@@ -159,6 +159,9 @@ EOF
 done
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf
+# The journal in RAM, as Pi OS keeps it (plain Debian keeps it on the card, a line at a time), 32 MB at most. Applies
+# from the next boot.
+printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=32M\n' >/etc/systemd/journald.conf.d/tvlink.conf
 # Wi-Fi power save causes most Pi signage drop-outs: off, in raspi-config's own file.
 printf '[connection]\nwifi.powersave = 2\n' >/etc/NetworkManager/conf.d/default-wifi-powersave-off.conf
 # A keyboard plugged into the Pi can't open DevTools, browser pages or file dialogs, and pages can't download;

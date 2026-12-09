@@ -128,6 +128,44 @@ check "a quote, backslash and dollar as given" json "assert {k['key']: k['value'
 == 'a #b\"c\\\\d\$x '"
 check "a tab kept" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI2_SSID'] == 'a\\tb'"
 
+echo "== Local content, USB sticks and the read-only root"
+mkdir "$t/tvlink" && touch "$t/tvlink/a,b.jpg" "$t/tvlink/c.png" "$t/tvlink/.d.png"
+out=$(tl doctor); check "doctor: a file name with a comma counted once" says '^Local files: 2 (SD card)$'
+command rm -r "$t/tvlink"
+# Stand-ins: a FAT partition on a USB disk; mount and umount keep a stack of sources in $TL_MNT, as findmnt lists them
+mkdir -p "$t/ubin" "$t/usb/tvlink"
+# shellcheck disable=SC2016 # the stubs' own $
+{ printf '#!/bin/sh\ncase "$*" in *PKNAME*) echo sda ;; *FSTYPE*) echo vfat ;; esac\n' >"$t/ubin/lsblk"
+  printf '#!/bin/sh\n[ -s "$TL_MNT" ]\n' >"$t/ubin/mountpoint"
+  printf '#!/bin/sh\nsleep 0.5\nfor a; do d=$p; p=$a; done\necho "$d" >>"$TL_MNT"\n' >"$t/ubin/mount"
+  printf '[ ! -e /proc/self/fd/7 ] || echo "$d" >>"$TL_MNT.fd7"\n' >>"$t/ubin/mount" # given the USB lock
+  printf '#!/bin/sh\nawk '"'"'NR > 1 {print p} {p = $0}'"'"' "$TL_MNT" >"$TL_MNT.n" && mv "$TL_MNT.n" "$TL_MNT"\n' \
+    >"$t/ubin/umount"
+  printf '#!/bin/sh\ncat "$TL_MNT" 2>/dev/null\n' >"$t/ubin/findmnt"
+  printf '#!/bin/sh\nexit 1\n' >"$t/ubin/raspi-config"; }
+chmod 755 "$t"/ubin/*
+printf 'USB_CONTENT=1\n' >"$t/usb.conf"
+usb() { TL_MNT=$t/mnt PATH=$t/ubin:$PATH TVLINK_USB=$t/usb TVLINK_CONF=$t/usb.conf "$PWD/tvlink" usb "$@" 2>&1; }
+if [ ! -e "$t/bin/flock" ]; then
+  usb mount sda1 >"$t/usb1.out" & usb mount sdb1 >"$t/usb2.out" & wait
+  check "USB: two sticks at once, one mounted" test "$(grep -c . "$t/mnt")" = 1
+  check "... the other is told one is in use" grep -q 'another stick is in use' "$t/usb1.out" "$t/usb2.out"
+  check "... mount not given the lock (a FUSE daemon would keep it)" test ! -e "$t/mnt.fd7"
+  d=$(cat "$t/mnt")
+  out=$(usb unmount "${d#/dev/}"); check "... pulled out: unmounted" test ! -s "$t/mnt"
+fi
+printf '/dev/sda1\n/dev/sdb1\n' >"$t/mnt" # stacked, as an older version could leave them
+out=$(usb unmount sda1); check "USB: a stick under another is unmounted" no grep -qx /dev/sda1 "$t/mnt"
+check "... and says so" says '^/dev/sda1: unmounted$'
+out=$(usb unmount sdc1); check "... one never mounted: nothing done" test -z "$out"
+printf 'overlayroot / overlay rw,lowerdir=/media/root-ro 0 0\n' >"$t/mounts"
+out=$(TVLINK_MOUNTS=$t/mounts tl edid clear); check "edid under the read-only root: refused" \
+  says 'read-only root is on, so the EDID'
+ro() { TVLINK_CONSOLE_STATE=$t/console PATH=$t/ubin:$PATH "$PWD/tvlink" overlay on 2>&1; }
+out=$(ro); check "overlay on: refused while the console has no password" says 'claim it first'
+mkdir "$t/console" && touch "$t/console/password"
+out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
+
 if [ ! -e "$t/bin/flock" ]; then
   echo "== Lock"
   for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done

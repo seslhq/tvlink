@@ -14,10 +14,10 @@ Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium wit
   time, up to 30 min, until the page has stayed up for 10 min.
 After start and every 30 s it runs `tvlink mode`, which sets the HDMI mode again if the TV came back at its own
 (hotplug in standby), and turns the outputs off or on as root last asked (POWER_METHOD=signal). It also takes
-requests from the tvlink CLI in /run/tvlink/request: identify (name and IP big on screen for up to 60 s, or until the
-page reloads; also the console's claim code while it has one), screenshot (JPEG to /run/tvlink/screen.jpg), reload,
-and display on|off (run `tvlink mode` now). While the signal is off it skips the health check: a dark screen is not a
-fault. It sends no CEC and needs no root. Also:
+requests from the tvlink CLI in /run/tvlink/request-*, a file each, oldest first: identify (name and IP big on screen
+for up to 60 s, or until the page reloads; also the console's claim code while it has one), screenshot (JPEG to
+/run/tvlink/screen.jpg), reload, and display on|off (run `tvlink mode` now). While the signal is off it skips the
+health check: a dark screen is not a fault. It sends no CEC and needs no root. Also:
 - a new BOARD_URL (status.js says it answers, and the page shown came from another) loads in a background tab and swaps
   in once it has loaded, so the screen goes from page to page with no splash; if it fails, the old page stays;
 - LAST_GOOD=1: a screenshot of the live page, badge hidden, every 10 min to /run/tvlink/last.jpg, which root keeps
@@ -43,7 +43,7 @@ from datetime import datetime, time as dtime, timedelta
 CLI = "/usr/local/bin/tvlink"
 STATUS = "/run/tvlink/status.js"
 SPLASH = "file:///usr/share/tvlink/splash.html"
-REQUEST = os.path.join(os.path.dirname(STATUS), "request")  # one word from `tvlink identify|screenshot|reload`
+REQUESTS = os.path.dirname(STATUS)  # request-<ns>-<pid>, a file each from `tvlink identify|screenshot|reload|on|off`
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
 LAST = os.path.join(os.path.dirname(STATUS), "last.jpg")  # LAST_GOOD=1: the live page, root keeps it hourly
 UPTIME = os.environ.get("TVLINK_UPTIME", "/proc/uptime")  # as tvlink check reads it (the VM test stands one in)
@@ -147,15 +147,23 @@ def save(path, data):
     os.replace(path + ".tmp", path)
 
 
-def take_request(path=REQUEST):
-    """The pending request from the CLI, removed so it runs once; empty if none."""
+def take_request(folder=REQUESTS):
+    """The oldest pending request from the CLI, removed so it runs once; empty if none. A file each (the CLI writes
+    request-<ns>-<pid>.tmp, then renames it), so two at once both run, a tick apart."""
     try:
-        with open(path) as f:
-            request = f.read().strip()
-        os.remove(path)
-        return request
+        names = sorted(n for n in os.listdir(folder) if n.startswith("request-") and not n.endswith(".tmp"))
     except OSError:
         return ""
+    for name in names:
+        path = os.path.join(folder, name)
+        try:
+            with open(path) as f:
+                request = f.read(64).strip()
+            os.remove(path)
+            return request
+        except OSError:
+            continue
+    return ""
 
 
 def dark(path=SIGNAL):
@@ -692,10 +700,14 @@ def test():
             f.write('tvlink({"state":"waiting","code":"503","host":"a.example.com"})\n')
         assert read_status(path)[0] == {"state": "waiting", "code": "503", "host": "a.example.com"}
         assert read_status(os.path.join(tmp, "missing")) == ({}, None)
-        req = os.path.join(tmp, "request")
-        with open(req, "w") as f:
-            f.write("screenshot\n")
-        assert take_request(req) == "screenshot" and take_request(req) == ""  # runs once
+        req = os.path.join(tmp, "requests")
+        os.mkdir(req)
+        assert take_request(req) == "" and take_request(os.path.join(tmp, "missing")) == ""
+        for name, word in (("request-1700000000000000002-9", "reload"), ("request-1700000000000000001-7", "screenshot"),
+                           ("request-1700000000000000003-8.tmp", "identify")):  # two at once; one still being written
+            with open(os.path.join(req, name), "w") as f:
+                f.write(word + "\n")
+        assert [take_request(req) for _ in range(3)] == ["screenshot", "reload", ""]  # oldest first, each once
         sig = os.path.join(tmp, "display")
         assert not dark(sig)
         for word, off in (("off\n", True), ("on\n", False)):

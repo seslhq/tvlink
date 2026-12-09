@@ -7,7 +7,9 @@ No argument: tvlink-content.service, root in a sandbox with no capabilities. Whi
 every CONTENT_SYNC_MIN minutes it fetches that manifest (https only, redirects too) and makes the files it lists the
 live set in /var/lib/tvlink/content/current:
 - each file goes into a new set beside the live one, refused once it passes its listed size, and kept only if its
-  sha256 matches; the total is capped. Files unchanged since the live set are linked from it, not fetched again;
+  sha256 matches; the total is capped, and the files to fetch must fit on the card with 512 MB to spare. Files
+  unchanged since the live set are linked from it, not fetched again; nor are files a failed sync already fetched and
+  checked (kept by sha256 in .verified until a sync succeeds or the manifest drops them);
 - then current points at the new set, in one rename. Any failure keeps the live set as it was. The set before stays
   until the next sync, so the splash never loses a file mid-show.
 With CONTENT_URL blank it removes the synced content and exits. Under the read-only root (tvlink overlay) it syncs
@@ -40,6 +42,8 @@ MAX_FILES = 1000
 MAX_MANIFEST = 1 << 20
 KINDS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".mp4", ".webm")  # as tvlink plays them, and index.html
 MANIFEST = ".manifest.json"  # the live set's names and sha256s; a dotfile, so tvlink never plays it
+CACHE = ".verified"  # files a failed sync fetched and checked, by sha256: the next try links them, root only
+RESERVE = 512 << 20  # free space a sync leaves on the root file system, for the journal, settings and the rest
 
 
 class HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -74,6 +78,8 @@ def parse(data, base):
         doc = json.loads(data)
     except ValueError:
         raise ValueError("the manifest is not JSON") from None
+    except RecursionError:  # eg [[[[...: deeper than Python parses, and far deeper than a manifest is
+        raise ValueError("the manifest is nested too deeply") from None
     files = doc.get("files") if isinstance(doc, dict) else None
     if not isinstance(files, list):
         raise ValueError('the manifest has no "files" list')
@@ -141,11 +147,18 @@ def live(root):
 
 
 def prune(root, keep):
-    """Everything in root but current and the set it points at: older sets, and a set a stopped sync left."""
+    """Everything in root but current, the set it points at and the checked files: older sets, and a set a stopped
+    sync left."""
     for name in os.listdir(root):
         path = os.path.join(root, name)
-        if name != "current" and os.path.realpath(path) != keep:
+        if name not in ("current", CACHE) and os.path.realpath(path) != keep:
             shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.remove(path)
+
+
+def space(root):
+    """Bytes free on root's file system, as others than root see it (ext4 keeps the rest for root)."""
+    st = os.statvfs(root)
+    return st.f_bavail * st.f_frsize
 
 
 def summary(files):
@@ -170,23 +183,47 @@ def sync(url, root=SYNC):
         raise ValueError(f"the manifest is over {MAX_MANIFEST >> 20} MB")
     files = parse(data, url)
     want = {name: sha for name, _, sha, _ in files}
+    cache = os.path.join(root, CACHE)
     if current and had == want:
+        shutil.rmtree(cache, ignore_errors=True)
         return f"{summary(files)}, unchanged"
+    os.makedirs(cache, 0o700, exist_ok=True)  # the kiosk serves this folder's sets, never these
+    for sha in set(os.listdir(cache)) - set(want.values()):  # only what this manifest still lists
+        os.remove(os.path.join(cache, sha))
+
+    def have(name, sha, size):
+        """A checked copy to link: the live set's, or one a failed sync fetched; None if it must be fetched. Its size
+        too: a power cut can leave a file fetched but never flushed empty."""
+        paths = ([os.path.join(current, name)] if current and had.get(name) == sha else []) + [os.path.join(cache, sha)]
+        return next((p for p in paths if os.path.isfile(p) and os.path.getsize(p) == size), None)
+
+    need = sum(size for name, _, sha, size in files if not have(name, sha, size))
+    spare = space(root) - RESERVE
+    if need > max(spare, 0):
+        raise ValueError(f"{need / 2**20:.0f} MB to fetch, {max(spare, 0) / 2**20:.0f} MB free on the card past the "
+                         f"{RESERVE >> 20} MB it keeps spare: refused")
     new = tempfile.mkdtemp(prefix="set-", dir=root)
     try:
         for name, furl, sha, size in files:
             dst = os.path.join(new, name)
-            if had.get(name) == sha:
+            if src := have(name, sha, size):
                 try:
-                    os.link(os.path.join(current, name), dst)
+                    os.link(src, dst)
                     continue
                 except OSError:
-                    pass  # gone from the live set: fetch it
+                    pass  # gone since: fetch it
             try:
                 download(furl, dst, size, sha, deadline)
             except (OSError, ValueError, http.client.HTTPException) as e:
                 raise ValueError(f"{name}: {reason(e)}") from None
             os.chmod(dst, 0o644)
+            cached = os.path.join(cache, sha)
+            try:  # kept should a later file fail: the next try links it, not fetch it again
+                if os.path.lexists(cached):
+                    os.remove(cached)  # one a power cut left short
+                os.link(dst, cached)
+            except OSError:
+                pass
         with open(os.path.join(new, MANIFEST), "w") as f:
             json.dump(want, f)
         os.chmod(new, 0o755)
@@ -199,12 +236,14 @@ def sync(url, root=SYNC):
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
+    shutil.rmtree(cache, ignore_errors=True)  # all in the live set now
     return f"{summary(files)}, new"
 
 
 def clear(root=SYNC):
     if os.path.isdir(root) and os.listdir(root):
         prune(root, None)
+        shutil.rmtree(os.path.join(root, CACHE), ignore_errors=True)
         os.remove(os.path.join(root, "current")) if os.path.lexists(os.path.join(root, "current")) else None
         print("CONTENT_URL blank: synced content removed", flush=True)
 
@@ -290,6 +329,8 @@ def main():
             ok, msg, fails = True, sync(url), 0
         except (OSError, ValueError, http.client.HTTPException) as e:
             ok, msg, fails = False, f"{reason(e)}; kept the set before", fails + 1
+        except Exception as e:  # a bug, or input nothing above foresaw: a failure to report, not a crash loop
+            ok, msg, fails = False, f"{type(e).__name__}: {e}; kept the set before", fails + 1
         if msg != said:  # log changes, not every unchanged sync
             print(("Synced: " if ok else "Sync failed: ") + msg, flush=True)
             said = msg
@@ -299,7 +340,7 @@ def main():
 
 def test():
     import io
-    global fetch
+    global fetch, space
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
         cli = os.path.join(tmp, "tvlink")
         with open(cli, "w") as f:
@@ -337,6 +378,11 @@ def test():
         except ValueError as e:
             assert why in str(e), (why, str(e))
     assert parse(doc(entry("index.html", a)), base)[0][0] == "index.html"
+    try:  # nesting deeper than Python parses: refused like any broken manifest, not a crash
+        parse(b"[" * 200000, base)
+        raise AssertionError("accepted a deeply nested manifest")
+    except ValueError as e:
+        assert "nested too deeply" in str(e), str(e)
     # The read-only root, as overlayroot mounts it: no syncs
     with tempfile.NamedTemporaryFile("w") as m:
         m.write("/dev/mmcblk0p2 /media/root-ro ext4 ro 0 0\noverlayroot / overlay rw,lowerdir=/media/root-ro 0 0\n")
@@ -393,13 +439,52 @@ def test():
             except ValueError as e:
                 assert str(e).startswith(why), (why, str(e))
             assert os.path.realpath(cur) == second and open(f"{cur}/b.png", "rb").read() == b2
-            assert sorted(os.listdir(root)) == ["current", os.path.basename(second)]  # the older set pruned
+            assert sorted(os.listdir(root)) == [CACHE, "current", os.path.basename(second)]  # the older set pruned
+            assert os.listdir(os.path.join(root, CACHE)) == []  # a.png came from the live set: nothing to keep
+        # A failed sync keeps what it fetched and checked: the next try fetches only what failed
+        e1, e2 = b"image e", b"image f"
+        served.update({url("e.png"): e1, url("f.png"): e2,
+                       base: doc(entry("e.png", e1), entry("f.png", e2), {**entry("c.png", a), "sha256": sha(b)})})
+        for _ in range(2):
+            fetched[:] = []
+            try:
+                sync(base, root)
+                raise AssertionError("accepted a bad checksum")
+            except ValueError as e:
+                assert str(e).startswith("c.png: checksum"), str(e)
+        assert fetched == [base, url("c.png")], fetched  # e and f fetched once, on the first try
+        assert sorted(os.listdir(os.path.join(root, CACHE))) == sorted([sha(e1), sha(e2)])
+        assert oct(os.stat(os.path.join(root, CACHE)).st_mode & 0o777) == "0o700"  # never served to the kiosk
+        served[base] = doc(entry("e.png", e1), {**entry("c.png", a), "sha256": sha(b)})
+        try:
+            sync(base, root)
+            raise AssertionError("accepted a bad checksum")
+        except ValueError:
+            assert os.listdir(os.path.join(root, CACHE)) == [sha(e1)]  # f dropped from the manifest: and its copy
+        os.truncate(os.path.join(root, CACHE, sha(e1)), 0)  # as a power cut can leave a file never flushed
+        served[base], fetched[:] = doc(entry("e.png", e1), entry("f.png", e2), entry("c.png", a)), []  # fixed
+        assert sync(base, root).endswith(", new") and fetched == [base] + [url(n) for n in ("e.png", "f.png", "c.png")]
+        assert open(f"{cur}/e.png", "rb").read() == e1 and CACHE not in os.listdir(root)  # all live: cache gone
+        third = os.path.realpath(cur)
+        # Too little room on the card for what must be fetched: refused before any of it, the live set kept
+        space, room = (lambda path: RESERVE + 5), space
+        served.update({url("g.png"): b"image g, ten", base: doc(entry("e.png", e1), entry("g.png", b"image g, ten"))})
+        fetched[:] = []
+        try:
+            sync(base, root)
+            raise AssertionError("fetched past the free space")
+        except ValueError as e:
+            assert "free on the card" in str(e) and fetched == [base], (str(e), fetched)
+        assert os.path.realpath(cur) == third
+        space = lambda path: RESERVE + 12  # just room for g; e is linked from the live set
+        assert sync(base, root).endswith(", new")
+        space, fourth = room, os.path.realpath(cur)
         served[base] = b"{"
         try:
             sync(base, root)
             raise AssertionError("accepted a broken manifest")
         except ValueError:
-            assert os.path.realpath(cur) == second
+            assert os.path.realpath(cur) == fourth
         clear(root)
         assert os.listdir(root) == []
         # State and status

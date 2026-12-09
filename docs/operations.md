@@ -190,11 +190,14 @@ sudo tvlink overlay off      # then reboot
 
 It covers the root partition only, not the boot partition (that would be raspi-config's `do_overlayfs`, which tvlink
 does not use), so tvlink.conf, `tvlink set`, the console's Settings and Wi-Fi pages and the local content folder work
-as before. Set the unit up first. While it is on:
+as before. Set the unit up first: `tvlink overlay on` refuses while the console has no password, since every boot
+would put it back in claim mode, its code on the TV. While it is on:
 
 | Kept | Gone at the next reboot | Refused or paused |
 | --- | --- | --- |
-| tvlink.conf and the boot partition's files; everything on the root partition from before it was turned on | Overrides, learned IR codes, a console password or API tokens made while on, the hourly last good screen, the Raspberry Pi Connect sign-in, network changes made outside tvlink.conf | `tvlink update` and install.sh (turn it off, reboot, update, turn it on, reboot); `TUNNEL_TOKEN` changes; content sync (the set from before plays); nightly security updates (the reboot would undo them, and they would fill RAM first) |
+| tvlink.conf and the boot partition's files; everything on the root partition from before it was turned on | Overrides, learned IR codes, a console password or API tokens made while on, API tokens revoked and console resets made while on (the old ones work again), the hourly last good screen, the Raspberry Pi Connect sign-in, network changes made outside tvlink.conf | `tvlink update` and install.sh (turn it off, reboot, update, turn it on, reboot); `TUNNEL_TOKEN` changes; `tvlink edid capture` and `clear` (the files would not match `cmdline.txt` after a reboot); content sync (the set from before plays); nightly security updates (the reboot would undo them, and they would fill RAM first) |
 
-`tvlink doctor` and the console's Status page show it; `tvlink override` and `tvlink ir learn` say when what they
-keep won't last.
+`tvlink doctor` and the console's Status page show it; `tvlink override`, `tvlink ir learn`, `tvlink console reset`
+and the console's claim and API Tokens pages say when what they keep (or remove) won't last. A leaked token or
+password under the read-only root: revoke or reset it at once (it holds until the next reboot), then turn the
+read-only root off, reboot, revoke or reset it again, and turn it back on.

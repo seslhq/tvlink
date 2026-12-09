@@ -102,11 +102,12 @@ of the kiosk's group, and no other local account can.
   both `config.txt` overlays; the receiver maps no keys, so a remote can't type into the kiosk. Samsung's 32-bit
   protocol has no kernel encoder, so tvlink writes its pulses; the kernel's decoder reads them back as the same code.
 - **Signal off through the kiosk.** tvlink-power is root and stays out of the kiosk's Wayland session: `tvlink on|off`
-  writes the wanted signal to `/run/tvlink-display` (root's, readable by all) and asks the agent through the request
-  file; the agent runs `tvlink mode` as the kiosk, which turns cage's outputs off or on with `wlr-randr`. It runs every
-  30 s and after every kiosk start too, so the signal stays as asked across browser restarts. cage keeps running with
-  no output on; Chromium does too, but makes no page without one, so the kiosk starts with the output on and the
-  agent turns it off once the page is up. The agent skips the frozen-page check while the signal is off.
+  writes the wanted signal to `/run/tvlink-display` (root's, readable by all) and asks the agent through a request
+  file (one per request, so two at once never overwrite each other); the agent runs `tvlink mode` as the kiosk,
+  which turns cage's outputs off or on with `wlr-randr`. It runs every 30 s and after every kiosk start too, so the
+  signal stays as asked across browser restarts. cage keeps running with no output on; Chromium does too, but makes
+  no page without one, so the kiosk starts with the output on and the agent turns it off once the page is up. The
+  agent skips the frozen-page check while the signal is off.
 - **Boot files from the settings.** `tvlink boot` owns tvlink's arguments on `cmdline.txt` (mode, quiet boot,
   `vc4.force_hotplug`, `drm.edid_firmware`) and a marked block at the end of `config.txt` (IR overlays), leaves the
   rest alone, and writes only on a change, beside then renamed. `vc4.force_hotplug` is a bitmask per port (bit 0:
@@ -119,7 +120,9 @@ of the kiosk's group, and no other local account can.
   loop rescans every 2 s (cheap: one folder listing each), so a stick pulled out stops playing within seconds.
 - **USB sticks through udev and systemd, not udisks.** A rule hands a USB drive's FAT or exFAT file system to
   `tvlink-usb@.service`, bound to the device, so pulling it out stops the unit, which unmounts. `tvlink usb` mounts
-  only with `USB_CONTENT=1`, only a disk with nothing else mounted (never a Pi booted from USB), one stick at a time,
+  only with `USB_CONTENT=1`, only a disk with nothing else mounted (never a Pi booted from USB), one stick at a time
+  (under a lock: udev starts one unit per partition, all at once, and two must never mount one over the other; `mount`
+  and `umount` don't inherit it, since an exFAT stick's FUSE daemon would hold it until the unmount that waits for it),
   read-only with `nosuid,nodev,noexec`, files readable by all, owned by root; a stick without a `tvlink` folder is let
   go. Nothing is mounted for the kiosk user or by it.
 - **Synced content: https only, checked, swapped whole.** `tvlink-content` runs as root with no capabilities and
@@ -128,9 +131,12 @@ of the kiosk's group, and no other local account can.
   own CA, through `SSL_CERT_FILE`, which Python's `ssl` honours. Each file is checked against its listed size while it
   downloads and its SHA-256 after, into a new set beside the live one; a symlink renamed over `current` swaps the set
   in one step, and any failure keeps the old one. Unchanged files are hard links to the live set, and an unchanged
-  manifest writes nothing. The set before stays until the next sync, so the splash never loses a file mid-show. A
-  sync gets an hour, checked as each read returns, so a server that trickles bytes can't hold it. A service with its
-  own loop, not a timer: the interval is a setting, and a restart is "sync now".
+  manifest writes nothing. Files a failed sync fetched and checked stay, hard linked by SHA-256 in a root-only
+  `.verified` folder, so a retry fetches only what failed rather than the whole set (up to 1 GiB) again; they go once
+  a sync succeeds or the manifest drops them. A sync whose files to fetch would leave less than 512 MB free on the
+  root file system is refused before it fetches any. The set before stays until the next sync, so the splash never
+  loses a file mid-show. A sync gets an hour, checked as each read returns, so a server that trickles bytes can't
+  hold it. A service with its own loop, not a timer: the interval is a setting, and a restart is "sync now".
 - **Local pages over loopback HTTP, never `file://`.** A page at `file://` can load any file the kiosk can read as a
   script, `status.js` included, and send it on. A local `index.html` comes from a USB stick or a manifest's host, so
   the agent serves it, and only regular files in the three content folders (links resolved first, no listings), from
@@ -164,8 +170,11 @@ of the kiosk's group, and no other local account can.
   would fill RAM and the reboot would undo them. tvlink's state on the root partition (overrides, learned IR codes,
   the console's password and tokens, synced content, the last good screen) stays where it is: the secrets can't move
   to the FAT partition any PC reads, and the overlay is meant for units that are set up and left alone. What is
-  written while it is on lasts until the next reboot, and the commands that write it say so; content sync pauses, as
-  a new set would sit in RAM.
+  written while it is on lasts until the next reboot, and the commands that write it say so; so does what is removed:
+  a revoked API token or a reset console password works again after it, and the console and `tvlink console reset`
+  say so. `tvlink overlay on` refuses while the console has no password (every boot would put it back in claim mode,
+  its code on the TV), and `tvlink edid` refuses under it (the files would come back or go while `cmdline.txt`, on
+  the boot partition, keeps the change). Content sync pauses, as a new set would sit in RAM.
 - **A one-line installer, not an image.** A unit is stock Raspberry Pi OS plus `get.sh`, which fetches an archive of
   the repo over HTTPS only (redirects included) and runs its install.sh; the same line updates it. The script is one
   function called on its last line, so a download cut short runs nothing; the archive is unpacked whole into a
@@ -191,7 +200,10 @@ of the kiosk's group, and no other local account can.
   rest weekly on `UPDATE_DAY`, so a bad package can be held before it reaches everyone.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
-  off, so `/run` never fills. The journal is volatile, and boot-partition writes are rare and atomic.
+  off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on
+  plain Debian, which keeps it on the card), the console logs only its server errors, not a line a request, and
+  boot-partition writes are rare and atomic. A failed content sync keeps the files it fetched and checked, so the
+  next try fetches only what failed, not the whole set again.
 - **The kiosk user is boxed in.** The browser runs as `kiosk`: the render group only, no polkit rights, no cron, a
   home owned by root that it can't write (so nothing it plants runs later: user units, Python's user site,
   autostart), a managed policy blocking DevTools, browser pages, file dialogs and downloads. Root hands it requests
@@ -292,4 +304,4 @@ of the kiosk's group, and no other local account can.
 | A Pi 5 boots by itself when power returns, but halt needs a power cycle | Reboot remotely, never halt |
 | unattended-upgrades applies only Debian origins by default | install.sh adds `origin=Raspberry Pi Foundation` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |
-| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live |
+| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh makes sure |
