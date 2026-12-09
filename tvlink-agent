@@ -127,11 +127,13 @@ class Content(http.server.SimpleHTTPRequestHandler):
 
     def translate_path(self, path):
         path = super().translate_path(path)  # %-decoded, no .. by then
-        if "\0" in path:
-            return "/nonexistent/"  # a %00: os calls raise ValueError, not a 404
-        real = os.path.realpath(path)  # links resolved here
-        inside = any(real.startswith(os.path.realpath(r) + os.sep) for r in self.roots)
-        return real if inside and os.path.isfile(real) else "/nonexistent/"  # a 404
+        try:
+            real = os.path.realpath(path)  # links resolved here
+            inside = any(real.startswith(os.path.realpath(r) + os.sep) for r in self.roots)
+            ok = inside and os.path.isfile(real)
+        except ValueError:  # a %00 or a lone surrogate (%ED%A0%80): os calls raise this, a 404 instead
+            ok = False
+        return real if ok else "/nonexistent/"  # a 404
 
     def send_head(self):
         """The file opened at its start or the range's, headers sent; None after an error. Never 304."""
@@ -189,7 +191,7 @@ class Content(http.server.SimpleHTTPRequestHandler):
 def byte_range(header, size):
     """The (first, last) bytes of a single `bytes=` range in a file of size; () if it starts past the end (a 416);
     None for the whole file (no range, several, or one that doesn't parse: RFC 9110 lets a server ignore those)."""
-    m = re.fullmatch(r"\s*bytes\s*=\s*([0-9]*)-([0-9]*)\s*", header or "", re.I)
+    m = re.fullmatch(r"\s*bytes\s*=\s*([0-9]{0,18})-([0-9]{0,18})\s*", header or "", re.I)  # int() balks past 4300
     if not m or not any(m.groups()):
         return None
     first, last = (int(n) if n else None for n in m.groups())
@@ -1029,9 +1031,12 @@ def test():
                     Server.handle_error(None, None, ("127.0.0.1", 1))
         assert out.getvalue() == "Content server: ValueError: odd\n", out.getvalue()
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):  # a NUL in the path: a 404, not an error line
-            for nul in (root + "/index.html%00", "/%00", root + "/%00/index.html"):
-                assert get(nul)[0] == 404, nul
+        with contextlib.redirect_stdout(out):  # a NUL or lone surrogate in the path: a 404, not an error line
+            for odd in (root + "/index.html%00", "/%00", root + "/%00/index.html", "/%ED%A0%80",
+                        root + "/%ed%a0%80", root + "/a%ed%a0%80.jpg"):
+                assert get(odd)[0] == 404, odd
+            for big in ("bytes=" + "9" * 5000 + "-", "bytes=0-" + "9" * 5000, "bytes=-" + "9" * 19):
+                assert ask(root + "/v.mp4", Range=big)[:2] == (200, bytes(range(256)) * 4), big[:20]
         assert out.getvalue() == "", out.getvalue()
     test_run()
     print("ok")
