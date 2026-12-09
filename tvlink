@@ -31,6 +31,8 @@ STAGE_DAYS=3 # days a unit with UPDATE_DAY waits after first seeing an upgrade; 
 UPGRADED=${TVLINK_UPGRADED:-/var/lib/apt/periodic/upgrade-stamp} # apt.systemd.daily: unattended-upgrades last ran
 IR=/var/lib/tvlink/ir # learned IR codes, on and off: root only
 SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
+DEV=${TVLINK_DEV:-/dev} # CEC adapters, cec* (the CLI test widens it)
+CEC_LOCK=${TVLINK_CEC_LOCK:-/run/tvlink-cec.lock} # one CEC user at a time, root alone: cec_lock
 BOOT=${TVLINK_BOOT:-/boot/firmware}             # cmdline.txt and config.txt
 EDID=${TVLINK_EDID:-/lib/firmware/edid}         # captured EDIDs, tvlink-<connector>.bin
 DRM=${TVLINK_DRM:-/sys/class/drm/card*-HDMI-A-*} # connectors tvlink edid capture reads (the VM test widens it)
@@ -116,8 +118,15 @@ atomic() { # file command...
 if [ "${SUDO_USER:-}" = tvlink-console ] && [ "$(id -u)" = 0 ]; then
   unit=tvlink-console-$$
   trap 'systemctl stop "$unit" 2>/dev/null; exit 143' TERM INT HUP
-  systemd-run --unit "$unit" --quiet --pipe --wait --collect --service-type=exec --expand-environment=no \
-    --description="tvlink for the console" "$0" "$@" <&0 &
+  # systemd before 254 (Bookworm, with get.sh --force) has no --expand-environment and always expands: there each $
+  # goes as $$, which it turns back into one.
+  if [ "$(systemd-run --version 2>/dev/null | awk 'NR == 1 {print $2 + 0}')" -ge 254 ] 2>/dev/null; then
+    set -- --expand-environment=no "$0" "$@"
+  else
+    set -- "$0" "${@//\$/\$\$}"
+  fi
+  systemd-run --unit "$unit" --quiet --pipe --wait --collect --service-type=exec \
+    --description="tvlink for the console" "$@" <&0 &
   wait "$!"
   exit
 fi
@@ -386,12 +395,15 @@ browser() {
 # CEC adapters to use; fails with a note when the method is not CEC or none are present.
 cec_devs() {
   [ "$POWER_METHOD" = cec ] || { echo "POWER_METHOD=$POWER_METHOD, skipping" >&2; return 1; }
-  compgen -G '/dev/cec*' || { echo "No CEC adapter, skipping" >&2; return 1; }
+  compgen -G "$DEV/cec*" || { echo "No CEC adapter, skipping" >&2; return 1; }
 }
 
-# One CEC user at a time: a status query reconfigures the adapter and can make a send fail. Held until exit; root only.
+# One CEC user at a time: a status query reconfigures the adapter and can make a send fail. Held until exit. Root's
+# alone: anyone else (the admin user, in the video group that owns the adapters) goes on without it, as cec-ctl lets
+# them, rather than fail at a lock they can't open.
 cec_lock() {
-  { lockfile /run/tvlink-cec.lock && exec 8>>/run/tvlink-cec.lock; } 2>/dev/null && flock -w 30 8
+  [ "$(id -u)" = 0 ] || return 0
+  { lockfile "$CEC_LOCK" && exec 8>>"$CEC_LOCK"; } 2>/dev/null && flock -w 30 8
 }
 
 # One CEC message; true only when the TV took it. cec-ctl exits 0 either way, so read its report: a Sequence line
@@ -669,7 +681,7 @@ doctor() {
   [ "$HDMI_FORCE_HOTPLUG" = 0 ] || hp=on
   [ "$(hdmi_args "$BOOT/cmdline.txt")" = "$(hdmi_args /proc/cmdline)" ] || pend=" (reboot to apply)"
   echo "HDMI at boot: force hotplug $hp, EDID ${edids:-from the TV}$pend"
-  for dev in /dev/cec*; do
+  for dev in "$DEV"/cec*; do
     [ -e "$dev" ] && echo "CEC $dev: address $(cec-ctl -d "$dev" 2>/dev/null | awk '/Physical Address/ {print $NF}')"
   done
   echo "Wi-Fi: $(nmcli -t -f NAME connection show --active 2>/dev/null | paste -sd' ' -)," \

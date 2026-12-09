@@ -206,7 +206,8 @@ EOF
 chmod 755 /etc/initramfs-tools/hooks/tvlink-edid
 
 # systemd before 254 (eg Bookworm, with get.sh --force) sets NoNewPrivileges for the console's kernel and address
-# family settings, and sudo then refuses every console action: off there. Trixie has 257.
+# family settings, and sudo then refuses every console action: off there. Trixie has 257. (tvlink's rerun for the
+# console has no --expand-environment=no there either: it doubles each $ instead.)
 d=/etc/systemd/system/tvlink-console.service.d
 v=$(systemctl --version | awk 'NR == 1 {print $2 + 0}')
 if [ "${v:-0}" -lt 254 ]; then

@@ -85,6 +85,9 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   one-way method never loops; `standby` or `off` means wake again in on-time. A TV that answered and then misses two
   checks is woken with `tvlink wake` (Image View On only): it may be on and silent, so its input is not taken. A
   failed send (non-zero exit, or no CEC answer) is retried with a growing wait (30 s to an hour), never a storm.
+  One CEC user at a time, as a status query reconfigures the adapter and can spoil a send: root's `tvlink` calls share
+  `/run/tvlink-cec.lock`, root's alone like the shared lock. The admin user, in the video group that owns the
+  adapters, runs `tvlink status` without sudo and without the lock.
 - **Power cuts.** Any boot without the planned-reboot marker (nightly reboot, `tvlink reboot`) is a power cut. The
   marker is used up at the first start, whatever the method; the 10-minute window after a cut is kept in `/run` as
   a monotonic deadline, so a restart (eg after a hung `cec-ctl`) resumes it, and the loop runs it tick by tick, so
@@ -265,8 +268,9 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   `NoNewPrivileges`, nor a `SystemCallFilter` that blocks `capset` or `prctl`; since systemd 254 the kernel, namespace
   and address family settings no longer imply it, so the console has them (install.sh turns them off on an older
   systemd, which `--force` can reach, where sudo would refuse). A process started by sudo inherits the sandbox, so
-  `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo starts it for
-  the console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay off command
+  `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given; before systemd 254,
+  which has no such switch, each `$` goes as `$$`, which systemd turns back into one) when sudo starts it for the
+  console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay off command
   lines, which any local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager
   each Wi-Fi profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a
   root-only file. Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human
