@@ -217,12 +217,13 @@ def until(args, now, mode, on, off):
 
 def read_override(path=None, now=None):
     """(power, until) of the override in force, or None: none set, unreadable, or ended. An end further off than
-    tvlink override can set (or Infinity, NaN) is a bad file: None, not a crash on showing its time."""
+    tvlink override can set (or Infinity, NaN, an int too big for a float) is a bad file: None, not a crash on
+    showing its time."""
     try:
         with open(path or OVERRIDE) as f:
             o = json.load(f)
         power, end = o["power"], float(o["until"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
     now = time.time() if now is None else now
     return (power, end) if power in ("on", "off") and now < end <= now + MAX_OVERRIDE + 86400 else None
@@ -691,7 +692,9 @@ def test():
         for text, want in (('{"power": "on", "until": 1000}', ("on", 1000.0)), ('{"power": "x", "until": 1000}', None),
                            ('{"power": "off"}', None), ("{", None), ("[]", None),
                            ('{"power": "on", "until": 1e20}', None), ('{"power": "on", "until": Infinity}', None),
-                           ('{"power": "on", "until": NaN}', None)):  # time.localtime() would raise on the first two
+                           ('{"power": "on", "until": NaN}', None),  # time.localtime() would raise on 1e20, Infinity
+                           ('{"power": "on", "until": 1%s}' % ("0" * 400), None),  # float() overflows
+                           ('{"power": "on", "until": 1%s}' % ("0" * 5000), None)):  # json's int digit limit
             with open(path, "w") as f:
                 f.write(text)
             assert read_override(path, 999) == want and read_override(path, 1000) is None, text
