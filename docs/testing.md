@@ -49,10 +49,10 @@ read-only root and `tvlink overlay on` while the console has no password, and, w
 stick's FUSE daemon would keep it), two `tvlink set`s at once both saved, a set rereading the settings once it holds the
 lock (the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
 reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, `tvlink stage` waiting for the hold
-list's own lock and not the install lock, and never holding back the gate or `tvlink update`, the console's calls run in
-a unit of their own, stopped when the console gives up on them, and, where `systemd-analyze` and `visudo` exist (CI
-installs them, and the section fails there without them), the sudoers file checked by `visudo` and every unit by
-`systemd-analyze verify` with its programs in place, any warning a failure.
+list's own lock and not the install lock, and never holding back the gate or `tvlink update` while it holds that lock,
+the console's calls run in a unit of their own, stopped when the console gives up on them, and, where
+`systemd-analyze` and `visudo` exist (CI installs them, and the section fails there without them), the sudoers file
+checked by `visudo` and every unit by `systemd-analyze verify` with its programs in place, any warning a failure.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as the
 default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,

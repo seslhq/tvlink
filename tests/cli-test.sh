@@ -193,12 +193,14 @@ mkdir "$t/console" && touch "$t/console/password"
 out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
 
 echo "== Apt: staged updates, update age, Cloudflare's source"
-# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow)
+# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow). Its
+# sync takes 3 s once with $t/sync.slow: stage's first write, under its lock.
 mkdir -p "$t/abin" "$t/apt"
 # shellcheck disable=SC2016 # the stub's own $
 printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
   "$t" "$t" "$t" >"$t/abin/apt-get"
-chmod 755 "$t/abin/apt-get"
+printf '#!/bin/sh\n[ ! -e "%s/sync.slow" ] || { rm "%s/sync.slow" && sleep 3; }\n' "$t" "$t" >"$t/abin/sync"
+chmod 755 "$t/abin/apt-get" "$t/abin/sync"
 # A unit with UPDATE_DAY: its own conf, so a canary can be made of it
 echo UPDATE_DAY=Wed >"$t/apt.conf"
 apt() {
@@ -390,14 +392,15 @@ if [ ! -e "$t/bin/flock" ]; then
   tl set IDLE_MIN=9 >/dev/null
   check "tvlink set waits for it, then saves" setting IDLE_MIN=9
   wait
-  # tvlink stage, from apt-daily at any hour, is not an install: its lock is the hold list's own
-  touch "$t/apt.slow"
+  # tvlink stage, from apt-daily at any hour, is not an install: its lock is the hold list's own. Checked while it
+  # holds that lock, writing its list.
+  touch "$t/sync.slow"
   apt stage >/dev/null &
   sleep 1
-  check "nightly reboot: due while tvlink stage runs" gate
+  check "tvlink stage: holds its lock as it writes" no flock -n "$t/apt.lock" true
+  check "nightly reboot: due while it does" gate
   out=$(tl update "$c1" "$sum"); check "tvlink update: not refused while it does" says 'Download failed'
   wait
-  rm "$t/apt.slow"
 fi
 # The probe and the gate with a board: curl answers $TL_HEAD to HEAD and $TL_GET to GET (000: no answer), and ip
 # gives a default route unless TL_ROUTE is blank.
