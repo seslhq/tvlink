@@ -290,20 +290,45 @@ more than one reviewer) are listed with the commit that fixed them.
 | 6 | install.sh still wrote 52tvlink in place, so a power cut mid-write could stop every apt command for good | fixed | d2470b2 |
 | 6 | POST /api/settings answered "Unknown setting" for a known key whose value was a JSON number or boolean | fixed | a4ad00e |
 | 6 | A crashed or frozen local index.html, now in an out-of-process iframe, was no longer detected or recovered | fixed | 9852d19 |
+| 7 | install.sh left 52tvlink.tvlink-new behind if it failed between writing and renaming it; the EXIT trap missed it | fixed | be62ac4 |
+| 7 | A leftover 52tvlink.tvlink-new was not silent to apt: every apt run printed a notice, and finish() never removed it | fixed | be62ac4 |
+| 7 | The new non-string setting value error suggested a misleading example ("5", "inf", "1e+16") whatever the value | fixed | bd05dd4 |
+| 7 | The type error for a setting's value said "is a string" and suggested "5" for any non-number | fixed | bd05dd4 |
+| 7 | Crashes or freezes of the splash's local index.html fed the board's recovery streak, holding a working board off for up to 30 min | fixed | 14fc65f |
+| 7 | Local index.html recoveries on the splash added to the streak, so a board back after an outage could be held off | duplicate | 14fc65f |
+| 7 | A crashing or freezing local index.html drove the board's back-off streak, and the splash blamed the board | duplicate | 14fc65f |
+| 7 | One missed check of the local frame carried over to the board, so its first (loading) check counted as frozen | fixed | 14fc65f |
+| 7 | An override in schedule/motion mode with a blank TV_ON/TV_OFF: the console's default end failed, and each override warned | fixed | 3ffb29a |
+| 8 | `tvlink stage` still wrote 52tvlink beside itself as 52tvlink.tmp, which apt names in every run, and left it on failure | fixed | 556940b |
+| 8 | stage, the other writer of 52tvlink, kept the .tmp name after install.sh moved to a silent name, despite its comment | duplicate | 556940b |
+| 8 | stage wrote the hold list as 52tvlink.tmp, named by apt in every run, and did not remove it when the write failed | duplicate | 556940b |
+| 8 | stage still used a temp name apt reports (.tmp); only install.sh was moved to .dpkg-tvlink | duplicate | 556940b |
+| 9 | stage now shared install.sh's temp file, which install.sh's exit trap deletes without taking the apt lock | fixed | 89ded95 |
+| 9 | install.sh's finish removed the shared 52tvlink.dpkg-tvlink without the lock, so it could delete stage's new hold list | duplicate | 89ded95 |
+| 9 | `tvlink override` locked a world-readable folder, so any local account could block every override set or clear | fixed | 84ebd19 |
+| 9 | An override clear was not flushed, so a power cut soon after it could bring the cleared override back | fixed | 84ebd19 |
 
 Rounds 4 to 6 used the same method over each new HEAD; their reviewers covered the `tvlink` CLI, install.sh,
-tvlink-console, tvlink-agent, tvlink-power and the docs. Round 7, over the branch at 9852d19, came back empty: no
-reviewer reported a new regression, so the review stopped there.
+tvlink-console, tvlink-agent, tvlink-power and the docs. Round 7 ran over the branch at d3ed7bb (the code of 9852d19),
+round 8 over 3ffb29a and round 9 over 556940b, each with the same method; their confirmed reports were in install.sh,
+tvlink-console, tvlink-agent, tvlink-power and the `tvlink` CLI. Most came from the round before them: the round 6
+fixes to 52tvlink and the local frame watch led to rounds 7 and 8, and the round 8 temp name led to round 9's race
+with install.sh's exit cleanup. Round 10, over the branch at 84ebd19, came back empty: no reviewer reported a new
+regression, so the review stopped there.
 
-Totals: 50 reports, 34 fixed, 15 duplicates, 1 not a bug, 0 open. Rounds 1 to 3: 33 reports, 25 fixed, 7
-duplicates, 1 not a bug. Rounds 4 to 6: 17 reports, 9 fixed, 8 duplicates.
+Totals: 67 reports, 45 fixed, 21 duplicates, 1 not a bug, 0 open. Rounds 1 to 3: 33 reports, 25 fixed, 7
+duplicates, 1 not a bug. Rounds 4 to 6: 17 reports, 9 fixed, 8 duplicates. Rounds 7 to 9: 17 reports, 11 fixed, 6
+duplicates. The round 9 install.sh report was already fixed at its HEAD by 89ded95, so it needed no new commit.
 
-Open review problems: none. Every fix group's review closed with nothing left open. Limits that remain, since this
-container is not a Pi:
+Open review problems: none. Every fix group's review closed with nothing left open, in rounds 7 to 9 as before. Limits
+that remain, since this container is not a Pi:
 
 - The systemd < 254 path of the console sudo rerun (a1fb2fc) was tested against stubs and checked against the systemd
   252 source only, since this container runs systemd 255; it has not run on a real Bookworm unit.
-- The whole-file writes of 52tvlink and the apt drop-ins (4793e1b, d2470b2) were checked with apt-config and extracted
-  install.sh blocks in a temp dir; no real power cut was tried.
+- The whole-file writes of 52tvlink and the apt drop-ins (4793e1b, d2470b2, be62ac4, 556940b, 89ded95) were checked
+  with apt-config and extracted install.sh blocks in a temp dir; no real power cut was tried.
+- Which temp names apt reports was checked with apt 2.8.4 in this container. It reported 52tvlink.tmp in apt.conf.d
+  but not a .tmp file in sources.list.d or preferences.d, so the cloudflared source and pin moves in 556940b are for
+  consistency and cleanup on failure. Other apt versions were not tried.
 - The iframe watch (9852d19) was checked end to end with headless Chrome on this container, not with the Pi's
-  Chromium on a real display.
+  Chromium on a real display. Its streak and missed-check fixes (14fc65f) were checked with the agent's built-in tests.
