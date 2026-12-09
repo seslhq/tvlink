@@ -38,19 +38,17 @@ noninteractive), the nightly reboot gate (never in the first hour after boot; sk
 route, due with none, after a week up whatever the board, and with `SOURCE=folder`; a board that refuses HEAD with 501
 probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs, get.sh's branch names (a slash allowed;
 `..`, an empty or dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a
-comma once, staged updates (`tvlink stage`: a new upgrade held under its escaped name, one seen 3 days ago let through,
-a package waiting 14 days let through whatever its version, gone ones forgotten, the list a block after install.sh's own
-apt settings, cleared on a canary, also on a unit made a canary while stage listed the upgrades), `tvlink doctor`'s
-update age and its warning past 14 days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from
-a file of two, the source signed by it, the repo pinned to cloudflared, only its lists updated; a key not pinned
-refused, the trusted one kept), `tvlink usb unmount` finding its stick under another, `tvlink edid` refused under the
-read-only root and `tvlink overlay on` while the console has no password, and, where
-`flock` exists (Linux), two sticks mounted at once ending with one mounted and the lock not passed to `mount` (an exFAT
-stick's FUSE daemon would keep it), two `tvlink set`s at once both saved, a set rereading the settings once it holds the
-lock (the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
-reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, `tvlink stage` waiting for the hold
-list's own lock and not the install lock, and never holding back the gate or `tvlink update` while it holds that lock,
-the console's calls run in a unit of their own, stopped when the console gives up on them, and, where
+comma once, install.sh's apt settings (written beside them under a name apt skips silently, never in place; no hold
+list, the bootloader the only package held back, as apt-config reads them; apt's units with the read-only root's
+condition alone; an earlier build's hold list and its files removed), `tvlink doctor`'s update age and its warning past
+14 days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from a file of two, the source
+signed by it, the repo pinned to cloudflared, only its lists updated; a key not pinned refused, the trusted one kept),
+`tvlink usb unmount` finding its stick under another, `tvlink edid` refused under the read-only root and `tvlink overlay
+on` while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with one
+mounted and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once both
+saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out back to
+its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set`
+waiting for it, the console's calls run in a unit of their own, stopped when the console gives up on them, and, where
 `systemd-analyze` and `visudo` exist (CI installs them, and the section fails there without them), the sudoers file
 checked by `visudo` and every unit by `systemd-analyze verify` with its programs in place, any warning a failure.
 
@@ -154,7 +152,8 @@ tests/vm.sh
 | Fleet server | The VM itself: `tvlink-fleet.service` on port 8081 (a drop-in), pointed at the unit's console on `http://127.0.0.1` | `curl http://127.0.0.1:8081/...` |
 
 `tests/vm-test.sh` checks:
-- install and the self-tests;
+- install (apt holding back nothing but the bootloader, its units without `tvlink stage`, nothing left of an
+  earlier build's hold list) and the self-tests;
 - CEC on, off and status, an unplugged TV, and a TV that drops hotplug in standby;
 - motion wake in `manual+motion`;
 - overrides: on in off-hours wakes the TV, holds through a tvlink-power restart, and ends back in standby; the file

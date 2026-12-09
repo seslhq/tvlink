@@ -62,7 +62,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `LAST_GOOD` | `0` | `1`: keep a screenshot of the live page, hourly; a start with no network and no local content shows it, marked `Offline, from` when it was taken. |
 | `BROWSER_RESTART` | (blank) | Restart the browser daily at this time, eg `04:00`; not in the first hour after boot. Blank: never. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
-| `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, only upgrades this unit has seen for 3 days, so the canaries run them first ([operations](operations.md#updates)). Hand edit only (not `tvlink set` or the console), then rerun install.sh. |
+| `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, days after the canaries, with whatever is newest then: canaries warn, they don't pin versions; hold a bad package by hand ([operations](operations.md#updates)). Hand edit only (not `tvlink set` or the console), then rerun install.sh. |
 
 Settings that change `cmdline.txt` or `config.txt` (`RESOLUTION`, `HDMI_FORCE_HOTPLUG`, `POWER_METHOD`, the IR
 pins) say `Reboot to apply` when they do; `tvlink set` writes those files the same safe way as the settings file.

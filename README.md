@@ -51,7 +51,7 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 
 **Reliability**
 - Nightly reboot (skipped while the page is down with the network up, or an install runs), hardware watchdog, staged
-  security updates.
+  updates (canary units nightly, the rest weekly, with a bad package held by hand).
 - A boxed-in kiosk user, no browser writes to the card, and optionally a read-only root.
 
 ## How it works
