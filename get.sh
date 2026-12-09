@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
 #   curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash -s -- [--force] [COMMIT]
 # Downloads the archive over https into a root-only temp dir, unpacks it whole, then runs its install.sh; the temp
-# dir goes after. --force: run on something other than Raspberry Pi OS or Debian trixie arm64.
+# dir goes after. --force: run on something other than Raspberry Pi OS Lite trixie arm64 (or Debian with its repo).
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 # All in main, run on the last line: a download cut short runs nothing.
@@ -28,7 +28,11 @@ main() {
   [ ! -r /etc/os-release ] || { . /etc/os-release; id=${ID:-} code=${VERSION_CODENAME:-}; }
   arch=$(dpkg --print-architecture 2>/dev/null) || arch=$(uname -m)
   [[ $force = 1 || ($id =~ ^(debian|raspbian)$ && $code = trixie && $arch = arm64) ]] ||
-    die "tvlink runs on Raspberry Pi OS Lite or Debian trixie arm64, not ${id:-unknown} ${code:-?} $arch." \
+    die "tvlink runs on Raspberry Pi OS Lite (trixie, 64-bit), not ${id:-unknown} ${code:-?} $arch." \
+      "To try anyway: curl -fsSL .../get.sh | sudo bash -s -- --force"
+  # Pi OS names itself debian: its Raspberry Pi repo (Chromium, lgpio, the kernel) tells it from plain Debian
+  [[ $force = 1 ]] || grep -rqs archive.raspberrypi.com /etc/apt/sources.list /etc/apt/sources.list.d ||
+    die "No Raspberry Pi repo (archive.raspberrypi.com): tvlink runs on Raspberry Pi OS Lite (trixie, 64-bit)." \
       "To try anyway: curl -fsSL .../get.sh | sudo bash -s -- --force"
 
   dir=$(mktemp -d /var/tmp/tvlink-get.XXXXXX) # root's, mode 700

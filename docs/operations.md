@@ -19,7 +19,7 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink override on\|off [4h\|until 07:00]`, `sudo tvlink override clear` | Force the TV on or off for a while, over the power mode; `sudo tvlink override` shows it ([overrides](configuration.md#overrides)) |
 | `sudo tvlink ir learn on\|off`, `sudo tvlink ir test on\|off` | Record a power code from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
-| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi |
+| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install and updates |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page |
@@ -55,10 +55,28 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 
 ## Updates
 
-Debian and Raspberry Pi security updates install at 02:30 (every night on canary units, weekly on `UPDATE_DAY` on
-the rest) and the 03:30 reboot loads them. Hold a bad package everywhere with `sudo apt-mark hold <package>`.
+unattended-upgrades installs at 02:30 (every night on canary units, weekly on `UPDATE_DAY` on the rest) and the 03:30
+reboot loads it all: Debian's security updates, every update in the Raspberry Pi repo (Chromium, the kernel, firmware,
+cage and the rest, not only security fixes), and on units with a tunnel, cloudflared.
 
-There are no releases: `main` is always the version to install, and CI checks every change to it. To update tvlink
+- **Staged.** A unit with `UPDATE_DAY` installs an upgrade only once it has seen it on offer for 3 days (seen on
+  Monday: installed from Thursday), so canary units run each one for at least a night and a reboot first. A package
+  whose upgrades have waited 14 days goes ahead with its newest version (Chromium can release faster than every 3
+  days). `tvlink stage` keeps the list, run by apt's own units after each list update and before each upgrade run;
+  `/etc/apt/apt.conf.d/53tvlink-stage` holds what waits, and `tvlink doctor` counts it (`Updates: last run 2 days
+  ago, 4 waiting for staging`). Watch the canaries in that window, and hold a bad package on each unit with
+  `sudo apt-mark hold <package>` (there is no fleet-wide hold).
+- **Not the bootloader.** `rpi-eeprom` is left out, so a bootloader is never flashed at the nightly reboot; update it
+  by hand when a release note asks: `sudo apt install rpi-eeprom && sudo rpi-eeprom-update -a`, then reboot.
+- **cloudflared only from Cloudflare.** Its repo is pinned to that one package
+  (`/etc/apt/preferences.d/tvlink-cloudflared`), so it can't replace libc, sudo or anything else; its key is checked
+  against the fingerprint tvlink ships.
+- **Stopped updates show.** `tvlink doctor` (and the console's Status page) says when unattended-upgrades last ran,
+  and past 14 days that security fixes are not reaching the unit: under the read-only root none run, so turn it off
+  for a night now and then ([below](#read-only-root-optional)).
+
+There are no releases: `main` is always the version to install, and it changes only through pull requests that pass
+CI ([CONTRIBUTING](../CONTRIBUTING.md); a maintainer can still merge what CI passed). To update tvlink
 itself, install it again the way it was installed ([setup](setup.md#provisioning-a-unit)): the one-line installer on
 the unit, or a new copy of the folder and its install.sh. Either restarts the services; reboot only if it says
 `Reboot to apply`.
@@ -197,7 +215,7 @@ would put it back in claim mode, its code on the TV. While it is on:
 | --- | --- | --- |
 | tvlink.conf and the boot partition's files; everything on the root partition from before it was turned on | Overrides, learned IR codes, a console password or API tokens made while on, API tokens revoked and console resets made while on (the old ones work again), the hourly last good screen, the Raspberry Pi Connect sign-in, network changes made outside tvlink.conf | `tvlink update` and install.sh (turn it off, reboot, update, turn it on, reboot); `TUNNEL_TOKEN` changes; `tvlink edid capture` and `clear` (the files would not match `cmdline.txt` after a reboot); content sync (the set from before plays); nightly security updates (the reboot would undo them, and they would fill RAM first) |
 
-`tvlink doctor` and the console's Status page show it; `tvlink override`, `tvlink ir learn`, `tvlink console reset`
-and the console's claim and API Tokens pages say when what they keep (or remove) won't last. A leaked token or
-password under the read-only root: revoke or reset it at once (it holds until the next reboot), then turn the
-read-only root off, reboot, revoke or reset it again, and turn it back on.
+`tvlink doctor` and the console's Status page show it, and after 14 days without updates say so; `tvlink override`,
+`tvlink ir learn`, `tvlink console reset` and the console's claim and API Tokens pages say when what they keep (or
+remove) won't last. A leaked token or password under the read-only root: revoke or reset it at once (it holds until the
+next reboot), then turn the read-only root off, reboot, revoke or reset it again, and turn it back on.

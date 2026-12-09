@@ -78,17 +78,34 @@ install -d -m 755 /var/lib/tvlink
 trap finish EXIT
 
 # DPkg::Lock::Timeout doesn't cover the package lists' lock, which apt-daily holds at first boot: retry for 5 min.
-for i in {1..30}; do apt-get -o DPkg::Lock::Timeout=300 update 9>&- && break; ((i < 30)) || exit 1; sleep 10; done
-# --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this.
+# Every source but Cloudflare's (units with a tunnel), which is refreshed below and only warns: an outage or a new key
+# there never stops an install. The lists of the sources left out are kept.
+src=$(mktemp -d)
+find /etc/apt/sources.list.d -maxdepth 1 -type f ! -name cloudflared.list -exec cp -t "$src" {} +
+for i in {1..30}; do
+  apt-get -o DPkg::Lock::Timeout=300 -o Dir::Etc::SourceParts="$src" -o APT::Get::List-Cleanup=0 update 9>&- &&
+    break
+  ((i < 30)) || { rm -rf "$src"; exit 1; }
+  sleep 10
+done
+rm -rf "$src"
+# --no-upgrade: installed packages update on the unattended-upgrades schedule, and a held one does not stop this. What
+# Pi OS Lite has anyway too, which plain Debian may lack: NetworkManager (tvlink net, the hotspot), iw and the
+# regulatory database (the hotspot's phones), and timesyncd (whether the clock is synced). dnsmasq: hotspot addresses.
 apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
-  curl python3-gpiozero python3-lgpio sudo dnsmasq-base iw 9>&- # dnsmasq: hotspot addresses; iw: its phones
+  curl python3-gpiozero python3-lgpio sudo dnsmasq-base iw network-manager wireless-regdb systemd-timesyncd 9>&-
+# Units with a tunnel: Cloudflare's key (if it is still the one this tvlink pins), source and pin, written again.
+[ ! -s /etc/tvlink/tunnel-token ] || ./tvlink tunnel repo 9>&- ||
+  echo "Warning: Cloudflare's apt source not refreshed: cloudflared keeps the version it has" >&2
 
-# Daily security updates, plus the Raspberry Pi repo that ships Chromium, and Cloudflare's for cloudflared on units
-# with a tunnel (tvlink set TUNNEL_TOKEN adds it).
+# Daily updates: Debian's security ones, all of the Raspberry Pi repo's (Chromium, the kernel, firmware, cage), and
+# Cloudflare's cloudflared on units with a tunnel (tvlink set TUNNEL_TOKEN adds it, pinned to that package). Not the
+# bootloader (rpi-eeprom): a flash at the nightly reboot is not needed for signage; update it by hand.
 cat >/etc/apt/apt.conf.d/52tvlink <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=cloudflared"; };
+Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not
@@ -143,20 +160,24 @@ install -d "$BOOT/tvlink" # local content, see SOURCE
 settings=$(TVLINK_CONF="$CONF" ./tvlink show)
 
 # Upgrades install at 02:30 so the 03:30 reboot loads them. Canary units (UPDATE_DAY blank) every day; the rest only
-# on UPDATE_DAY, days later, leaving time to hold a bad package (apt-mark hold). No mid-day catch-up after a cut.
+# on UPDATE_DAY, and only upgrades they have seen for 3 days (tvlink stage), so canaries run each first and there is
+# time to hold a bad package (apt-mark hold). No mid-day catch-up after a cut.
 UPDATE_DAY=$(sed -n 's/^UPDATE_DAY=//p' <<<"$settings")
 mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d /etc/systemd/system.conf.d /etc/NetworkManager/conf.d \
   /etc/chromium/policies/managed /etc/systemd/journald.conf.d
 printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\nPersistent=false\n' \
   "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 # Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
-for u in apt-daily apt-daily-upgrade; do
-  mkdir -p "/etc/systemd/system/$u.service.d"
-  cat >"/etc/systemd/system/$u.service.d/tvlink.conf" <<'EOF'
-[Service]
-ExecCondition=/bin/sh -c '! grep -q " / overlay " /proc/mounts'
-EOF
+# With UPDATE_DAY, tvlink stage notes the upgrades on offer after each list update, and holds the new ones back before
+# each upgrade run; a failure there leaves the last hold list.
+for u in apt-daily:ExecStartPost apt-daily-upgrade:ExecStartPre; do
+  mkdir -p "/etc/systemd/system/${u%:*}.service.d"
+  {
+    printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'"
+    [ -z "$UPDATE_DAY" ] || echo "${u#*:}=-/usr/local/bin/tvlink stage"
+  } >"/etc/systemd/system/${u%:*}.service.d/tvlink.conf"
 done
+[ -n "$UPDATE_DAY" ] || rm -f /etc/apt/apt.conf.d/53tvlink-stage /var/lib/tvlink/apt-seen # a canary: nothing waits
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf
 # The journal in RAM, as Pi OS keeps it (plain Debian keeps it on the card, a line at a time), 32 MB at most. Applies

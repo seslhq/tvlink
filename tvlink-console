@@ -393,12 +393,18 @@ def save(changes):
         if re.search(r"[\r\n]", v):
             return False, f"Value for {k} can't contain a newline", k
     ok, out, err = tvlink("set", "--stdin", stdin="".join(f"{k}={v}\n" for k, v in changes.items()),
-                          timeout=300)  # a first tunnel: apt
+                          timeout=save_timeout(changes))
     if ok:
         notes = [line for line in out.splitlines() if line.startswith(("Reboot", "Note"))]
         return True, " ".join(["Saved."] + notes), None
     msg = err or out or "Can't save"
     return False, msg, error_key(msg, changes)
+
+
+def save_timeout(changes):
+    """Seconds a save may take: the lock (5 min), and with a tunnel token apt too: Cloudflare's lists (2 min while
+    apt-daily holds them), dpkg's lock (2 min) and the download."""
+    return 720 if "TUNNEL_TOKEN" in changes else 330
 
 
 def error_key(msg, keys):
@@ -744,7 +750,8 @@ class Remote:
     def save(self, changes):
         if not changes:
             return True, "Nothing changed", None
-        code, r = self.json("POST", "/api/settings", changes, timeout=330)
+        # past the unit's own limit, so the unit stops tvlink set and answers first
+        code, r = self.json("POST", "/api/settings", changes, timeout=save_timeout(changes) + 30)
         return (True, text(r.get("message"), "Saved"), None) if code == 200 else (
             False, text(r.get("error")), text(r.get("key")) or None)
 
@@ -1977,6 +1984,8 @@ def test():
     assert save({"bad key": "1"})[0] is False and save({"A": 1})[0] is False and save({}) == (True, "Nothing changed",
                                                                                                 None)
     assert save({"A": "1\nTUNNEL_TOKEN=x"}) == (False, "Value for A can't contain a newline", "A")  # one key a line
+    # past tvlink set's worst case: its lock, then with a first tunnel token apt's lists, dpkg's lock and the download
+    assert save_timeout({"TUNNEL_TOKEN": "x"}) > 300 + 120 + 120 + 120 and save_timeout({"A": "1"}) > 300
     with tempfile.TemporaryDirectory() as tmp:
         STATE, RUN = tmp, tmp
         # Tokens: shown once, stored hashed, checked, revoked
@@ -2289,6 +2298,11 @@ def test_fleet():
     assert fast.screen()[0] == b"\xff\xd8JPEG" and len(seen) == n  # the same screenshot is fetched once
     assert fast.action("reload") == (True, "did reload")
     assert fast.save({"OVERLAY_CORNER": "middle"}) == (False, "OVERLAY_CORNER is ...", "OVERLAY_CORNER")
+    waits = []  # the fleet waits longer than the unit lets tvlink set run, a first tunnel token included
+    rec = Remote("rec", at("rec"))
+    rec.json = lambda method, path, body=None, timeout=15: waits.append(timeout) or (200, {"message": "Saved"})
+    assert rec.save({"TUNNEL_TOKEN": "x"})[0] and rec.save({"A": "1"})[0]
+    assert waits[0] > save_timeout({"TUNNEL_TOKEN": "x"}) and waits[1] > save_timeout({"A": "1"})
     assert fast.override("on", "4h")[0] and seen[-1][0] == "/fast/api/override"
     n = len(seen)
     for kind, says in (("access", "Cloudflare Access service token"), ("deny", "HTTP 403"),

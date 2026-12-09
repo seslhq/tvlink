@@ -83,6 +83,6 @@ HOTSPOT_MIN=5
 # read -rs t && printf 'TUNNEL_TOKEN=%s\n' "$t" | sudo tvlink set --stdin
 
 # Blank: install upgrades every night (canary units). Mon, Tue, Wed, Thu, Fri, Sat or Sun, spelled exactly so: weekly,
-# days after the canaries; anything else counts as blank. Edit here, then rerun install.sh: tvlink set and a reboot
-# do not apply it.
+# and only upgrades this unit has seen for 3 days, so the canaries run them first; anything else counts as blank. Edit
+# here, then rerun install.sh: tvlink set and a reboot do not apply it.
 UPDATE_DAY=

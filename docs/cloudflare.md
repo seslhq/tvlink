@@ -38,7 +38,11 @@ read -rs t && printf 'TUNNEL_TOKEN=%s\n' "$t" | sudo tvlink set --stdin # paste,
 The token goes on stdin: kept out of the shell's history, sudo's log and other accounts' view of running commands.
 
 The first time, tvlink installs cloudflared from Cloudflare's apt repository (`pkg.cloudflare.com`, signed by its key),
-which takes a minute; after that it updates with the unit's security updates. It then runs `tvlink-tunnel.service`.
+which takes a minute; after that it updates with the unit's staged updates. It then runs `tvlink-tunnel.service`.
+tvlink keeps Cloudflare's key only if its fingerprint is the one tvlink ships, and pins the repository to the
+cloudflared package alone. Key, source and pin are written again by every install.sh run and token change: if
+Cloudflare rolls its key, update tvlink (a newer one knows the new key). Until then the token save fails on a unit
+without cloudflared, and elsewhere install.sh and token changes only warn (`Cloudflare's apt source not refreshed`).
 Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: connected`, and
 `https://tv-lobby-01.example.com` opens the console.
 
