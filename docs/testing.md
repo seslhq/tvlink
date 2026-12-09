@@ -59,13 +59,14 @@ tvlink-power's own loop with every power mode and power method through a day (no
 retried with a growing wait, a silent CEC TV woken without taking its input, manual modes' wake after a power cut (it
 stops once a wake gets through; an off override holds it until the clock is set; a restart resumes the window; `none`
 still uses up the planned-reboot marker), overrides (over each mode through a day, their end by length, time or the next
-on-hours boundary across clock changes, refused before the clock is set, the root-only file with no temp file left, the
-console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as broken, a
-5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min, the splash's
-back-off after that, a command to a browser that has gone an error; the agent's own loop with a stand-in browser and
-clock: crashes a minute apart recovered three times and the browser restarted at the fourth, a page frozen for two
-checks but not one, an error page recovered and a 404 badged (and told to the console; `{}` once the splash shows), no
-checks while dark, a new `BOARD_URL` that fails kept
+on-hours boundary across clock changes, refused before the clock is set, the root-only file with no temp file left, a
+bad file's end (Infinity, years off) ignored, an on override's failed sends not retried in `manual+motion` once it ends,
+the console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as
+broken, a 5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min, the
+splash's back-off after that, a command to a browser that has gone an error; the agent's own loop with a stand-in
+browser and clock: crashes a minute apart recovered three times and the browser restarted at the fourth, a page frozen
+for two checks but not one, an error page recovered and a 404 badged (and told to the console; `{}` once the splash
+shows), no checks while dark, a new `BOARD_URL` that fails kept
 out, logged once and tried a minute later, then swapped in with the old tab closed, and requests, one failing without
 stopping the rest) and the dark-screen check, and the console's password hashing, sessions (anonymous ones never
 stored), CSRF tokens (non-ASCII ones too), the login rate limit (bounded; the visitor's address only from cloudflared's

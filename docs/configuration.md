@@ -125,7 +125,8 @@ sudo tvlink override clear
   change; `always`, `manual` and `manual+motion` have no such time, so they need a length or `until`.
 - It ends at a fixed instant, kept in `/var/lib/tvlink/override` (root only): it holds through restarts, reboots and
   power cuts, and a clock change in between counts real hours. Then the mode takes over again: `schedule` turns the
-  TV on or off as the hours say, `manual` modes leave it as it is.
+  TV on or off as the hours say, `manual` modes leave it as it is (a send of the override's that has not got through
+  yet is dropped, not tried again later).
 - Like on-hours it waits for the clock: until NTP has synced (or the RTC battery holds the time) the TV stays on,
   and setting one is refused (its end would come from the wrong clock).
 
