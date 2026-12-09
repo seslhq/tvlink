@@ -62,10 +62,11 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   over again when the page answers. At most once a minute; a crash that comes sooner waits for it, never dropped.
   After three tries in 10 minutes Chromium restarts, as the daily restart does (cage and the agent stay, so the count
   does too). From the fifth recovery in a row the splash waits before it hands over: 1 minute, doubling up to 30,
-  showing local files, the last good screen or `Can't Show the Board`, until the page stays up 10 minutes. This
-  covers the probe and Chromium disagreeing (a CA only curl trusts, a server whose HEAD works and GET fails), which
-  would otherwise flip between splash and error for good. An empty 404 or 410 is the server's own answer, so it stays
-  with `Board not found` on the badge.
+  showing local files, the last good screen or `Can't Show the Board`, until the page stays up 10 minutes or
+  `BOARD_URL` changes (the count starts again for the new page); `tvlink reload` tries the board at once. This covers
+  the probe and Chromium disagreeing (a CA only curl trusts, a server whose HEAD works and GET fails), which would
+  otherwise flip between splash and error for good. An empty 404 or 410 is the server's own answer, so it stays with
+  `Board not found` on the badge.
 - **Badge order.** First match wins: `Clock not set`, red `Offline` (no route or no answer), amber `Cached` (the
   server answers with an error), amber `Board not found` (404 or 410); otherwise live, with the network type and the
   time the page last answered.
