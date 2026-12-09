@@ -70,8 +70,9 @@ splash's back-off after that, a command to a browser that has gone an error; the
 browser and clock: crashes a minute apart recovered three times and the browser restarted at the fourth, a page frozen
 for two checks but not one, an error page recovered and a 404 badged (and told to the console; `{}` once the splash
 shows), no checks while dark, a new `BOARD_URL` that fails kept
-out, logged once and tried a minute later, then swapped in with the old tab closed, and requests, one failing without
-stopping the rest) and the dark-screen check, and the console's password hashing, sessions (anonymous ones never
+out, logged once and tried a minute later, then swapped in with the old tab closed, a new one ending the splash's wait
+and the streak at once and a reload the wait, and requests, one failing without stopping the rest) and the dark-screen
+check, and the console's password hashing, sessions (anonymous ones never
 stored), CSRF tokens (non-ASCII ones too), the login rate limit (bounded; the visitor's address only from cloudflared's
 socket, by both ends in the kernel's table; over HTTP, parallel guesses get no further, failures from many addresses
 refuse a new browser but not a known one), the claim code's expiry, `Host` and `Origin` checks, the password again for a

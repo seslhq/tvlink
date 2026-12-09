@@ -75,7 +75,8 @@
   const SRC = query.get("status") || "/run/tvlink/status.js";
   const WEB = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(query.get("content")) ? query.get("content") : "";
   // ?wait= seconds: the agent's back-off after a page that keeps failing in the browser though the probe says it
-  // answers. Until then the splash does not hand over.
+  // answers. Until then the splash does not hand over; on a new BOARD_URL or a reload request the agent loads it
+  // again without.
   const HOLD = Date.now() + Math.min(Math.max(Number(query.get("wait")) || 0, 0), 3600) * 1000;
   const SETUP = "No board link yet. Run <code>sudo tvlink set BOARD_URL=…</code> or add it to tvlink.conf on the " +
     "SD card.";
