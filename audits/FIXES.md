@@ -227,3 +227,55 @@ Other residuals noted in fixed items:
 - 12-03: the console does not cache `tvlink status`.
 
 Open: none.
+
+## Post-fix regression review
+
+Each fix cluster above was reviewed on its own, so how the clusters interact was never reviewed. A later review
+covered the whole branch from 9314819 to HEAD. Eight reviewers each took one dimension (the `tvlink` CLI, install.sh,
+tvlink-console, tvlink-agent, tvlink-power, tvlink-hotspot, the docs and the tests) and reported regressions. Three
+skeptics checked each report, and a finding counted only when two of them confirmed it. Confirmed findings were
+fixed in groups, and each group's fix was reviewed independently before it was committed. The review then ran again
+over the new HEAD, and this repeated until a round found nothing new. Duplicates (the same root cause reported by
+more than one reviewer) are listed with the commit that fixed them.
+
+| Round | Regression | Status | Commit |
+|---|---|---|---|
+| 1 | `tvlink status` without sudo always printed `unknown` under CEC because the CEC lock is root-only | fixed | a1fb2fc |
+| 1 | The Bookworm console sudo fix was incomplete: `tvlink` still passed systemd-run `--expand-environment=no`, which systemd before 254 rejects | fixed | a1fb2fc |
+| 1 | The systemd < 254 console workaround is dead code because the sudo rerun needs systemd 254 | not a bug (fixed by a1fb2fc) | none |
+| 1 | Going back to a commit from before staged updates left `53tvlink-stage` frozen, holding its packages for good | fixed | 94a1e11 |
+| 1 | POST /tokens without a `revoke` field crashed with KeyError (HTTP 500) | fixed | 9ce34fa |
+| 1 | The fleet hid the new 421 Host refusal behind "answered HTTP 421, not as a tvlink console" | fixed | 9ce34fa |
+| 1 | The console's 330 s limit for `tvlink set` was below set's own worst case for a BOARD_URL change | fixed | 9ce34fa |
+| 1 | The content server ignored Range requests, so videos in a local index.html could not seek | fixed | fb7b5ec |
+| 1 | The content server answered 304 from mtime alone, so a file replaced by an older one stayed stale | fixed | fb7b5ec |
+| 1 | Client aborts on the content server printed full tracebacks to the journal | fixed | fb7b5ec |
+| 1 | The content server did not check the Host header (DNS rebinding could read local content) | fixed | fb7b5ec |
+| 1 | The agent's loopback content server did not check Host (DNS rebinding from a board page) | duplicate | fb7b5ec |
+| 1 | manual+motion: an on override's failed on or wake kept retrying after the override ended | fixed | d520bf3 |
+| 1 | An override file with Infinity or a huge `until` crashed tvlink-power on every start and `tvlink override` | fixed | d520bf3 |
+| 1 | The hotspot logged "iw lists the hotspot's phones again" each time it went down while iw was failing | fixed | c254781 |
+| 1 | docs/console.md said API errors are `{"error": ...}`, but a failed POST /api/update returns `{"ok": false, "message": ...}` | fixed | 5d9566a |
+| 2 | `tvlink stage` failed open when the write lock was busy over 300 s, so new upgrades were not held | fixed | 36e0772 |
+| 2 | stage holding the write lock made installing() report an install, so the reboot gate, update and reboot refused | fixed | 36e0772 |
+| 2 | stage holding the install lock read as an install to the nightly reboot gate and `tvlink update`/`reboot` | duplicate | 36e0772 |
+| 2 | stage holding the shared write lock made update, reboot and the 03:30 gate report an install | duplicate | 36e0772 |
+| 2 | read_override still crashed on an override whose `until` is a huge integer (OverflowError) | fixed | bb92f25 |
+| 2 | The hotspot test's first iw assertion checked the HOTSPOT=0 run, so it tested nothing | fixed | 7ccf104 |
+| 2 | Content server: a `%00` in the path raised ValueError, dropping the client and logging a line per request | fixed | 02fedc6 |
+| 2 | docs/testing.md did not list the content-server self-tests (Host, byte-range, no-304) | fixed | d8ebf9f |
+| 3 | A `tvlink stage` running across an install that makes the unit a canary wrote the hold list back for good | fixed | fc09d0f |
+| 3 | A stage waiting while install.sh made the unit a canary wrote its hold list back afterwards | duplicate | fc09d0f |
+| 3 | A stage already running when install.sh made the unit a canary left packages held until the next install | duplicate | fc09d0f |
+| 3 | A stage in flight when a unit switches to canary could leave packages held on it for good (install.sh view) | duplicate | fc09d0f |
+| 3 | The splash back-off hold ignored a new BOARD_URL, so a fixed link stayed behind "Can't Show the Board" | fixed | 425a6a9 |
+| 3 | The content server still dropped the client and logged for a lone surrogate or an over-long Range | fixed | 40395ac |
+| 3 | The content server still dropped the client for a lone-surrogate path such as `%ED%A0%80` | duplicate | 40395ac |
+| 3 | read_override still crashed on a deeply nested override file (RecursionError) | fixed | 5a96d43 |
+| 3 | The CLI test "nightly reboot: due while tvlink stage runs" never ran while stage held a lock | fixed | a13d999 |
+
+Totals: 33 reports, 25 fixed, 7 duplicates, 1 not a bug, 0 open.
+
+Open review problems: none. Every fix group's review closed with nothing left open. One limit remains: the
+systemd < 254 path of the console sudo rerun (a1fb2fc) was tested against stubs and checked against the systemd 252
+source only, since this container runs systemd 255; it has not run on a real Bookworm unit.
