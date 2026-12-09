@@ -30,10 +30,14 @@ branch, a wrong checksum or another commit's archive refused; https redirects on
 not owned as in the archive, its install.sh started with the commit and noninteractive), the nightly reboot gate
 (skipped while the board fails with a route, due with none; a board that refuses HEAD with 501 probed again with GET)
 and `tvlink reboot` held back while `tvlink-update` runs, get.sh's branch names (a slash allowed; `..`, an empty or
-dotted part refused) and a commit installed through it, and, where `flock` exists (Linux), two `tvlink set`s at once
-both saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out back
-to its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink
-set` waiting for it, and the console's calls run in a unit of their own, stopped when the console gives up on them.
+dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a comma once, `tvlink
+usb unmount` finding its stick under another, `tvlink edid` refused under the read-only root and `tvlink overlay on`
+while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with one
+mounted and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once
+both saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out
+back to its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with
+`tvlink set` waiting for it, and the console's calls run in a unit of their own, stopped when the console gives up on
+them.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as the
 default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,
@@ -54,9 +58,13 @@ that trickles its request cut off at the deadline and one past the connection li
 update checksum in any case; a timeout ends the whole call, TERM first), status.js read safely (no link, FIFO or more
 than 1 MiB), settings forms, power methods and API tokens; the daily browser restart's timing (once on the day clocks go
 back, an hour late when they go forward, never in the first hour after boot or while dark); synced content's manifest
-checks, https-only redirects, and syncs against a stand-in server (only changed files fetched, the rest linked; a bad
-checksum, an oversized or missing file refused with the live set kept; older sets pruned; a server that trickles bytes
-refused at the deadline) and `manifest`; the setup hotspot's start, stop and retry timing, its name and passwords, what
+checks (a deeply nested one refused, not a crash), https-only redirects, and syncs against a stand-in server (only
+changed files fetched, the rest linked; a bad checksum, an oversized or missing file refused with the live set kept;
+files a failed sync checked kept for the next try, dropped with the manifest's entry, fetched again if a power cut left
+them short, gone once a sync succeeds; too little free space refused before any fetch; older sets pruned; a server
+that trickles bytes refused at the deadline) and `manifest`; the agent's requests (two at once both taken, oldest
+first, one still being written left); the console's journal lines (server errors only) and its read-only root warning
+on a revoked token; the setup hotspot's start, stop and retry timing, its name and passwords, what
 counts as online, and the badge's setup line; and the fleet console's unit checks, its calls to stand-in units (the
 tokens it sends, redirects refused, each failure's message, an error answer that stalls), the overview not waiting on a
 slow or dead unit, its badges, and a unit that sends wrong types (typed before any page sees them).
@@ -169,8 +177,8 @@ tests/vm.sh
   overlayroot and puts `overlayroot=tmpfs` in `cmdline.txt` once (kept by `tvlink boot`), status says it is on after
   a reboot, the console shows it and offers Turn Off, which the API then does. The VM boots its own kernel command
   line, not `cmdline.txt`, so the overlay boot itself is simulated: a chroot whose root is a real overlay over the
-  VM's, as overlayroot mounts it. There `tvlink overlay status` says it is on, and `tvlink update`, install.sh and
-  `TUNNEL_TOKEN` refuse, and apt's units would be skipped;
+  VM's, as overlayroot mounts it. There `tvlink overlay status` says it is on, and `tvlink update`, install.sh,
+  `TUNNEL_TOKEN` and `tvlink edid` refuse, and apt's units would be skipped;
 - the setup hotspot: with `HOTSPOT_MIN=1`, the unit's Wi-Fi set to a network that isn't there and Ethernet's route gone,
   the hotspot starts within a minute or so, named after the host, WPA2, its password given to nmcli in a file and on no
   command line; status.js, the splash (across the top) and the console's Wi-Fi page show its name and password; a phone

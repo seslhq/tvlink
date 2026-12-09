@@ -11,7 +11,7 @@
 # No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
 VERSION=0.1.0
 CONF=${TVLINK_CONF:-/boot/firmware/tvlink.conf}
-CONTENT=/boot/firmware/tvlink
+CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the CLI test widens it)
 # Keys tvlink set may change. UPDATE_DAY is read too; install.sh applies it. CEC is read only as the old switch: CEC=0
 # with no POWER_METHOD means none.
 KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
@@ -27,13 +27,15 @@ SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POW
 BOOT=${TVLINK_BOOT:-/boot/firmware}             # cmdline.txt and config.txt
 EDID=${TVLINK_EDID:-/lib/firmware/edid}         # captured EDIDs, tvlink-<connector>.bin
 DRM=${TVLINK_DRM:-/sys/class/drm/card*-HDMI-A-*} # connectors tvlink edid capture reads (the VM test widens it)
-USB=/run/tvlink-usb # a USB stick, mounted read-only (USB_CONTENT=1)
+USB=${TVLINK_USB:-/run/tvlink-usb} # a USB stick, mounted read-only (USB_CONTENT=1)
 SYNC=/var/lib/tvlink/content # synced content (CONTENT_URL): current links to the live set
 SYNC_STATE=/run/tvlink-content/state.json # the last sync's result, from tvlink-content
 LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy of the kiosk's
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
 LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
+CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
+MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overlay_on
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
 BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 IDLE_MIN=15
 # shellcheck disable=SC2034
@@ -270,10 +272,11 @@ put_status() { # state [http code] [files json] [source]
 }
 
 # Local content: images, videos or index.html in the first folder that has any: a USB stick's tvlink folder
-# (USB_CONTENT=1), synced content (CONTENT_URL), then the SD card's. Two lines: where from (usb, synced or card, blank
-# if none) and the files as a JSON list, by name. Skips dotfiles (eg macOS ._ copies).
+# (USB_CONTENT=1), synced content (CONTENT_URL), then the SD card's. Three lines: where from (usb, synced or card,
+# blank if none), the files as a JSON list, by name, and how many (a name may hold a comma). Skips dotfiles (eg macOS
+# ._ copies).
 content() {
-  local src dir f out=''
+  local src dir f out='' n=0
   for src in usb synced card; do
     case $src in
       usb) [ "$USB_CONTENT" = 1 ] || continue; dir=$USB/tvlink ;;
@@ -282,13 +285,13 @@ content() {
     esac
     while IFS= read -r f; do
       [[ $f == *[[:cntrl:]]* ]] && continue
-      f=${f//\\/\\\\} && out+="${out:+,}\"${f//\"/\\\"}\""
+      f=${f//\\/\\\\} && out+="${out:+,}\"${f//\"/\\\"}\"" && n=$((n + 1))
     done < <(find "$dir" -maxdepth 1 -type f ! -name '.*' \( -iname '*.jpg' -o -iname '*.jpeg' \
       -o -iname '*.png' -o -iname '*.webp' -o -iname '*.gif' -o -iname '*.svg' -o -iname '*.mp4' -o -iname '*.webm' \
       -o -iname index.html \) 2>/dev/null | LC_ALL=C sort)
     [ -z "$out" ] || break
   done
-  printf '%s\n%s\n' "${out:+$src}" "$out"
+  printf '%s\n%s\n%s\n' "${out:+$src}" "$out" "$n"
 }
 
 # Feed the splash: hand over to the board only after a probe answers below 500 (no browser error page); local
@@ -579,7 +582,7 @@ hdmi_args() { grep -oE '(vc4\.force_hotplug|drm\.edid_firmware)=[^ ]*' "$1" 2>/d
 
 # The read-only root: raspi-config's overlay file system over the root partition only (enable_overlayfs, not
 # do_overlayfs, which also locks the boot partition and so tvlink.conf). Whether it is on now.
-overlay_on() { grep -q ' / overlay ' /proc/mounts 2>/dev/null; }
+overlay_on() { grep -q ' / overlay ' "$MOUNTS" 2>/dev/null; }
 
 # Turn it on or off from the next boot, or say how it is: on, off, or eg "off, on after a reboot".
 overlay() {
@@ -587,6 +590,9 @@ overlay() {
   case ${1:-status} in
     on | off)
       [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink overlay $1"
+      # Unclaimed, its password would be gone at every boot: claim mode, the code on the TV, each time
+      [ "$1" = off ] || [ -e "$CONSOLE_STATE/password" ] || die "The console has no password yet: claim it first" \
+        "(sudo tvlink console claim), else every boot puts it back in claim mode, its code on the TV"
       write_lock # raspi-config edits cmdline.txt
       command -v raspi-config >/dev/null || die "No raspi-config: the read-only root needs Raspberry Pi OS"
       out=$(raspi-config nonint "$([ "$1" = on ] && echo enable || echo disable)_overlayfs" 2>&1 9>&-) ||
@@ -609,15 +615,15 @@ overlay() {
       command -v raspi-config >/dev/null || echo "No raspi-config: turning it on or off needs Raspberry Pi OS" >&2 ;;
     on:on:on | off:off:off) echo "The read-only root is $1, now and after a reboot" ;;
     on:*) echo "The read-only root is on after a reboot: sudo tvlink reboot. Then changes outside tvlink.conf last" \
-      "only until the next reboot (overrides, learned IR codes, the console's password and API tokens); content" \
-      "sync pauses, and updates and the tunnel token wait until it is off." ;;
+      "only until the next reboot (overrides, learned IR codes, API tokens made or revoked, a console reset); content" \
+      "sync pauses, and updates, EDIDs and the tunnel token wait until it is off." ;;
     off:*) echo "The read-only root is off after a reboot: sudo tvlink reboot" ;;
   esac
 }
 
 # Health on one screen, for remote support and the hardware checklist. Read-only; sudo adds the CEC and IR answers.
 doctor() {
-  local host dev hp pend edids src files m
+  local host dev hp pend edids src files n m
   host=$(board_host)
   echo "tvlink $VERSION on $(hostname), $(uptime -p 2>/dev/null), IP $(hostname -I 2>/dev/null)"
   if [ -z "$BOARD_URL" ]; then echo "Board: none (SOURCE=$SOURCE)"
@@ -625,10 +631,11 @@ doctor() {
   else echo "Board: $host gives ${code:-no answer}"
   fi
   [[ $BOARD_URL != http:* ]] || echo "$HTTP_NOTE"
-  { read -r src; read -r files; } < <(content)
+  { read -r src; read -r files; read -r n; } < <(content)
   src=${src/usb/USB stick} && src=${src/card/SD card}
-  echo "Local files: $(tr ',' '\n' <<<"$files" | grep -c .)${src:+ ($src)}"
-  [ "$USB_CONTENT" = 0 ] || echo "USB stick: $(findmnt -no SOURCE "$USB" 2>/dev/null || echo none)"
+  echo "Local files: ${n:-0}${src:+ ($src)}"
+  [ "$USB_CONTENT" = 0 ] || echo "USB stick: $(findmnt -rno SOURCE --mountpoint "$USB" 2>/dev/null | paste -sd' ' - |
+    grep . || echo none)"
   [ -z "$CONTENT_URL" ] || echo "Synced content: $(content_cmd status)"
   echo "Services: $(systemctl is-active tvlink tvlink-power tvlink-net 2>/dev/null | paste -sd' ' -)," \
     "next reboot $(systemctl show -p NextElapseUSecRealtime --value tvlink-reboot.timer 2>/dev/null)"
@@ -706,6 +713,9 @@ usb() {
   local dev=/dev/${2:-} disk fs
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink usb mount|unmount sdXN"
   [[ ${2:-} =~ ^sd[a-z]+[0-9]*$ ]] || die "Usage: tvlink usb mount|unmount sdXN"
+  # One at a time, held until exit: udev starts one of us per partition, all at once, and two that both found $USB
+  # free would mount there one over the other.
+  { lockfile "$USB.lock" && exec 7>>"$USB.lock" && flock -w 60 7; } 2>/dev/null || die "Can't lock $USB"
   case ${1:-} in
     mount)
       [ "$USB_CONTENT" = 1 ] || { echo "$dev: USB_CONTENT=0, not used"; return 0; }
@@ -715,11 +725,17 @@ usb() {
       [ -z "$(lsblk -nro MOUNTPOINTS "$disk" | tr -d '\n')" ] || { echo "$dev: its disk is in use"; return 0; }
       ! mountpoint -q "$USB" || { echo "$dev: another stick is in use"; return 0; }
       install -d -m 755 "$USB" || die "Can't make $USB"
-      mount -t "$fs" -o ro,nosuid,nodev,noexec,fmask=0133,dmask=0022 "$dev" "$USB" || die "$dev: can't mount it"
+      # Not the lock: exFAT's FUSE daemon would hold it while mounted, and the unmount at pull out would wait for it.
+      mount -t "$fs" -o ro,nosuid,nodev,noexec,fmask=0133,dmask=0022 "$dev" "$USB" 7>&- || die "$dev: can't mount it"
       if [ -d "$USB/tvlink" ]; then echo "$dev: playing its tvlink folder"
-      else umount "$USB" && echo "$dev: no tvlink folder, not used"
+      else umount "$USB" 7>&- && echo "$dev: no tvlink folder, not used"
       fi ;;
-    unmount) [ "$(findmnt -no SOURCE "$USB")" != "$dev" ] || { umount -l "$USB" && echo "$dev: unmounted"; } ;;
+    unmount) # each source on a line: mounts an older version stacked there list one each; any over this one go too
+      findmnt -rno SOURCE --mountpoint "$USB" 2>/dev/null | grep -qxF "$dev" || return 0
+      while findmnt -rno SOURCE --mountpoint "$USB" 2>/dev/null | grep -qxF "$dev"; do
+        umount -l "$USB" 7>&- || die "$dev: can't unmount it"
+      done
+      echo "$dev: unmounted" ;;
     *) die "Usage: tvlink usb mount|unmount sdXN" ;;
   esac
 }
@@ -824,6 +840,9 @@ edid_ok() {
 edid() {
   local d c n=0
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink edid capture|clear"
+  # The files would be gone (or back) at the next reboot, while cmdline.txt on the boot partition keeps the change
+  ! overlay_on || die "The read-only root is on, so the EDID files would not match cmdline.txt after a reboot: turn" \
+    "it off (sudo tvlink overlay off), reboot, then try again"
   write_lock
   case ${1:-} in
     capture)
@@ -849,18 +868,18 @@ edid() {
   fi
 }
 
-# Hand a request (identify, screenshot, reload, display on|off) to tvlink-agent, which picks it up within a second.
-# Written as kiosk, who owns /run/tvlink: root never writes through a path the browser's user could have swapped
-# for a link.
+# Hand a request (identify, screenshot, reload, display on|off) to tvlink-agent, which takes one a second, oldest
+# first. A file each (request-<ns>-<pid>), so requests at once never overwrite each other. Written as kiosk, who owns
+# /run/tvlink: root never writes through a path the browser's user could have swapped for a link.
 ask() {
-  local req=${STATUS%/*}/request
-  [ -d "${STATUS%/*}" ] || die "The kiosk is not running"
+  local dir=${STATUS%/*}
+  [ -d "$dir" ] || die "The kiosk is not running"
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink $1"
-  for _ in {1..5}; do [ -e "$req" ] || break; sleep 1; done # let an earlier request be taken first
+  [ "$(compgen -G "$dir/request-*" | wc -l)" -lt 20 ] || die "The kiosk is not taking requests: journalctl -t tvlink"
   # setsid: no controlling terminal, so the kiosk can't type into root's; timeout: a planted FIFO can't hold us.
   # shellcheck disable=SC2016 # $1 and $2 belong to the inner sh
-  runuser -u kiosk -- timeout 5 setsid -w sh -c 'echo "$1" >"$2.tmp" && mv -fT "$2.tmp" "$2"' _ "$1" "$req" ||
-    die "Can't pass the request to the kiosk"
+  runuser -u kiosk -- timeout 5 setsid -w sh -c 'echo "$1" >"$2.tmp" && mv -fT "$2.tmp" "$2"' _ "$1" \
+    "$dir/request-$(date +%s%N)-$$" || die "Can't pass the request to the kiosk"
 }
 
 # What the TV shows now, as a JPEG in RAM. Waits up to 30 s for the agent; only a plain file counts, and it is never
@@ -934,7 +953,7 @@ logs() {
 # a code past that is gone, and claim restarts the console for a new one. reset goes back to claim mode; --tokens
 # revokes every API token too (eg after a password leaked, as a token made with it outlives it).
 console() {
-  local f=$CLAIM state=/var/lib/tvlink-console code=''
+  local f=$CLAIM state=$CONSOLE_STATE code=''
   local pw=$state/password
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink console ${1:-claim}"
   case ${1:-}${2:+ $2} in
@@ -943,7 +962,9 @@ console() {
       rm -f "$pw" && { [ -z "${2:-}" ] || rm -f "$state/tokens.json"; } &&
         { systemctl restart tvlink-console || die "Can't restart tvlink-console"; }
       [ -n "${2:-}" ] || echo "API tokens still work: revoke any you don't know on the API Tokens page, or all" \
-        "of them with sudo tvlink console reset --tokens" ;;
+        "of them with sudo tvlink console reset --tokens"
+      ! overlay_on || echo "The read-only root is on: this reset lasts until the next reboot, then the old password" \
+        "and tokens work again. To keep it: sudo tvlink overlay off, reboot, reset again, then turn it back on" ;;
     *) die "Usage: sudo tvlink console claim|reset [--tokens]" ;;
   esac
   [ ! -e "$pw" ] || die "Already claimed. Forgotten the password: sudo tvlink console reset"

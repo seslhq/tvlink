@@ -901,6 +901,7 @@ out=$(ro tvlink update https://example.com/tvlink.tar.gz "$(printf %064d 0)" 2>&
 check "... tvlink update refused" says 'read-only root is on, so an update would be gone'
 out=$(ro ./install.sh 2>&1); check "... install.sh refused" says 'read-only root is on: turn it off'
 out=$(ro tvlink set TUNNEL_TOKEN="$fake" 2>&1); check "... TUNNEL_TOKEN refused" says 'TUNNEL_TOKEN is kept on the root'
+out=$(ro tvlink edid clear 2>&1); check "... tvlink edid refused" says 'read-only root is on, so the EDID'
 cond=$(sed -n 's/^ExecCondition=//p' /etc/systemd/system/apt-daily-upgrade.service.d/tvlink.conf)
 check "... nightly upgrades skipped" quiet test "$(ro sh -c "$cond"; echo $?)/$(sh -c "$cond"; echo $?)" = 1/0
 out=$(ro tvlink override on 30m); check "... an override says it won't last" says 'lasts until the next reboot'

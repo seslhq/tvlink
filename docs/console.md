@@ -56,6 +56,8 @@ keeps the current one, and Clear removes it.
   the repo through that same URL, and old commits too. A console login or API token can therefore run any code anyone
   pushes to a fork as root on the unit: treat the password and tokens as root access to the unit, not as a
   fenced-off role.
+- **Logs.** The journal gets the console's server errors (5xx) only, not a line a request, so a busy console or a
+  fleet's polling never wears the card.
 - **Login.** One password per unit, stored as a PBKDF2-SHA256 hash (600,000 rounds) readable only by the console user.
   Sessions are in memory (a restart logs everyone out) and expire after 12 hours. The cookie is `HttpOnly` and
   `SameSite=Strict`, and `Secure` when the request came through an HTTPS tunnel or proxy (`Cf-Visitor` says
@@ -116,8 +118,8 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `GET /api/wifi` | | `networks`: `ssid`, `signal` (%), `security` |
 | `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone; with a session, also `"password"` | `ok` and `message` (the install started), or `400`; `403` with a session and no or a wrong password |
 | `GET /api/tokens` | | `tokens`: `name`, `created` |
-| `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once; `403` with a session and no or a wrong password |
-| `DELETE /api/tokens/NAME` | | `{"ok": true}`, or `404` |
+| `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once, and `warning` while the read-only root is on (the token is gone at the next reboot); `403` with a session and no or a wrong password |
+| `DELETE /api/tokens/NAME` | | `{"ok": true}`, and `warning` while the read-only root is on (the token works again after the next reboot), or `404` |
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" http://tv-lobby-01.local/api/status

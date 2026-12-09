@@ -217,7 +217,9 @@ is always one whole set.
 SHA-256, and swaps the new set in with one rename. Anything wrong (no network, an HTTP error, a file that is larger
 than listed or does not match its checksum, more than 1 GiB in all) keeps the set it had and tries again after 2, 4,
 8 then 16 minutes, never later than `CONTENT_SYNC_MIN`. Unchanged files are not fetched again; an unchanged manifest
-writes nothing to the card.
+writes nothing to the card. Files a failed sync already fetched and checked are kept for the next try, which fetches
+only what failed. A sync refuses to start fetching when its files would leave less than 512 MB free on the card's
+root partition (the live set stays until the new one is complete, so a full set takes twice its size for a moment).
 
 ```json
 {"files": [
