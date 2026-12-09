@@ -811,14 +811,16 @@ cloudflared_install() {
 # partition not mounted, holds on): its apt-daily-upgrade drop-in, read under the lock, without this command. install.sh
 # writes that before it clears the list under the lock, so an install that made the unit a canary since this started
 # (its units then never run this again) is seen, and no list is written back to hold those upgrades until the next one.
-# No drop-in, or one that can't be read: staged, as before.
+# Only a whole canary drop-in (its header and ExecCondition, no stage) makes a canary; none, one that can't be read, or
+# one cut short (empty after a power cut, say): staged, as before, the list and the days seen kept.
 stage() {
-  local hold=$APT/apt.conf.d/52tvlink today offer
+  local hold=$APT/apt.conf.d/52tvlink today offer unit
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
   offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
   { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
-  grep -qs 'tvlink stage' "$APT_UNIT"
-  if [ $? = 1 ]; then # read, and no stage: a canary, nothing waits, as install.sh leaves it
+  unit=$(cat "$APT_UNIT" 2>/dev/null) || unit=
+  # A canary, nothing waits, as install.sh leaves it: its whole drop-in, without stage
+  if grep -qx '\[Service\]' <<<"$unit" && grep -q '^ExecCondition=' <<<"$unit" && [[ $unit != *'tvlink stage'* ]]; then
     if [ -e "$hold" ]; then
       sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold.tmp" || die "Can't write $hold"
       settle "$hold" || die "Can't write $hold"
