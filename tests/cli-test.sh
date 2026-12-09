@@ -194,8 +194,8 @@ out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't
 
 echo "== Apt: staged updates, update age, Cloudflare's source"
 # Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow). Its
-# sync notes what it flushes, takes 3 s once with $t/sync.slow (stage's first write, under its lock), and fails on a
-# path holding the text in $t/sync.fail (a disk full, say).
+# sync notes what it flushes, takes 3 s once with $t/sync.slow (on a path holding its text; empty: stage's first
+# write, under its lock), and fails on a path holding the text in $t/sync.fail (a disk full, say).
 mkdir -p "$t/abin" "$t/apt"
 # shellcheck disable=SC2016 # the stub's own $
 printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
@@ -203,7 +203,7 @@ printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\
 cat >"$t/abin/sync" <<EOF
 #!/bin/sh
 echo "\$*" >>"$t/sync.args"
-[ ! -e "$t/sync.slow" ] || { rm "$t/sync.slow" && sleep 3; }
+s=\$(cat "$t/sync.slow" 2>/dev/null) && case "\$*" in *"\$s"*) rm "$t/sync.slow" && sleep 3 ;; esac
 f=\$(cat "$t/sync.fail" 2>/dev/null) && case "\$*" in *"\$f"*) exit 1 ;; esac
 exit 0
 EOF
@@ -232,18 +232,27 @@ check "install.sh: apt's new settings named as apt skips them silently" grep -qE
 # shellcheck disable=SC2016 # install.sh's own text
 check "... removed when the install fails" \
   grep -qE '^  rm -f .*"\$apt_new".*"\$\{drop_ins\[@\]/%/\.tvlink-new\}"' install.sh
-# tvlink (stage, Cloudflare's source and pin) the same, checked as it writes them below
+# tvlink (Cloudflare's source and pin) the same, checked as it writes them below
 check "tvlink: apt's new files named as install.sh names them" \
   test "$(sed -n 's/^APT_NEW=//p' tvlink)" = "$apt_new"
+# stage's hold list under a name of its own, as apt skips silently too: install.sh's exit removes its own without the
+# hold list's lock (checked below), and removes stage's, one a power cut left, only under it
+stage_new=$(sed -n 's/^APT_STAGE_NEW=//p' tvlink)
+check "tvlink: stage's new hold list named as apt skips it silently, not as install.sh's" \
+  test "$(grep -cE '^\.dpkg-[a-z]+$' <<<"$stage_new") $stage_new" = "1 ${stage_new/#"$apt_new"/same}"
+# shellcheck disable=SC2016 # install.sh's own text
+check "... one left removed by install.sh under the hold list's lock" \
+  test "$(sed -n '/^  flock 6$/,/^} 6>>\/run\/tvlink-apt\.lock$/p' install.sh |
+    grep -cF "\"\$apt_conf$stage_new\"")" = 1
 # What tvlink wrote beside the files in apt's directories (not the keyrings one, which apt does not read): this one,
-# and each one under install.sh's name
+# and each one under the same name
 beside() { # file written
   grep -qxF -- "$1" "$t/sync.args" &&
-    ! grep -v '^-f ' "$t/sync.args" | grep "^$t/apt/" | grep -v "^$t/apt/keyrings/" | grep -vqF -- "$apt_new"
+    ! grep -v '^-f ' "$t/sync.args" | grep "^$t/apt/" | grep -v "^$t/apt/keyrings/" | grep -vqF -- ".${1##*.}"
 }
-if command -v apt-config >/dev/null && [ -n "$apt_new" ]; then
+if command -v apt-config >/dev/null && [ -n "$apt_new" ] && [ -n "$stage_new" ]; then
   mkdir -p "$t/parts" && echo 'Tvlink::Test "1";' >"$t/parts/52tvlink"
-  cp "$t/parts/52tvlink" "$t/parts/52tvlink$apt_new"
+  cp "$t/parts/52tvlink" "$t/parts/52tvlink$apt_new" && cp "$t/parts/52tvlink" "$t/parts/52tvlink$stage_new"
   printf 'Dir::Etc::Parts "%s";\n' "$t/parts" >"$t/apt-config"
   out=$(APT_CONFIG=$t/apt-config apt-config dump 2>&1)
   check "... apt reads 52tvlink beside one left" grep -q '^Tvlink::Test ' <<<"$out"
@@ -257,7 +266,7 @@ printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm6
   'Conf chromium (1:141 Raspberry Pi Foundation:stable [arm64])' >"$t/offer"
 : >"$t/sync.args"
 out=$(apt stage); check "stage: a new upgrade waits" held chromium
-check "... the list written beside it as apt skips silently" beside "$hold$apt_new"
+check "... the list written beside it as apt skips silently" beside "$hold$stage_new"
 check "... a package new to the unit too" held linux-image-new
 check "... its name as a regex, escaped, without the architecture" held 'libstdc\+\+6'
 check "... simulated, without apt's lock" grep -q -- '-s -o Debug::NoLocking=1 dist-upgrade' "$t/apt.args"
@@ -292,7 +301,7 @@ canary && out=$(apt stage); check "stage on a canary (install.sh's drop-in witho
   test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
 check "... what it saw forgotten" no test -e "$t/seen"
 check "... and said" says 'a canary (UPDATE_DAY blank): nothing waits'
-check "... written beside it as apt skips silently" beside "$hold$apt_new"
+check "... written beside it as apt skips silently" beside "$hold$stage_new"
 staged && echo UPDATE_DAY=Wed >"$t/apt.conf" && mv "$t/hold.was" "$hold" && mv "$t/seen.was" "$t/seen"
 # A write that fails (a disk full) leaves the list as it was, and nothing beside it, on a staged unit and a canary
 cp "$hold" "$t/hold.was" && cp "$t/seen" "$t/seen.was" && echo "$hold" >"$t/sync.fail"
@@ -335,6 +344,20 @@ if [ ! -e "$t/bin/flock" ]; then
     test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
   check "... nor what it saw" no test -e "$t/seen"
   staged && echo UPDATE_DAY=Wed >"$t/apt.conf"
+  # An install (or tvlink update) exiting while stage writes its list, under its lock: install.sh's exit removes its
+  # new apt settings without that lock, and stage's list is not among them
+  # shellcheck disable=SC2016 # install.sh's own text
+  finish_rm=$(sed -n '/^finish() {$/,/^}$/{/^  rm -f .*"\$apt_new"/p;}' install.sh)
+  echo "$hold." >"$t/sync.slow"
+  apt stage >"$t/stage.out" &
+  sleep 1
+  # shellcheck disable=SC2016 # the script's own $
+  bash -c 'targets=() drop_ins=() apt_new=$1 && eval "$2"' - "$hold$apt_new" "$finish_rm"
+  wait $!
+  out="$? $(cat "$t/stage.out")" && rm -f "$t/sync.slow"
+  check "stage: an install exiting as it writes its list: still written" test -n "$finish_rm" -a "$out" = '0 '
+  check "... the new upgrade held" held chromium
+  check "... nothing left beside it" test "$(ls -A "${hold%/*}")" = 52tvlink
 fi
 # A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
 python3 -c 'import sys

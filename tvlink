@@ -23,9 +23,12 @@ WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOK
 TUNNEL=/etc/tvlink/tunnel-token
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
 APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin; the staged updates' hold list (the CLI test widens it)
-# apt's settings, source and pin are written beside them under this suffix, as install.sh does: a name apt skips
-# without a notice. file.tmp, left by a failure or a power cut, would be named in every apt run's output.
+# Cloudflare's source and pin are written beside them under this suffix, as install.sh writes apt's settings: a name
+# apt skips without a notice. file.tmp, left by a failure or a power cut, would be named in every apt run's output.
 APT_NEW=.dpkg-tvlink
+# The hold list (stage) under one of its own, also skipped: install.sh's exit removes 52tvlink$APT_NEW without the
+# hold list's lock, so a stage writing under that name meanwhile would lose its list.
+APT_STAGE_NEW=.dpkg-tvstage
 # Cloudflare's package signing key, by fingerprint: of what pkg.cloudflare.com serves, only this key is kept. Rolled
 # 2025-10-30 ("CloudFlare Software Packaging 2025"); at the next roll, add the new one and update the units.
 CF_KEYS=${TVLINK_CF_KEYS:-CC94B39C77AE7342A68B89628A682D308D4E5E73}
@@ -823,7 +826,7 @@ cloudflared_install() {
 # one cut short (empty after a power cut, say): staged, as before, the list and the days seen kept.
 stage() {
   local hold=$APT/apt.conf.d/52tvlink today offer unit
-  local new=$hold$APT_NEW
+  local new=$hold$APT_STAGE_NEW
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
   offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
   { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
