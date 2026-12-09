@@ -801,9 +801,10 @@ cloudflared_install() {
 }
 
 # When unattended-upgrades last ran. Past 14 days, security fixes are not reaching the unit: under the read-only root
-# none run.
+# none run. Then the packages held back by hand (apt-mark hold), so a hold can be checked once the read-only root is
+# off: one made while it was on went at the reboot.
 updates() {
-  local days
+  local days held
   if [ -e "$UPGRADED" ]; then
     days=$((($(date +%s) - $(date -r "$UPGRADED" +%s)) / 86400))
     printf 'Updates: last run %s' "$([ "$days" = 0 ] && echo today || echo "$days days ago")"
@@ -816,6 +817,9 @@ updates() {
     ! overlay_on || printf ' (the read-only root is on: turn it off for a night of updates)'
   fi
   echo
+  held=$(apt-mark showhold 2>/dev/null | paste -sd' ' -)
+  [ -z "$held" ] || echo "Held back: $held$(! overlay_on || echo ' (one held since the read-only root went on goes at' \
+    'the next reboot)')"
 }
 
 # Set the tunnel's token (written root only, beside then renamed) and (re)start the tunnel; blank: stop it for good.

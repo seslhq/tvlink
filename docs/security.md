@@ -95,4 +95,5 @@ key included.
 - OS packages (Debian security, the whole Raspberry Pi repo, cloudflared) install unattended from their signed repos.
   A unit with `UPDATE_DAY` installs whatever is newest that night: canaries give early warning but do not pin the
   versions the rest get. A bad package is stopped only by hand, held on every unit (`sudo apt-mark hold <package>`)
-  or with updates paused ([operations](operations.md#updates)).
+  or with updates paused ([operations](operations.md#updates)); under the read-only root either lasts only until the
+  next reboot, so turn it off and reboot before holding.

@@ -267,6 +267,16 @@ out=$(apt doctor); check "doctor: when updates last ran" \
 out=$(TVLINK_MOUNTS=$t/mounts apt doctor); check "... the read-only root named as the cause" \
   says 'not reaching this unit (the read-only root is on'
 touch "$t/stamp" && out=$(apt doctor); check "... a recent run: no warning" says '^Updates: last run today$'
+# Packages held by hand (apt-mark hold, to stop a bad upgrade): listed, so a hold can be checked once the read-only
+# root is off; while it is on, a hold made since goes at the next reboot. Stand-in apt-mark: the holds in $t/held.
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh\n[ "$1" = showhold ] && cat "%s/held" 2>/dev/null\nexit 0\n' "$t" >"$t/abin/apt-mark"
+chmod 755 "$t/abin/apt-mark"
+out=$(apt doctor); check "doctor: no package held, no held line" no says '^Held back'
+printf 'chromium\ncage\n' >"$t/held"
+out=$(apt doctor); check "... held packages listed" says '^Held back: chromium cage$'
+out=$(TVLINK_MOUNTS=$t/mounts apt doctor); check "... under the read-only root, a new hold said to go at the reboot" \
+  says '^Held back: chromium cage (one held since the read-only root went on goes at the next reboot)$'
 # A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
 python3 -c 'import sys
 k = lambda b: b"\x99" + len(b).to_bytes(2, "big") + b

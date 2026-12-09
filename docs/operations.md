@@ -19,7 +19,7 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink override on\|off [4h\|until 07:00]`, `sudo tvlink override clear` | Force the TV on or off for a while, over the power mode; `sudo tvlink override` shows it ([overrides](configuration.md#overrides)) |
 | `sudo tvlink ir learn on\|off`, `sudo tvlink ir test on\|off` | Record a power code from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
-| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install and updates |
+| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install, updates and held packages |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page (on a splash that waits, tries the board now) |
@@ -70,7 +70,10 @@ cage and the rest, not only security fixes), and on units with a tunnel, cloudfl
   ```
 
   Or pause a unit's upgrades altogether with `sudo systemctl disable --now apt-daily-upgrade.timer` (`enable --now` to
-  resume); `tvlink doctor` warns once they have not run for 14 days.
+  resume); `tvlink doctor` warns once they have not run for 14 days, and lists the held packages.
+  Under the read-only root ([below](#read-only-root-optional)) a hold or a paused timer made while it is on lasts only
+  until the next reboot, so it is gone once the reboot that turns it off for a night of updates is done: turn it off
+  and reboot first, then hold the package (or pause the timer) and check `tvlink doctor`, then let the updates run.
 - **Not the bootloader.** `rpi-eeprom` is left out, so a bootloader is never flashed at the nightly reboot; update it
   by hand when a release note asks: `sudo apt install rpi-eeprom && sudo rpi-eeprom-update -a`, then reboot.
 - **cloudflared only from Cloudflare.** Its repo is pinned to that one package
@@ -220,7 +223,7 @@ would put it back in claim mode, its code on the TV. While it is on:
 
 | Kept | Gone at the next reboot | Refused or paused |
 | --- | --- | --- |
-| tvlink.conf and the boot partition's files; everything on the root partition from before it was turned on | Overrides, learned IR codes, a console password or API tokens made while on, API tokens revoked and console resets made while on (the old ones work again), the hourly last good screen, the Raspberry Pi Connect sign-in, network changes made outside tvlink.conf | `tvlink update` and install.sh (turn it off, reboot, update, turn it on, reboot); `TUNNEL_TOKEN` changes; `tvlink edid capture` and `clear` (the files would not match `cmdline.txt` after a reboot); content sync (the set from before plays); nightly security updates (the reboot would undo them, and they would fill RAM first) |
+| tvlink.conf and the boot partition's files; everything on the root partition from before it was turned on | Overrides, learned IR codes, a console password or API tokens made while on, API tokens revoked and console resets made while on (the old ones work again), the hourly last good screen, the Raspberry Pi Connect sign-in, network changes made outside tvlink.conf, package holds (`apt-mark hold`) and a paused update timer made while on | `tvlink update` and install.sh (turn it off, reboot, update, turn it on, reboot); `TUNNEL_TOKEN` changes; `tvlink edid capture` and `clear` (the files would not match `cmdline.txt` after a reboot); content sync (the set from before plays); nightly security updates (the reboot would undo them, and they would fill RAM first) |
 
 `tvlink doctor` and the console's Status page show it, and after 14 days without updates say so; `tvlink override`,
 `tvlink ir learn`, `tvlink console reset` and the console's claim and API Tokens pages say when what they keep (or
