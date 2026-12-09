@@ -111,7 +111,8 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.) Under the hold
 # list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
 # Written whole, as tvlink stage does: beside it ($apt_new, above), flushed, renamed over it. One cut short by a power
-# cut would stop every apt command, this script's apt-get update included, before it got here.
+# cut would stop every apt command, this script's apt-get update included, before it got here. Also
+# removes 52tvlink.tmp, which an older tvlink stage could leave behind and apt names in every run's output.
 (umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
 {
   flock 6
@@ -127,7 +128,7 @@ EOF
   } >"$apt_new"
   sync "$apt_new"
   mv -f "$apt_new" "$apt_conf"
-  rm -f /etc/apt/apt.conf.d/53tvlink-stage
+  rm -f /etc/apt/apt.conf.d/53tvlink-stage "$apt_conf.tmp"
 } 6>>/run/tvlink-apt.lock
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not

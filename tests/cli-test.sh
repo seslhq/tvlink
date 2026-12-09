@@ -194,12 +194,19 @@ out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't
 
 echo "== Apt: staged updates, update age, Cloudflare's source"
 # Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow). Its
-# sync takes 3 s once with $t/sync.slow: stage's first write, under its lock.
+# sync notes what it flushes, takes 3 s once with $t/sync.slow (stage's first write, under its lock), and fails on a
+# path holding the text in $t/sync.fail (a disk full, say).
 mkdir -p "$t/abin" "$t/apt"
 # shellcheck disable=SC2016 # the stub's own $
 printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
   "$t" "$t" "$t" >"$t/abin/apt-get"
-printf '#!/bin/sh\n[ ! -e "%s/sync.slow" ] || { rm "%s/sync.slow" && sleep 3; }\n' "$t" "$t" >"$t/abin/sync"
+cat >"$t/abin/sync" <<EOF
+#!/bin/sh
+echo "\$*" >>"$t/sync.args"
+[ ! -e "$t/sync.slow" ] || { rm "$t/sync.slow" && sleep 3; }
+f=\$(cat "$t/sync.fail" 2>/dev/null) && case "\$*" in *"\$f"*) exit 1 ;; esac
+exit 0
+EOF
 chmod 755 "$t/abin/apt-get" "$t/abin/sync"
 # A unit install.sh set up with UPDATE_DAY: its upgrade run's drop-in runs tvlink stage (staged, as install.sh writes
 # it; canary: without stage), and its own conf
@@ -225,6 +232,15 @@ check "install.sh: apt's new settings named as apt skips them silently" grep -qE
 # shellcheck disable=SC2016 # install.sh's own text
 check "... removed when the install fails" \
   grep -qE '^  rm -f .*"\$apt_new".*"\$\{drop_ins\[@\]/%/\.tvlink-new\}"' install.sh
+# tvlink (stage, Cloudflare's source and pin) the same, checked as it writes them below
+check "tvlink: apt's new files named as install.sh names them" \
+  test "$(sed -n 's/^APT_NEW=//p' tvlink)" = "$apt_new"
+# What tvlink wrote beside the files in apt's directories (not the keyrings one, which apt does not read): this one,
+# and each one under install.sh's name
+beside() { # file written
+  grep -qxF -- "$1" "$t/sync.args" &&
+    ! grep -v '^-f ' "$t/sync.args" | grep "^$t/apt/" | grep -v "^$t/apt/keyrings/" | grep -vqF -- "$apt_new"
+}
 if command -v apt-config >/dev/null && [ -n "$apt_new" ]; then
   mkdir -p "$t/parts" && echo 'Tvlink::Test "1";' >"$t/parts/52tvlink"
   cp "$t/parts/52tvlink" "$t/parts/52tvlink$apt_new"
@@ -239,7 +255,9 @@ printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm6
   'Inst libstdc++6:arm64 [14.2] (14.3 Debian:13.1/stable [arm64])' \
   'Inst linux-image-new (1:6.12 Raspberry Pi Foundation:stable [arm64])' \
   'Conf chromium (1:141 Raspberry Pi Foundation:stable [arm64])' >"$t/offer"
+: >"$t/sync.args"
 out=$(apt stage); check "stage: a new upgrade waits" held chromium
+check "... the list written beside it as apt skips silently" beside "$hold$apt_new"
 check "... a package new to the unit too" held linux-image-new
 check "... its name as a regex, escaped, without the architecture" held 'libstdc\+\+6'
 check "... simulated, without apt's lock" grep -q -- '-s -o Debug::NoLocking=1 dist-upgrade' "$t/apt.args"
@@ -274,7 +292,17 @@ canary && out=$(apt stage); check "stage on a canary (install.sh's drop-in witho
   test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
 check "... what it saw forgotten" no test -e "$t/seen"
 check "... and said" says 'a canary (UPDATE_DAY blank): nothing waits'
+check "... written beside it as apt skips silently" beside "$hold$apt_new"
 staged && echo UPDATE_DAY=Wed >"$t/apt.conf" && mv "$t/hold.was" "$hold" && mv "$t/seen.was" "$t/seen"
+# A write that fails (a disk full) leaves the list as it was, and nothing beside it, on a staged unit and a canary
+cp "$hold" "$t/hold.was" && cp "$t/seen" "$t/seen.was" && echo "$hold" >"$t/sync.fail"
+for kind in staged canary; do
+  "$kind" && out=$(apt stage); check "stage, $kind, a write that fails: says so" says "^Can't write $hold$"
+  check "... the list as it was" cmp -s "$hold" "$t/hold.was"
+  check "... nothing left beside it" test "$(ls -A "${hold%/*}")" = 52tvlink
+  cp "$t/seen.was" "$t/seen"
+done
+staged && rm "$t/sync.fail" "$t/hold.was" "$t/seen.was"
 python3 -c 'import os, sys, time; open(sys.argv[1], "w").close(); t = time.time() - 20 * 86400; os.utime(sys.argv[1],
   (t, t))' "$t/stamp"
 out=$(apt doctor); check "doctor: when updates last ran, and what waits" \
@@ -315,7 +343,9 @@ u = lambda s: b"\xb4" + bytes([len(s)]) + s
 open(sys.argv[1], "wb").write(k(b"\x04key one") + u(b"one") + k(b"\x04key two") + u(b"two"))' "$t/cf.gpg"
 fp=$(python3 -c 'import hashlib, sys; print(hashlib.sha1(open(sys.argv[1], "rb").read()[:11]).hexdigest())' "$t/cf.gpg")
 key=$t/apt/keyrings/tvlink-cloudflare.gpg
-: >"$t/apt.args"
+: >"$t/apt.args" && : >"$t/sync.args"
+mkdir -p "$t/apt/sources.list.d" "$t/apt/preferences.d"
+touch "$t/apt/sources.list.d/cloudflared.list.tmp" "$t/apt/preferences.d/tvlink-cloudflared.tmp"
 out=$(TL_FILE=$t/cf.gpg TVLINK_CF_KEYS=$fp apt tunnel repo)
 check "tunnel repo: only the pinned key kept" cmp -s "$key" <(head -c 16 "$t/cf.gpg")
 check "... the source signed by it" grep -qxF "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" \
@@ -324,6 +354,15 @@ check "... the repo pinned to cloudflared" test "$(grep -c Pin-Priority "$t/apt/
 $(grep -A2 'Package: \*' "$t/apt/preferences.d/tvlink-cloudflared" | tail -1)" = '2 Pin-Priority: -1'
 check "... its lists alone, the others kept" grep -q "SourceList=$t/apt/sources.list.d/cloudflared.list -o \
 Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 update" "$t/apt.args"
+check "... the source and pin written beside them as apt skips silently" \
+  beside "$t/apt/sources.list.d/cloudflared.list$apt_new"
+check "... none left where an older tvlink wrote them" \
+  no test -e "$t/apt/sources.list.d/cloudflared.list.tmp" -o -e "$t/apt/preferences.d/tvlink-cloudflared.tmp"
+echo "$t/apt/sources.list.d/" >"$t/sync.fail"
+out=$(TL_FILE=$t/cf.gpg TVLINK_CF_KEYS=$fp apt tunnel repo)
+check "... a write that fails: says so" says "^Can't write Cloudflare's apt source$"
+check "... nothing left beside them" test -z "$(find "$t/apt/sources.list.d" "$t/apt/preferences.d" -name "*$apt_new")"
+rm "$t/sync.fail"
 python3 -c 'import base64, sys
 d = open(sys.argv[1], "rb").read()
 b = lambda x: b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n%s\n=AAAA\n-----END PGP PUBLIC KEY BLOCK-----\n" % (
