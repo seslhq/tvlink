@@ -68,8 +68,9 @@ the console's arguments), the read-only root's state from the next boot, the bad
 broken, a 5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min, the
 splash's back-off after that, a command to a browser that has gone an error; the agent's own loop with a stand-in
 browser and clock: crashes a minute apart recovered three times and the browser restarted at the fourth, a page frozen
-for two checks but not one, an error page recovered and a 404 badged (and told to the console; `{}` once the splash
-shows), no checks while dark, a new `BOARD_URL` that fails kept
+for two checks but not one, the splash's local page in its own renderer recovered when it crashes or freezes for
+two checks (one gone dropped, a board's frames left alone), an error page recovered and a 404 badged (and told to
+the console; `{}` once the splash shows), no checks while dark, a new `BOARD_URL` that fails kept
 out, logged once and tried a minute later, then swapped in with the old tab closed, a new one ending the splash's wait
 and the streak at once and a reload the wait, and requests, one failing without stopping the rest) and the dark-screen
 check, and the console's password hashing, sessions (anonymous ones never
