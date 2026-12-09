@@ -11,3 +11,19 @@ ConditionPathExists=|/var/lib/tvlink/last.jpg
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/tvlink lastgood
+# Root, to read as the kiosk (runuser) and keep the copy root's, in a sandbox: it writes only /var/lib/tvlink.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/tvlink
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

@@ -27,6 +27,16 @@ RuntimeDirectoryMode=0750
 # plant nothing that runs later. Mesa's shader cache is capped, so /run (10% of RAM) can't fill.
 Environment=HOME=/run/tvlink MESA_SHADER_CACHE_MAX_SIZE=16M
 ExecStart=/usr/local/bin/tvlink kiosk
+# Nothing in the session gains privileges: a browser escape can't use a setuid program (sudo, su, mount) for root.
+# Chromium's sandbox uses user namespaces, so no RestrictNamespaces; cage needs the GPU and input (no PrivateDevices,
+# DeviceAllow or ProtectClock), the Wayland socket is in /run/user (no ProtectHome or ProtectSystem=strict), and V8
+# writes code (no MemoryDenyWriteExecute).
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
 Restart=always
 RestartSec=5
 

@@ -32,6 +32,7 @@ SYNC=/var/lib/tvlink/content # synced content (CONTENT_URL): current links to th
 SYNC_STATE=/run/tvlink-content/state.json # the last sync's result, from tvlink-content
 LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy of the kiosk's
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
+NET_RUN=${TVLINK_RUN:-/run} # tvlink net: Wi-Fi profiles in RAM and what it loaded (the CLI test widens it)
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
 LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
@@ -545,13 +546,13 @@ ir() {
 # Wi-Fi networks from the conf as NetworkManager profiles in RAM only (save no), rebuilt at boot and on tvlink set,
 # so the conf stays the one place they live, also under the read-only overlay. Imager's own profile stays a fallback.
 net() {
-  local n ssid psk seen f key ini
+  local n ssid psk seen f key ini loaded=0
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink net"
   [ -z "$WIFI_COUNTRY" ] || iw reg set "$WIFI_COUNTRY" || echo "Can't set the Wi-Fi country to $WIFI_COUNTRY" >&2
   # A unit imaged for Ethernet has the radio off until a country is set: NetworkManager turns it on and keeps it on.
   [ -z "$WIFI1_SSID$WIFI2_SSID" ] || nmcli radio wifi on || echo "Can't turn Wi-Fi on" >&2
   for n in 1 2; do
-    ssid=WIFI${n}_SSID psk=WIFI${n}_PSK seen=/run/tvlink-wifi$n
+    ssid=WIFI${n}_SSID psk=WIFI${n}_PSK seen=$NET_RUN/tvlink-wifi$n
     # Unchanged since the last run this boot: leave it alone, so the link (and a remote session on it) stays up. Both
     # sides go through $(...), which drops the trailing newline an open network (blank PSK) leaves.
     [ "$(cat "$seen" 2>/dev/null)" != "$(printf %s "${!ssid:+${!ssid}$'\n'${!psk}}")" ] || continue
@@ -561,7 +562,7 @@ net() {
     # As nmcli's save no would make it, but written here and loaded, so the password is never on a command line: a
     # keyfile in NetworkManager's folder for profiles in RAM (root only); the SSID as bytes, the password as a keyfile
     # string (\\ and \s). hidden: also joins networks that do not broadcast their name.
-    f=/run/NetworkManager/system-connections/tvlink-wifi$n.nmconnection key=${!psk//\\/\\\\}
+    f=$NET_RUN/NetworkManager/system-connections/tvlink-wifi$n.nmconnection key=${!psk//\\/\\\\}
     printf -v ini '[connection]\nid=tvlink-wifi%s\ntype=wifi\ninterface-name=wlan0\nautoconnect-priority=%s\n\n' \
       "$n" $((30 - 10 * n))
     ini+="[wifi]"$'\n'"hidden=true"$'\n'"ssid=$(printf %s "${!ssid}" | od -An -v -tu1 | xargs printf '%s;')"$'\n\n'
@@ -570,11 +571,15 @@ net() {
     if (umask 077 && printf %s "$ini" >"$f") && nmcli connection load "$f" >/dev/null; then
       (umask 077 && printf '%s\n%s' "${!ssid}" "${!psk}" >"$seen")
       echo "Wi-Fi $n: ${!ssid}"
+      loaded=1
     else
       rm -f "$f"
       echo "Wi-Fi $n: can't add ${!ssid}" >&2
     fi
   done
+  # A profile just loaded: wait up to 15 s (the unit allows 20) for a connection, so network-online, ordered after
+  # this, means a link also where these are the only networks. Any connection will do; none is forced up.
+  [ "$loaded" = 0 ] || nm-online -q -t 15 || echo "No network yet: NetworkManager keeps trying" >&2
 }
 
 # The HDMI hotplug and EDID arguments of a kernel command line, sorted.

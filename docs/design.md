@@ -25,7 +25,7 @@ infrared discrete codes nor the HDMI signal.
 | `splash.html` | Chromium | Shows what the loop reports, plays local content, and hands over to the page once it answers |
 | `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge, recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
 | `tvlink-power` (`tvlink-power.service`) | root | The only process that turns the TV on and off by itself (CEC, IR or the HDMI signal), and the only user of the motion sensor: power modes, overrides, clock trust, power-cut handling |
-| `tvlink net` (`tvlink-net.service`) | root | Turns the Wi-Fi keys into NetworkManager profiles held in RAM |
+| `tvlink net` (`tvlink-net.service`) | root | Turns the Wi-Fi keys into NetworkManager profiles held in RAM, before `network-online.target`, and waits up to 15 s for a connection after loading one |
 | `tvlink-console` (`tvlink-console.service`) | tvlink-console | The console: web pages and JSON API on port 80 ([console](console.md)); root only through sudo for a fixed list of `tvlink` commands |
 | `tvlink-hotspot` (`tvlink-hotspot.service`) | root | Optional: a NetworkManager hotspot on `wlan0` after `HOTSPOT_MIN` minutes with no network |
 | `tvlink-tunnel.service` | a throwaway user | Optional: cloudflared, a Cloudflare Tunnel to the console ([Cloudflare](cloudflare.md)) |
@@ -244,8 +244,10 @@ of the kiosk's group, and no other local account can.
   the polkit rule, Chromium's policy or the HDMI signal word unreadable; private files set their own mode (the status
   loop runs with `umask 027`, and the agent writes screenshots 0640).
 - **Port 80, not 8080.** People type a unit's name, and a tunnel maps a hostname to it either way. The console binds
-  port 80 as an unprivileged user through `AmbientCapabilities=CAP_NET_BIND_SERVICE`; nothing else tvlink runs
-  listens beyond the agent's content server, on loopback only. Plain HTTP on the LAN; HTTPS is the tunnel's job.
+  port 80 as an unprivileged user through `AmbientCapabilities=CAP_NET_BIND_SERVICE`. It is the only port open to
+  the network, beside the setup hotspot's DHCP and DNS while that is up; the agent's content server and cloudflared's
+  metrics (`127.0.0.1:20241`, with a tunnel) listen on loopback only. Plain HTTP on the LAN; HTTPS is the tunnel's
+  job.
 - **Privilege model.** The console runs as `tvlink-console` in a systemd sandbox (read-only system, private `/tmp`, no
   home directories, other users' processes hidden), in the kiosk's group to read `status.js` and screenshots. Root is
   reachable only through `/etc/sudoers.d/tvlink-console`: an exact list of `/usr/local/bin/tvlink` subcommands, with
@@ -253,15 +255,22 @@ of the kiosk's group, and no other local account can.
   themselves. `update` takes only a commit through this repo's archive URL, but GitHub serves fork commits there too,
   and it runs their install.sh as root: console access, or a console bug that can call `sudo tvlink update`, is root on
   the unit. The sudo list narrows the other commands, not that one. sudo is setuid, so the unit can't use
-  `NoNewPrivileges` or the settings that imply it. A process started by sudo inherits the sandbox, so `tvlink` reruns
-  itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo starts it for the console: its
-  commands then run as from a root shell. sudo does not log these commands. Secrets stay off command lines, which any
-  local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager each Wi-Fi
-  profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a root-only file.
-  Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human output; the
-  settings form is built from `tvlink keys --json`, so a new key shows up by itself. tvlink-power, tvlink-net and
-  tvlink-hotspot run as root with no sandbox by design: cec-ctl, ir-ctl, nmcli and the kiosk's Wayland socket
-  (`/run/user`) need it. `tvlink` has no `set -e`: its loops outlive a failed command.
+  `NoNewPrivileges`, nor a `SystemCallFilter` that blocks `capset` or `prctl`; since systemd 254 the kernel, namespace
+  and address family settings no longer imply it, so the console has them (install.sh turns them off on an older
+  systemd, which `--force` can reach, where sudo would refuse). A process started by sudo inherits the sandbox, so
+  `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given) when sudo starts it for
+  the console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay off command
+  lines, which any local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager
+  each Wi-Fi profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a
+  root-only file. Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human
+  output; the settings form is built from `tvlink keys --json`, so a new key shows up by itself. tvlink-power,
+  tvlink-net, tvlink-hotspot and tvlink-lastgood run as root (CEC, IR and GPIO devices, NetworkManager, `runuser` to the
+  kiosk) but sandboxed: no new privileges, the system read-only but for the folders each writes (`/run`, the boot
+  partition for the planned reboot marker, `/var/lib/tvlink`), no home directories, kernel settings, namespaces or IP
+  sockets; all but tvlink-power without devices. The kiosk has no new privileges either, so a browser escape can't use a
+  setuid program; it keeps its devices, namespaces (Chromium's sandbox) and `/run/user` (the Wayland socket).
+  cloudflared, tvlink-content and the fleet console run without capabilities, to the usual service system calls.
+  `tvlink` has no `set -e`: its loops outlive a failed command.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and
@@ -305,3 +314,5 @@ of the kiosk's group, and no other local account can.
 | unattended-upgrades applies only Debian origins by default | install.sh adds `origin=Raspberry Pi Foundation` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |
 | Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh makes sure |
+| Before systemd 254, kernel and namespace settings give a `User=` service no new privileges, so sudo refuses | install.sh turns them off for the console there |
+| `NetworkManager-wait-online` waits for NetworkManager's start, not for profiles loaded after it | `tvlink net` loads first and waits up to 15 s for a connection |

@@ -14,6 +14,21 @@ ExecStopPost=/bin/sh -c 'nmcli connection delete tvlink-hotspot >/dev/null 2>&1;
 # The name, password and address, for the splash, the badge and the console; gone when it stops.
 RuntimeDirectory=tvlink-hotspot
 RuntimeDirectoryMode=0755
+# Root for NetworkManager, ip and iw, in a sandbox: it writes only its runtime dir.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 Restart=on-failure
 RestartSec=30
 
