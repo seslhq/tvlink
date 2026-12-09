@@ -12,7 +12,8 @@ Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium wit
 - recovers a crashed or frozen tab, a Chromium error page or a 5xx page by going back to the splash, which hands over
   again once the board answers; at most once a minute. After 3 recoveries in 10 min Chromium restarts (cage and the
   agent stay). From the 5th in a row the splash waits before it hands over again: 1 min, then twice as long each
-  time, up to 30 min, until the page has stayed up for 10 min.
+  time, up to 30 min, until the page has stayed up for 10 min or BOARD_URL changes. A new link or a reload request
+  ends a wait at once.
 After start and every 30 s it runs `tvlink mode`, which sets the HDMI mode again if the TV came back at its own
 (hotplug in standby), and turns the outputs off or on as root last asked (POWER_METHOD=signal). It also takes
 requests from the tvlink CLI in /run/tvlink/request-*, a file each, oldest first: identify (name and IP big on screen
@@ -375,6 +376,11 @@ def held(splash, wait):
     return f"{splash}{'&' if '?' in splash else '?'}wait={wait}" if wait else splash
 
 
+def waiting(href):
+    """Whether the page shown is the splash told to wait before it hands over."""
+    return href.startswith(SPLASH) and "wait=" in href.partition("?")[2]
+
+
 LOADED = "[document.readyState, location.href, performance.getEntriesByType('navigation')[0]?.responseStatus || 0]"
 
 
@@ -513,7 +519,9 @@ def main(argv):
         print(f"Can't read the settings ({e}): using the defaults", flush=True)
         conf = {}
     splash = f"{SPLASH}?content={serve()}"  # the splash, with where its local pages come from
-    memo = {"recoveries": [], "streak": 0}  # recoveries, and how many in a row: kept across Chromium restarts
+    # Recoveries, how many in a row and the BOARD_URL they were for (from the first status): kept across Chromium
+    # restarts
+    memo = {"recoveries": [], "streak": 0}
     # A new Chromium, same agent and cage: BROWSER_RESTART, or a page that keeps failing (the splash then may wait)
     while (rc := run([held(splash, backoff(memo["streak"])) if a == SPLASH else a for a in argv], conf, splash,
                      memo)) == "restart":
@@ -561,7 +569,9 @@ def run(argv, conf, splash=SPLASH, memo=None):
         status, written = read_status()
         request = take_request()
         try:
-            if request == "reload":
+            if request == "reload" and waiting(href):  # the splash holding back: try the board now, not wait again
+                browser.send("Page.navigate", {"url": splash}, session)
+            elif request == "reload":
                 browser.send("Page.reload", {"ignoreCache": True}, session)
             elif request == "screenshot":
                 shot = browser.send("Page.captureScreenshot", {"format": "jpeg", "quality": 70}, session)
@@ -582,6 +592,15 @@ def run(argv, conf, splash=SPLASH, memo=None):
         if dark():  # the outputs are off on purpose: a page that does not answer then is no fault
             next_health, misses = now + HEALTH, 0
         want = status.get("url")
+        if "url" in status and memo.setdefault("url", want) != want:  # a new BOARD_URL: the streak was the old one's
+            memo["url"], memo["streak"], good_since = want, 0, None
+            if want and waiting(href):  # the splash holding back for the old link: it hands over to this one now
+                print("Page switch: the splash hands over to the new page", flush=True)
+                try:
+                    browser.send("Page.navigate", {"url": splash}, session)
+                except (queue.Empty, RuntimeError):
+                    pass
+                next_health, href, page_status = now + 5, "", 0
         if want != wanted:
             if wanted and board and want == board:  # set back to the page on screen before it was swapped
                 print("Page switch: back to the page on screen", flush=True)
@@ -747,7 +766,7 @@ def test_run():
         sc.update({"events": [], "end": 300, "page": lambda now: (board, 200), "status": lambda now: board},
                   **scenario)
         clock[0] = 0.0
-        memo, out = {"recoveries": [], "streak": 0}, io.StringIO()
+        memo, out = sc.get("memo", {"recoveries": [], "streak": 0}), io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = run(["chromium"], {}, SPLASH, memo)
         b = made.pop()
@@ -763,7 +782,8 @@ def test_run():
         crash = lambda t: (t, {"method": "Inspector.targetCrashed", "sessionId": "s1"})
         rc, b, out, memo, navs = drive(events=[crash(t) for t in (10, 71, 132, 193)])
         assert rc == "restart" and b.stopped and navs == [10, 71, 132], (rc, navs)
-        assert memo == {"recoveries": [], "streak": 4} and out.count("Recovering the page (crashed)") == 3, out
+        assert memo == {"recoveries": [], "streak": 4, "url": board}, memo
+        assert out.count("Recovering the page (crashed)") == 3, out
         # Frozen: two health checks in a row with no answer, not one
         rc, b, out, _, navs = drive(page=lambda now: None if 40 <= now < 100 else (board, 200), end=200)
         assert rc == 1 and navs == [90] and "(frozen)" in out and not b.stopped, (navs, out)
@@ -790,6 +810,25 @@ def test_run():
         assert {(170, "Target.activateTarget", "t2", None), (170, "Target.closeTarget", "t1", None)} <= set(b.sent)
         health = [(t, s) for t, m, _, s in b.sent if m == "Runtime.evaluate"]
         assert all(s == ("s2" if t > 170 else "s1") for t, s in health) and health[-1][1] == "s2", health
+        # The splash holding back after a link kept failing: a new BOARD_URL ends the wait and the streak at once, and
+        # a reload request tries the board now; the same link, or a plain reload of the board, leaves it alone
+        wait, nav = held(SPLASH, backoff(7)), lambda t, url: (t, {"method": "Page.frameNavigated", "sessionId": "s1",
+                                                                 "params": {"frame": {"url": url}}})
+        on_splash = lambda now: (wait, 0) if now < 52 else (other, 200)
+        _, b, out, memo, navs = drive(memo={"recoveries": [], "streak": 7, "url": board},
+                                      events=[nav(1, wait), nav(51, SPLASH), nav(52, other)],
+                                      status=lambda now: other if now >= 50 else board, page=on_splash, end=120)
+        assert navs == [50] and memo == {"recoveries": [], "streak": 0, "url": other}, (navs, memo)
+        assert not any(m == "load" for _, m, _, _ in b.sent) and "Page switch failed" not in out, out
+        assert out.count("Page switch: the splash hands over to the new page") == 1, out
+        _, b, out, memo, navs = drive(memo={"recoveries": [], "streak": 7, "url": board}, events=[nav(1, wait)],
+                                      page=lambda now: (wait, 0), end=120)
+        assert navs == [] and memo["streak"] == 7 and "Page switch" not in out, (navs, out)
+        _, b, out, _, navs = drive(memo={"recoveries": [], "streak": 7, "url": board}, events=[nav(1, wait)],
+                                   page=lambda now: (wait, 0), requests={5: "reload"}, end=20)
+        assert navs == [5] and not any(m == "Page.reload" for _, m, _, _ in b.sent), b.sent
+        _, b, _, _, navs = drive(memo={"recoveries": [], "streak": 7, "url": board}, requests={5: "reload"}, end=20)
+        assert navs == [] and (5, "Page.reload", None, "s1") in b.sent, b.sent
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
@@ -857,6 +896,9 @@ def test():
     assert backoff(10 ** 6) == 1800
     assert held(SPLASH, 0) == SPLASH and held(SPLASH, 60) == SPLASH + "?wait=60"
     assert held(SPLASH + "?content=http://127.0.0.1:8000", 120) == SPLASH + "?content=http://127.0.0.1:8000&wait=120"
+    assert waiting(held(SPLASH + "?content=http://127.0.0.1:8000", 60)) and waiting(SPLASH + "?wait=60")
+    assert not waiting(SPLASH) and not waiting(SPLASH + "?content=http://127.0.0.1:8000")
+    assert not waiting("https://board.example/?wait=60") and not waiting("")
     # A browser that has gone: RuntimeError at once, as every caller expects, never BrokenPipeError
     gone = Browser(["true"])
     gone.proc.wait()

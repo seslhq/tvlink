@@ -22,7 +22,7 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install and updates |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
-| `sudo tvlink reload` | Reloads the page |
+| `sudo tvlink reload` | Reloads the page (on a splash that waits, tries the board now) |
 | `sudo tvlink update URL SHA256` | Installs a commit of `main` by its archive URL or the commit alone (below) |
 | `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it, unlike `sudo reboot`); refused while an install runs |
 | `sudo tvlink console claim`, `sudo tvlink console reset [--tokens]` | The console's claim code (a new one once it has expired, after an hour); back to claim mode after a lost password (`--tokens`: revoke every API token too) |
@@ -167,7 +167,8 @@ branch of it.
   goes back to the splash instead.
 - `Can't Show the Board` on the splash: the probe says the page answers but Chromium keeps failing to show it (eg a
   certificate only the system trusts, or a server whose HEAD works and GET fails); the kiosk log has `Recovering the
-  page`. It tries again at the time shown, waiting longer each time up to 30 min.
+  page`. It tries again at the time shown, waiting longer each time up to 30 min. `sudo tvlink reload` tries now, and
+  a new `BOARD_URL` ends the wait: the splash hands over to it as soon as it answers.
 - Black screen: the HDMI cable in HDMI0, the TV input, and `systemctl status tvlink`.
 - Undervoltage or heat: `vcgencmd get_throttled` should say `throttled=0x0`.
 - 4K output on a 4K TV: the TV refused `RESOLUTION`; check `journalctl -t tvlink -b | grep "Can't set"`.
