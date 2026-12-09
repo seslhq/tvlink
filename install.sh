@@ -183,13 +183,18 @@ printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\n
 # With UPDATE_DAY, tvlink stage notes the upgrades on offer after each list update, and holds the new ones back before
 # each upgrade run; a failure there leaves the last hold list. tvlink stage tells a canary by this drop-in (without the
 # stage line), not by the conf: written before the canary step below takes the hold list's lock, so a stage that waited
-# for it sees the unit is a canary and writes no list back.
+# for it sees the unit is a canary and writes no list back. Each written whole, beside it (a name systemd skips),
+# flushed and renamed over it: a stage reading it at any hour, or the unit after a power cut, finds the old one or the
+# new one, never one cut short without its stage line (which stage would read as a canary's, and clear the list).
 for u in apt-daily:ExecStartPost apt-daily-upgrade:ExecStartPre; do
-  mkdir -p "/etc/systemd/system/${u%:*}.service.d"
+  f=/etc/systemd/system/${u%:*}.service.d/tvlink.conf
+  mkdir -p "${f%/*}"
   {
     printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'"
     [ -z "$UPDATE_DAY" ] || echo "${u#*:}=-/usr/local/bin/tvlink stage"
-  } >"/etc/systemd/system/${u%:*}.service.d/tvlink.conf"
+  } >"$f.tvlink-new"
+  sync "$f.tvlink-new"
+  mv -f "$f.tvlink-new" "$f"
 done
 if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits
   {

@@ -243,6 +243,12 @@ for conf in "$t/apt.conf.missing" "$t/apt.conf"; do
   check "... what it saw kept" cmp -s "$t/seen" "$t/seen.was"
 done
 rm "$unit" && out=$(apt stage); check "... no drop-in at all: still holds" cmp -s "$hold" "$t/hold.was"
+# A drop-in cut short (empty after a power cut, or its header alone) is not a canary's: the list and the days kept
+for cut in '' '[Service]\n'; do
+  printf '%b' "$cut" >"$unit" && out=$(apt stage)
+  check "... a drop-in cut short ($(wc -c <"$unit") bytes): still holds" cmp -s "$hold" "$t/hold.was"
+  check "... what it saw kept" cmp -s "$t/seen" "$t/seen.was"
+done
 canary && out=$(apt stage); check "stage on a canary (install.sh's drop-in without it): its hold list cleared" \
   test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
 check "... what it saw forgotten" no test -e "$t/seen"
