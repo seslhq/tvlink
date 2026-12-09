@@ -350,9 +350,13 @@ step in install.sh, the "waiting for staging" count in `tvlink doctor`, and thei
 drop-ins written whole (beside them under a name apt or systemd skips, flushed, renamed; removed by install.sh's exit
 on failure), the rpi-eeprom blacklist (17-05), the Cloudflare key fingerprint and repo pin (17-02, 17-04), the update
 age in `tvlink doctor` (17-03) and the shared install lock. A unit that ran a build with the gate is cleaned up by the
-next install.sh: it writes apt's drop-ins without `tvlink stage`, waits for the old lock if one is there (a stage of
-that build taking it later finds the drop-ins as a canary's and writes no list back), writes `52tvlink` without the
-block, and removes `53tvlink-stage` (and a `.tmp` of it), `52tvlink.tmp`, `52tvlink.tvlink-new`,
-`52tvlink.dpkg-tvstage`, `apt-seen` and the lock. tests/cli-test.sh checks install.sh's apt settings hold back nothing
-but rpi-eeprom (read with apt-config) and that its drop-ins carry the read-only root's condition alone;
-tests/vm-test.sh checks the same after a real install, and that nothing of the gate is left.
+next install.sh: it writes apt's drop-ins without `tvlink stage`, waits for the old lock if one is there, writes
+`52tvlink` without the block, and removes `53tvlink-stage` (and a `.tmp` of it), `52tvlink.tmp`, `52tvlink.tvlink-new`,
+`52tvlink.dpkg-tvstage`, `apt-seen` and the lock. A stage of the old build can still run after that (the old tvlink and
+units stay in place until later in the install), and builds before a06a390 decided canary status from `UPDATE_DAY`
+alone, so would write a list back. So install.sh does all of this again after the new tvlink is in place and
+`systemctl daemon-reload` has run, once no old `tvlink stage` process is left (waited for, 5 min at most): any stage
+from then on runs the new tvlink, which has none. tests/cli-test.sh checks install.sh's apt settings hold back nothing
+but rpi-eeprom (read with apt-config), that its drop-ins carry the read-only root's condition alone, and that the
+settings are written again in that order; tests/vm-test.sh checks the same after a real install, and that nothing of
+the gate is left.
