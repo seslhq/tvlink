@@ -63,7 +63,8 @@ console's arguments), the read-only root's state from the next boot, the badge, 
 5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min, the splash's
 back-off after that, a command to a browser that has gone an error; the agent's own loop with a stand-in browser and
 clock: crashes a minute apart recovered three times and the browser restarted at the fourth, a page frozen for two
-checks but not one, an error page recovered and a 404 badged, no checks while dark, a new `BOARD_URL` that fails kept
+checks but not one, an error page recovered and a 404 badged (and told to the console; `{}` once the splash shows), no
+checks while dark, a new `BOARD_URL` that fails kept
 out, logged once and tried a minute later, then swapped in with the old tab closed, and requests, one failing without
 stopping the rest) and the dark-screen check, and the console's password hashing, sessions (anonymous ones never
 stored), CSRF tokens (non-ASCII ones too), the login rate limit (bounded; the visitor's address only from cloudflared's
@@ -71,7 +72,8 @@ socket, by both ends in the kernel's table; over HTTP, parallel guesses get no f
 refuse a new browser but not a known one), the claim code's expiry, `Host` and `Origin` checks, the password again for a
 new API token, a negative Content-Length refused at once, a client that trickles its request cut off at the deadline and
 one past the connection limit closed at once, tvlink's calls (the update checksum in any case; a timeout ends the whole
-call, TERM first), status.js read safely (no link, FIFO or more than 1 MiB), settings forms, power methods and API
+call, TERM first), status.js read safely (no link, FIFO or more than 1 MiB), the agent's badge (only while fresh, only
+of the right shape), settings forms, power methods and API
 tokens; the API over HTTP (nothing without a session or a token, a token only as issued and in the Bearer scheme, a
 session's changes only with its CSRF header, an anonymous session no one, a wrong token refused even beside a session
 cookie, bodies that aren't a JSON object or are too large refused, a token made with the password again then revoked),
@@ -92,7 +94,8 @@ and retry timing, and its loop with a stand-in clock (on after `HOTSPOT_MIN` off
 with nobody joined, off once online, a new password each time it starts, a failed start waiting another `HOTSPOT_MIN`),
 its name and passwords, what counts as online, and the badge's setup line; and the fleet console's unit checks, its
 calls to stand-in units (the tokens it sends, redirects refused, each failure's message, an error answer that stalls),
-the overview not waiting on a slow or dead unit, its badges, and a unit that sends wrong types (typed before any page
+the overview not waiting on a slow or dead unit, its badges (the TV's own when a page is on screen, eg Board not
+found), and a unit that sends wrong types (typed before any page
 sees them).
 
 ## The VM
@@ -151,9 +154,9 @@ tests/vm.sh
   (stored root-only) and sending them, and tvlink-power sending the on code at start;
 - Wi-Fi join, Wi-Fi country, a rerun that leaves the link up, power save, fallback to the hidden WPA network, and the
   Ethernet-out network check;
-- the splash handing over to the board, the live badge, and a screenshot; the badge and identify out of the page's
-  reach (the test board's own script reports what it can see: not tvlink's global, nor their shadow roots); a
-  `BOARD_URL` with a control character refused, and ignored in a hand-edited conf;
+- the splash handing over to the board, the live badge (saved for the console too), and a screenshot; the badge
+  and identify out of the page's reach (the test board's own script reports what it can see: not tvlink's global,
+  nor their shadow roots); a `BOARD_URL` with a control character refused, and ignored in a hand-edited conf;
 - the kiosk user's limits: the render group only, no polkit rights, and a home it can't write;
 - nothing written to the kiosk's home, and `/run/tvlink` staying small;
 - the console: the claim code from `tvlink console claim` and on the splash, a wrong code refused, claiming sets a

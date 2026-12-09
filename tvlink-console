@@ -53,6 +53,7 @@ HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
 PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
+BADGE = os.path.join(os.path.dirname(STATUS), "badge.json")  # the agent's: the badge on the page, every 15 s
 ITERATIONS = 600_000  # PBKDF2-SHA256, OWASP's 2023 figure
 MIN_PASSWORD = 10
 SESSION_TTL, KNOWN_TTL = 12 * 3600, 365 * 86400  # a session; a browser that has logged in (the shared limit spares it)
@@ -437,6 +438,19 @@ def read_status(path=STATUS):
     return s if isinstance(s, dict) else {}
 
 
+def tv_badge(path=BADGE, now=None):
+    """(level, text) of the badge the agent puts on the board, eg ("warn", "Board not found"); ("", "") while the
+    splash shows, or when the agent has not said for 90 s."""
+    data, mtime = kiosk_file(path, 4096)
+    try:
+        b = json.loads(data)
+        if (now or time.time()) - mtime <= 90 and b["level"] in ("live", "warn", "bad") and isinstance(b["text"], str):
+            return b["level"], b["text"]
+    except (TypeError, ValueError, KeyError):  # none, not JSON, {} or another shape
+        pass
+    return "", ""
+
+
 def screen():
     """(JPEG bytes, mtime) of the last screenshot, or (None, None)."""
     return kiosk_file(SCREEN, 16 * 2**20)
@@ -471,11 +485,13 @@ def status(brief=False):
     sch, ((_, tv, _), (_, doctor, err)), (_, tunnel, _), (_, sync, _), (_, held, _), (_, ro, _) = [
         j.result() for j in jobs]
     _, shot = screen()
+    level, said = tv_badge()
     label = STATES.get(s.get("state", ""), s.get("state", "") or "Unknown")
     if s.get("code") and s.get("code") != "000" and s.get("state") in ("waiting", "folder"):
         label += f" (HTTP {s['code']})"
     return {"name": s.get("name") or socket.gethostname(), "ip": s.get("ip", ""), "version": sch.get("version"),
-            "state": s.get("state", ""), "screen": label, "code": s.get("code", ""), "host": s.get("host", ""),
+            "state": s.get("state", ""), "screen": label, "badge": said, "badge_level": level,
+            "code": s.get("code", ""), "host": s.get("host", ""),
             "tv": tv or "unknown", "method": power_method(sch), "tunnel": tunnel or "unknown", "uptime": uptime(),
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
             "overlay": ro or "unknown", "hotspot": hotspot(),
@@ -658,9 +674,9 @@ def number(v, top=2**32):
 
 
 # A unit's status as the pages use it: these keys, these types, whatever the unit sent
-STATUS_TEXT = {"name": "", "ip": "", "version": "", "state": "", "screen": "Unknown", "code": "", "host": "",
-               "tv": "unknown", "method": "", "tunnel": "", "content": "", "sync": "", "override": "unknown",
-               "overlay": "unknown"}
+STATUS_TEXT = {"name": "", "ip": "", "version": "", "state": "", "screen": "Unknown", "badge": "", "badge_level": "",
+               "code": "", "host": "", "tv": "unknown", "method": "", "tunnel": "", "content": "", "sync": "",
+               "override": "unknown", "overlay": "unknown"}
 
 
 class Remote:
@@ -818,9 +834,13 @@ def poll(units, wait=4.0):
 
 
 def badge(s):
-    """(level, label) for a unit on the fleet page: as the badge on its TV says it, or Unreachable."""
+    """(level, label) for a unit on the fleet page: as the badge on its TV says it, or Unreachable. A page on screen:
+    the agent's badge, without the time; the splash (or a unit too old to send the badge): from the state."""
     if s is None:
         return "bad", "Unreachable"
+    level, said = s.get("badge_level"), s.get("badge")
+    if level in ("live", "warn", "bad") and said:
+        return level, "Live" if level == "live" else re.sub(r",? (showing )?[0-9:-]+$", "", said)
     state, code, board = s.get("state"), s.get("code") or "", s.get("host")
     if state == "ready":
         return "live", "Live"
@@ -1428,12 +1448,14 @@ class Handler(BaseHTTPRequestHandler):
     def status_page(self, method, form):
         s = self.unit.status()
         flash, bad = self.take_flash()
-        level = "live" if s["state"] == "ready" else "bad" if s["state"] == "network" else ""
+        level, label = "live" if s["state"] == "ready" else "bad" if s["state"] == "network" else "", s["screen"]
+        if s.get("badge"):  # a page on screen: as its badge says (eg Board not found, Clock not set)
+            level, label = badge(s)
         shot = (f'<img src="{self.base}/screenshot.jpg?{s["screenshot"]}" alt="What the TV shows">' if s["screenshot"]
                 else '<div class="noshot">No screenshot yet</div>')
         taken = time.strftime("Taken %H:%M:%S", time.localtime(s["screenshot"])) if s["screenshot"] else ""
         tv = f'{s["tv"].capitalize()} ({METHODS.get(s.get("method"), METHODS["cec"])[0]})'  # eg Unknown (Infrared)
-        rows = [("Screen", f'<span class="pill {level}">{e(s["screen"])}</span>'), ("Board", e(s["host"] or "None")),
+        rows = [("Screen", f'<span class="pill {level}">{e(label)}</span>'), ("Board", e(s["host"] or "None")),
                 ("TV", e(tv)), ("Override", e(cap(s.get("override", "")))),
                 ("Tunnel", e(s.get("tunnel", "").capitalize())), ("Read-Only Root", e(cap(s.get("overlay", "")))),
                 ("Setup Hotspot", e(f'On: {s["hotspot"]["ssid"]}' if isinstance(s.get("hotspot"), dict) else "Off")),
@@ -1940,6 +1962,13 @@ def test():
         os.mkfifo(path("fifo"))
         assert read_status(path("status.js")) == {"state": "ready"}
         assert all(read_status(path(n)) == {} for n in ("link", "fifo", "big", "list", "none"))
+        write_file(path("badge"), '{"level": "warn", "text": "Board not found"}')  # the agent's, while fresh
+        assert tv_badge(path("badge")) == ("warn", "Board not found")
+        assert tv_badge(path("badge"), time.time() + 91) == ("", "")  # the agent has stopped saying
+        for bad in ("{}", "[1]", "{x", '{"level": "evil", "text": "x"}', '{"level": "bad", "text": 1}'):
+            write_file(path("badge"), bad)
+            assert tv_badge(path("badge")) == ("", ""), bad
+        assert tv_badge(path("none")) == tv_badge(path("fifo")) == ("", "")
     # Rate limit: per client, and the window slides; past everyone's limit busy, which by itself refuses no one
     lim = Limiter(3, 60, most=50)
     for _ in range(3):
@@ -2354,6 +2383,11 @@ def test_fleet():
     assert badge({"state": "network", "host": "b.example.com"}) == ("bad", "Offline")
     assert badge({"state": "folder", "host": ""}) == ("live", "Local Content")
     assert badge({"state": "setup"}) == ("warn", "Ready to Set Up")
+    tv = lambda level, said: badge({"state": "ready", "host": "b.example.com", "badge_level": level, "badge": said})
+    assert tv("warn", "Board not found") == ("warn", "Board not found")
+    assert tv("live", "Wired 10:42") == ("live", "Live")
+    assert tv("warn", "Clock not set") == ("warn", "Clock not set") and tv("warn", "Cached --:--") == ("warn", "Cached")
+    assert tv("bad", "Offline, showing 10:30") == ("bad", "Offline") and tv("", "") == ("live", "Live")
     assert cap("on until Tue 10 Nov 07:00") == "On until Tue 10 Nov 07:00" and cap("") == ""
     assert ago(1000, 1030) == "Just now" and ago(1000, 1000 + 3700) == "1 h 1 min ago"
 

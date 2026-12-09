@@ -5,8 +5,8 @@
 # Page to show full screen, eg https://dashboard.example.com/board
 BOARD_URL=
 
-# Local content: images (jpg, png, webp, gif, svg) and videos (MP4, H.264) in the tvlink folder on this SD card,
-# played by file name; name.30s.jpg shows that image for 30s. An index.html there is shown as a page instead.
+# Local content: images (jpg, jpeg, png, webp, gif, svg) and videos (MP4 H.264, webm) in the tvlink folder on this
+# SD card, played by file name; name.30s.jpg shows that image for 30s. An index.html there is shown as a page instead.
 #   auto    the board when it answers; local content while it does not (or with no BOARD_URL)
 #   folder  local content only, no network needed
 SOURCE=auto
@@ -49,7 +49,8 @@ RESOLUTION=1920x1080@60
 # Pi keeps the TV's modes). Needs a reboot.
 HDMI_FORCE_HOTPLUG=0
 
-# Corner of the status badge: bottom-right, bottom-left, top-right, top-left, or off.
+# Corner of the status badge: bottom-right, bottom-left, top-right, top-left, or off (the setup hotspot's details
+# and the last good screen's date still show, bottom-right).
 OVERLAY_CORNER=bottom-right
 
 # More local content, played ahead of the tvlink folder above, first one with files wins:

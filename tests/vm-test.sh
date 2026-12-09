@@ -353,6 +353,7 @@ since=$(date '+%F %T')
 board_up
 check "splash hands over to the board" within 60 logged 'Splash: ready'
 check "badge shows live" within 60 logged 'Badge: live'
+check "... and told to the console and fleet" within 30 grep -q '"level": "live"' /run/tvlink/badge.json
 probe() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1 "; }
 check "... on the page, out of its scripts' reach" within 30 probe 'fn=undefined&badge=1&identify=0&roots=0'
 tvlink identify >/dev/null

@@ -46,9 +46,8 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 - SSH: public-key only. Once Connect works it can be turned off: `sudo systemctl disable --now ssh`.
 - Network needs: inbound HTTP (80) from the site network for the console, outbound HTTPS (443), HTTP (80) to
   deb.debian.org and archive.raspberrypi.com for updates, and NTP (UDP 123); with a tunnel, outbound 7844 (UDP, or
-  TCP) to Cloudflare; no captive portal; WPA2 Personal or WPA3
-  in transition mode. Where public NTP is blocked, put `[Time]` and `NTP=<server>` in
-  `/etc/systemd/timesyncd.conf.d/tvlink.conf` (`sudo mkdir -p` the folder first), run
+  TCP) to Cloudflare; no captive portal; WPA2 Personal or WPA3 in transition mode. Where public NTP is blocked, put
+  `[Time]` and `NTP=<server>` in `/etc/systemd/timesyncd.conf.d/tvlink.conf` (`sudo mkdir -p` the folder first), run
   `sudo systemctl restart systemd-timesyncd`, and check that `timedatectl` says the clock is synchronized.
 - A page link that contains a key is readable by anyone with the Pi or its card. If a unit or card is lost, rotate the
   link where it was issued and set the new one.
@@ -79,7 +78,8 @@ There are no releases: `main` is always the version to install, and it changes o
 CI ([CONTRIBUTING](../CONTRIBUTING.md); a maintainer can still merge what CI passed). To update tvlink
 itself, install it again the way it was installed ([setup](setup.md#provisioning-a-unit)): the one-line installer on
 the unit, or a new copy of the folder and its install.sh. Either restarts the services; reboot only if it says
-`Reboot to apply`.
+`Reboot to apply`. Fixes never reach a unit by themselves: watch the repo's security advisories
+([SECURITY.md](../SECURITY.md#for-operators)) and update when one is published.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
@@ -154,7 +154,7 @@ branch of it.
   brand codes or learn them. A phone camera shows the LED flash during `sudo tvlink ir test on`.
 - Signal off but the TV stays on: the TV has no no-signal standby, or it is set long; use CEC or IR. The kiosk log
   shows `HDMI signal off (HDMI-A-1)` when it acts.
-- No picture or the wrong modes after a cut while the TV was off or on another input: `tvlink edid capture` and
+- No picture or the wrong modes after a cut while the TV was off or on another input: `sudo tvlink edid capture` and
   `HDMI_FORCE_HOTPLUG=1` ([setup](setup.md#tv-settings-and-hdmi-cec)); `sudo tvlink doctor` says `(reboot to apply)`
   until the kernel uses them.
 - A server page such as 404 on the TV: the page answered, so tvlink shows its answer, with `Board not found` on the

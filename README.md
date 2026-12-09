@@ -39,7 +39,7 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 
 **Management**
 - A console on every unit: web pages and a JSON API for the screen, health, settings, actions, logs, Wi-Fi and
-  updates, from a phone on site. Claimed with a one-time code from the TV.
+  updates, from a phone on site. Claimed with a one-time code from the TV, which works for an hour.
 - Optionally a Cloudflare Tunnel per unit (HTTPS, Access in front, no open ports), and a fleet console on any Linux
   server with every unit on one page.
 - One text file on the SD card holds the settings, editable on any PC, in the console or with `tvlink set`.
@@ -92,8 +92,8 @@ microSD card, a micro-HDMI cable, and a TV with HDMI-CEC turned on (or an IR LED
    curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
    ```
 
-3. Claim its console at `http://tv-lobby-01.local` with the code on the TV, point it at a page in Settings, then
-   reboot.
+3. Within the hour, claim its console at `http://tv-lobby-01.local` with the code on the TV (later: reboot it, or
+   `sudo tvlink console claim`, for a new one), point it at a page in Settings, then reboot.
 
 The full guide, including installing from a clone, TV settings and the CEC test: [docs/setup.md](docs/setup.md).
 
@@ -114,6 +114,7 @@ the motion sensor and a USB stick, and runs its checks against the real services
 | [Fleet](docs/fleet.md) | The fleet console: installing it on a server, adding units, security |
 | [Operations](docs/operations.md) | Commands, updates, troubleshooting, on-site notes, replacing a unit, the read-only root |
 | [Design](docs/design.md) | The parts, the decisions behind them, platform facts |
+| [Security](docs/security.md) | The threat model: assets, trust boundaries, attackers, what stops them, accepted risks |
 | [Testing](docs/testing.md) | Checks, the VM and its stand-ins, the checklist for real hardware |
 | [Brand](docs/brand.md) | Logo, colours and the trademark policy |
 

@@ -3,6 +3,9 @@
 Report a vulnerability privately through GitHub: the Security tab of this repository, then Report a vulnerability.
 Please do not open a public issue for it.
 
+What a unit protects, from whom, and which risks are accepted (and so out of scope) is in the
+[security model](docs/security.md).
+
 ## Supported versions
 
 tvlink has no releases: only the latest `main` is supported, and fixes go there only. A unit keeps the tvlink it was

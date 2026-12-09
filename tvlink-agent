@@ -7,7 +7,8 @@ Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium wit
 (no network port), then:
 - marks the board with a small corner badge (OVERLAY_CORNER): live with the network type and the time the board last
   answered; Offline, Cached (the server failed, the page shows old content), Board not found or Clock not set when not
-  live. The state comes from the status loop in tvlink (/run/tvlink/status.js), so there is one prober.
+  live. The state comes from the status loop in tvlink (/run/tvlink/status.js), so there is one prober. The badge
+  goes to /run/tvlink/badge.json too ({} while the splash shows), for the console's status and the fleet.
 - recovers a crashed or frozen tab, a Chromium error page or a 5xx page by going back to the splash, which hands over
   again once the board answers; at most once a minute. After 3 recoveries in 10 min Chromium restarts (cage and the
   agent stay). From the 5th in a row the splash waits before it hands over again: 1 min, then twice as long each
@@ -46,6 +47,7 @@ SPLASH = "file:///usr/share/tvlink/splash.html"
 REQUESTS = os.path.dirname(STATUS)  # request-<ns>-<pid>, a file each from `tvlink identify|screenshot|reload|on|off`
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
 LAST = os.path.join(os.path.dirname(STATUS), "last.jpg")  # LAST_GOOD=1: the live page, root keeps it hourly
+BADGE = os.path.join(os.path.dirname(STATUS), "badge.json")  # the badge on the page, for the console and fleet
 UPTIME = os.environ.get("TVLINK_UPTIME", "/proc/uptime")  # as tvlink check reads it (the VM test stands one in)
 SIGNAL = "/run/tvlink-display"  # root's: off while POWER_METHOD=signal has it off
 SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd: NTP synced this boot
@@ -568,6 +570,10 @@ def run(argv, conf, splash=SPLASH, memo=None):
             if (level, text.rstrip("0123456789:-")) != shown:  # log changes of state, not every new time
                 print(f"Badge: {level} {text}", flush=True)
                 shown = (level, text.rstrip("0123456789:-"))
+            try:  # as the TV shows it, without the setup line (the hotspot password); {} while the splash shows
+                save(BADGE, json.dumps({"level": level, "text": text} if href.startswith("http") else {}).encode())
+            except OSError as e:
+                print(f"Can't save the badge: {e}", flush=True)
             setup = setup_text(status) if level == "bad" else ""  # offline long enough: how to set it up
             state = json.dumps({"level": level, "text": text + setup,
                                 "corner": "bottom-right" if setup and corner == "off" else corner})
@@ -674,7 +680,7 @@ def test_run():
     read_status = lambda: ({"state": "ready", "url": sc["status"](clock[0]), "name": "lobby"}, 1.0)
     take_request = lambda: sc.get("requests", {}).pop(int(clock[0]), "")
     dark, network, clock_ok = lambda: sc.get("dark", False), lambda: "Wired", lambda: True
-    save = lambda path, data: saved.append(path)
+    save = lambda path, data: saved.append((path, data))
     try:
         # Crashes a minute apart: three recoveries to the splash, the 4th within 10 min restarts the browser
         crash = lambda t: (t, {"method": "Inspector.targetCrashed", "sessionId": "s1"})
@@ -688,8 +694,13 @@ def test_run():
         # An error page recovers; a 404 does not, and the badge says so
         err = lambda now: ("chrome-error://chromewebdata/", 0) if now >= 50 else (board, 200)
         assert drive(page=err, end=100)[4] == [60]
+        saved.clear()
         _, b, _, _, navs = drive(page=lambda now: (board, 404), end=100)
         assert navs == [] and any("Board not found" in r for r in b.ran)
+        assert json.loads(saved[-1][1]) == {"level": "warn", "text": "Board not found"}, saved  # for the fleet
+        saved.clear()  # the splash on screen: no badge to tell
+        drive(page=lambda now: (board, 200) if now < 50 else ("chrome-error://chromewebdata/", 0), end=70)
+        assert [d for p, d in saved if p == BADGE][-1] == b"{}", saved
         # Dark on purpose: no health checks, so no recovery
         _, b, _, _, navs = drive(page=err, dark=True, end=200)
         assert navs == [] and not any(m == "Runtime.evaluate" for _, m, _, _ in b.sent)
@@ -705,7 +716,8 @@ def test_run():
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
-        assert "Request reload failed" in out and "Request: screenshot" in out and saved == [SCREEN]
+        assert "Request reload failed" in out and "Request: screenshot" in out
+        assert [p for p, _ in saved if p != BADGE] == [SCREEN], saved
         assert any(m == "Page.captureScreenshot" for _, m, _, _ in b.sent) and any('"lobby"' in r for r in b.ran)
     finally:
         Browser, read_status, take_request, dark, network, clock_ok, save, CLI, time.monotonic = was
