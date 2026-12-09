@@ -403,9 +403,12 @@ def save(changes):
 
 
 def save_timeout(changes):
-    """Seconds a save may take: the lock (5 min), and with a tunnel token apt too: Cloudflare's lists (2 min while
-    apt-daily holds them), dpkg's lock (2 min) and the download."""
-    return 720 if "TUNNEL_TOKEN" in changes else 330
+    """Seconds a save may take: tvlink set's wait for the lock (5 min) and what it does after it. That is 30 s for
+    restarts; with a new BOARD_URL 90 s more (board_up's two 10 s requests, then up to 45 s for the kiosk to switch);
+    with Wi-Fi or hotspot keys 60 s more (tvlink-net, at most 20 s, then the hotspot); with a tunnel token apt too:
+    Cloudflare's lists (2 min while apt-daily holds them), dpkg's lock (2 min) and the download."""
+    return (330 + (90 if "BOARD_URL" in changes else 0) + (390 if "TUNNEL_TOKEN" in changes else 0)
+            + (60 if any(k.startswith(("WIFI", "HOTSPOT")) for k in changes) else 0))
 
 
 def error_key(msg, keys):
@@ -706,6 +709,9 @@ class Remote:
         if 300 <= code < 400:
             raise UnitError(f"{self.name} sent us to a login page" + (": check its Cloudflare Access service token"
                             if "cloudflareaccess.com" in where else f" ({code})"))
+        if code == 421:  # the unit's Host check: it does not answer to the name in this unit's URL
+            raise UnitError(f"{self.name} does not answer to the name in its URL: use its tunnel, its IP or "
+                            "NAME.local, or add the name to TVLINK_CONSOLE_HOSTS on the unit (docs/console.md)")
         if code == 401 and ctype == "application/json":
             raise UnitError(f"{self.name} refused its API token: make a new one on its API Tokens page")
         if ctype != "application/json":
@@ -1628,9 +1634,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def tokens_page(self, method, form):
         if method == "POST":
-            ok = self.tokens.revoke(form.get("revoke", ""))
-            msg = f"Revoked {form['revoke']}" + (f". {RO_NOTE}" if overlay_on() else "")
-            return self.flash_back("/tokens", msg if ok else "No such token", not ok)
+            name = form.get("revoke", "")
+            if not self.tokens.revoke(name):
+                return self.flash_back("/tokens", "No such token", True)
+            return self.flash_back("/tokens", f"Revoked {name}" + (f". {RO_NOTE}" if overlay_on() else ""), False)
         flash, bad = self.take_flash()
         csrf = csrf_input(self.sess)
         rows = "".join(
@@ -2016,6 +2023,10 @@ def test():
         assert save({"A": bad}) == (False, "Value for A can't contain a newline, tab or other control character", "A")
     # past tvlink set's worst case: its lock, then with a first tunnel token apt's lists, dpkg's lock and the download
     assert save_timeout({"TUNNEL_TOKEN": "x"}) > 300 + 120 + 120 + 120 and save_timeout({"A": "1"}) > 300
+    # a new board: board_up (2 x 10 s) and board_switch (45 s); Wi-Fi: tvlink-net (20 s) and the hotspot
+    assert save_timeout({"BOARD_URL": "https://e.example/"}) > 300 + 20 + 45 + 10
+    assert save_timeout({"WIFI1_SSID": "x", "HOTSPOT": "1"}) > 300 + 20 + 20
+    assert save_timeout({"BOARD_URL": "", "WIFI1_SSID": "", "TUNNEL_TOKEN": ""}) > 300 + 360 + 65 + 40
     with tempfile.TemporaryDirectory() as tmp:
         STATE, RUN = tmp, tmp
         # Tokens: shown once, stored hashed, checked, revoked
@@ -2324,6 +2335,11 @@ def test_api():
             assert calls() == []
             code, _, h = call("POST", "/actions", f"csrf={hx}&action=identify", Cookie=session, Content_Type=form)
             assert code == 303 and calls() == ["tvlink identify"]
+            # A revoke with no name (a broken client): no such token, not an error
+            for body in (f"csrf={hx}", f"csrf={hx}&revoke=nope"):
+                code, _, h = call("POST", "/tokens", body, Cookie=session, Content_Type=form)
+                assert code == 303 and h["Location"] == "/tokens", (code, body)
+                assert "No such token" in call("GET", "/tokens", Cookie=session)[1], body
         finally:
             srv.shutdown()
             srv.server_close()
@@ -2424,6 +2440,8 @@ def test_fleet():
                 return self.answer(403, b"<h1>Forbidden</h1>", "text/html")
             if kind == "revoked":
                 return self.answer(401, {"error": "Log in"})
+            if kind == "misnamed":  # the unit's Host check, for a name it was not given
+                return self.answer(421, b"This console answers to its own name or address\n", "text/plain")
             if kind == "stall":  # an error's headers, then part of its body, then nothing
                 self.send_response(500)
                 self.send_header("Content-Type", "application/json")
@@ -2472,13 +2490,13 @@ def test_fleet():
     assert fast.override("on", "4h")[0] and seen[-1][0] == "/fast/api/override"
     n = len(seen)
     for kind, says in (("access", "Cloudflare Access service token"), ("deny", "HTTP 403"),
-                       ("revoked", "refused its API token")):
+                       ("revoked", "refused its API token"), ("misnamed", "TVLINK_CONSOLE_HOSTS")):
         try:
             Remote(kind, at(kind)).status()
             raise AssertionError(kind)
         except UnitError as err:
             assert says in str(err), err
-    assert len(seen) == n + 3  # the redirect was not followed
+    assert len(seen) == n + 4  # the redirect was not followed
     try:
         Remote("stall", at("stall")).call("GET", "/api/status", timeout=0.5)
         raise AssertionError("stall")

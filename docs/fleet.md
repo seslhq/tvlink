@@ -52,8 +52,9 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
    ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)).
    To change one, remove it and add it again.
 
-Each unit's error says what to check: no answer, a login page from Access (the service token), or a refused API
-token.
+Each unit's error says what to check: no answer, a login page from Access (the service token), a refused API
+token, or a name the unit does not answer to (an address by another name in the site's DNS: use its IP or
+`NAME.local`, or add the name to the unit's `TVLINK_CONSOLE_HOSTS`, as in [the unit console](console.md#security)).
 
 ## Security
 
