@@ -17,48 +17,49 @@ python3 tvlink-content test
 python3 tvlink-hotspot test
 ```
 
-`tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl`, `systemd-run`,
-`curl` and `sync` (no root, Pi, network or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$`
-and spaces saved and read back as given, `'` in a name or password, duplicate or spaced keys merged into one line, bad
+`tests/cli-test.sh` runs the `tvlink` CLI against temp files with stand-ins for `id`, `systemctl`, `systemd-run`, `curl`
+and `sync` (no root, Pi, network or VM, a few seconds): `tvlink set` (values with `#`, quotes, backslashes, `$` and
+spaces saved and read back as given, `'` in a name or password, duplicate or spaced keys merged into one line, bad
 values, control characters, a password over 63 bytes and unknown keys refused, 64 hex digits taken, a warning for a
-password as an argument, a note for a plain http board, nothing left beside the file, a part that can't restart
-failing the set), `BOARD_URL` with `[ ]` and `{ }` probed with curl's globbing off, hand-edited values (a power mode,
-times, the country code, a control character mid value) falling back to defaults, `tvlink boot`'s `cmdline.txt` and
-`config.txt` rewrites (once, the original kept, IR overlays gone again byte for byte), `keys --json` (parses, every key,
-escaping), `tvlink update` (another site, a branch, a wrong checksum or another commit's archive refused; https
-redirects only; a commit's archive unpacked whole, not owned as in the archive, its install.sh started with the commit
-and noninteractive), the nightly reboot gate (skipped while the board fails with a route, due with none; a board
-that refuses HEAD with 501 probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs, get.sh's
-branch names (a slash allowed; `..`, an empty or dotted part refused) and a commit installed through it, and, where
-`flock` exists (Linux), two `tvlink set`s at once both saved, a set rereading the settings once it holds the lock
-(the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
-reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, and the console's calls run in a
-unit of their own, stopped when the console gives up on them.
+password as an argument, a note for a plain http board, nothing left beside the file, a part that can't restart failing
+the set), `BOARD_URL` with `[ ]` and `{ }` probed with curl's globbing off, hand-edited values (a power mode, times, the
+country code, a control character mid value, a motion pin off the header) falling back to defaults, `MOTION_PIN` checked
+against the header and the IR pins, `tvlink boot`'s `cmdline.txt` and `config.txt` rewrites (once, the original kept, IR
+overlays gone again byte for byte), `keys --json` (parses, every key, escaping), `tvlink update` (another site, a
+branch, a wrong checksum or another commit's archive refused; https redirects only; a commit's archive unpacked whole,
+not owned as in the archive, its install.sh started with the commit and noninteractive), the nightly reboot gate
+(skipped while the board fails with a route, due with none; a board that refuses HEAD with 501 probed again with GET)
+and `tvlink reboot` held back while `tvlink-update` runs, get.sh's branch names (a slash allowed; `..`, an empty or
+dotted part refused) and a commit installed through it, and, where `flock` exists (Linux), two `tvlink set`s at once
+both saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out back
+to its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink
+set` waiting for it, and the console's calls run in a unit of their own, stopped when the console gives up on them.
 
-The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as
-the default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,
-blanks unset, a failed `tvlink show` an error), the power
-modes, presence and clock logic (including clock changes), every power mode with every power method through a day (no
-re-wake loop with IR), manual modes' wake after a power cut (it stops once a wake gets through), overrides (over each
-mode through a day, their end by length, time or the next on-hours boundary across clock changes, the root-only file,
-the console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as
-broken, a 5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min,
-the splash's back-off after that, a command to a browser that has gone an error) and the dark-screen check, and the
-console's password hashing, sessions (anonymous ones never stored), CSRF tokens (non-ASCII ones too), the login rate
-limit (bounded; the visitor's address only from cloudflared's socket, by both ends in the kernel's table; over HTTP,
-parallel guesses get no further, failures from many addresses refuse a new browser but not a known one), the claim
-code's expiry, `Host` and `Origin` checks, the password again for a new API token, a negative Content-Length refused
-at once, a client that trickles its request cut off at the deadline and one past the connection limit closed at once,
-tvlink's calls (the update checksum in any case; a timeout ends the whole call, TERM first), status.js read safely (no
-link, FIFO or more than 1 MiB), settings forms, power methods and API tokens; the daily browser restart's timing (once
-on the day clocks go back, an hour late when they go forward, never in the first hour after boot or while dark); synced
-content's manifest checks, https-only redirects, and syncs against a stand-in server (only changed files fetched, the
-rest linked; a bad checksum, an oversized or missing file refused with the live set kept; older sets pruned; a server
-that trickles bytes refused at the deadline) and `manifest`; the setup hotspot's start, stop and retry timing, its name
-and passwords, what counts as online, and the badge's setup line; and the fleet console's unit checks, its calls to
-stand-in units (the tokens it sends, redirects refused, each failure's message, an error answer that stalls), the
-overview not waiting on a slow or
-dead unit, its badges, and a unit that sends wrong types (typed before any page sees them).
+The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as the
+default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,
+blanks unset, a failed `tvlink show` an error), the power modes, presence and clock logic (including clock changes),
+tvlink-power's own loop with every power mode and power method through a day (no re-wake loop with IR), failed sends
+retried with a growing wait, a silent CEC TV woken without taking its input, manual modes' wake after a power cut (it
+stops once a wake gets through; an off override holds it until the clock is set; a restart resumes the window; `none`
+still uses up the planned-reboot marker), overrides (over each mode through a day, their end by length, time or the next
+on-hours boundary across clock changes, refused before the clock is set, the root-only file with no temp file left, the
+console's arguments), the read-only root's state from the next boot, the badge, page recovery (what counts as broken, a
+5xx page whatever the probe said, at most one a minute, the browser restarted after more than 3 in 10 min, the splash's
+back-off after that, a command to a browser that has gone an error) and the dark-screen check, and the console's
+password hashing, sessions (anonymous ones never stored), CSRF tokens (non-ASCII ones too), the login rate limit
+(bounded; the visitor's address only from cloudflared's socket, by both ends in the kernel's table; over HTTP, parallel
+guesses get no further, failures from many addresses refuse a new browser but not a known one), the claim code's expiry,
+`Host` and `Origin` checks, the password again for a new API token, a negative Content-Length refused at once, a client
+that trickles its request cut off at the deadline and one past the connection limit closed at once, tvlink's calls (the
+update checksum in any case; a timeout ends the whole call, TERM first), status.js read safely (no link, FIFO or more
+than 1 MiB), settings forms, power methods and API tokens; the daily browser restart's timing (once on the day clocks go
+back, an hour late when they go forward, never in the first hour after boot or while dark); synced content's manifest
+checks, https-only redirects, and syncs against a stand-in server (only changed files fetched, the rest linked; a bad
+checksum, an oversized or missing file refused with the live set kept; older sets pruned; a server that trickles bytes
+refused at the deadline) and `manifest`; the setup hotspot's start, stop and retry timing, its name and passwords, what
+counts as online, and the badge's setup line; and the fleet console's unit checks, its calls to stand-in units (the
+tokens it sends, redirects refused, each failure's message, an error answer that stalls), the overview not waiting on a
+slow or dead unit, its badges, and a unit that sends wrong types (typed before any page sees them).
 
 ## The VM
 

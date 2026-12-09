@@ -72,6 +72,17 @@ tl set BOARD_URL= >/dev/null
 out=$(TL_FAIL=1 tl set IDLE_MIN=5); check "a part that can't restart: says so" says "can't restart tvlink-power"
 check "... and fails" no env TL_FAIL=1 "$PWD/tvlink" set IDLE_MIN=5 >/dev/null 2>&1
 check "... saved all the same" setting IDLE_MIN=5
+out=$(tl set MOTION_PIN=1); check "MOTION_PIN not a header GPIO: refused" says 'MOTION_PIN is a GPIO from 2 to 27'
+out=$(tl set POWER_METHOD=ir POWER_MODE=motion MOTION_PIN=18)
+check "... nor the IR transmitter's, with ir and a motion mode" says "MOTION_PIN can't be IR_TX_PIN"
+check "... nothing written" setting POWER_METHOD=cec
+out=$(tl set MOTION_PIN=18 POWER_MODE=motion); check "... with cec it is free" setting MOTION_PIN=18
+out=$(tl set POWER_METHOD=ir); check "... then ir: refused" says "MOTION_PIN can't be IR_TX_PIN"
+out=$(tl set POWER_METHOD=ir IR_TX_PIN=12); check "... unless the transmitter moves" setting IR_TX_PIN=12
+tl set POWER_METHOD=cec POWER_MODE=schedule MOTION_PIN=17 IR_TX_PIN=18 >/dev/null
+printf 'MOTION_PIN=40\n' >>"$TVLINK_CONF"
+check "a hand-edited MOTION_PIN off the header: the default" setting MOTION_PIN=17
+tl set MOTION_PIN=17 >/dev/null
 printf 'POWER_MODE=Schedul\nTV_ON=7am\nTV_OFF=7:30\nWIFI_COUNTRY=au\n' >"$TVLINK_CONF"
 check "a bad hand-edited POWER_MODE: its default" setting POWER_MODE=schedule
 check "... TV_ON too" setting TV_ON=06:00

@@ -19,12 +19,12 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink override on\|off [4h\|until 07:00]`, `sudo tvlink override clear` | Force the TV on or off for a while, over the power mode; `sudo tvlink override` shows it ([overrides](configuration.md#overrides)) |
 | `sudo tvlink ir learn on\|off`, `sudo tvlink ir test on\|off` | Record a power code from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
-| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, Wi-Fi |
+| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page |
 | `sudo tvlink update URL SHA256` | Installs a commit of `main` by its archive URL or the commit alone (below) |
-| `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it); refused while an install runs |
+| `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it, unlike `sudo reboot`); refused while an install runs |
 | `sudo tvlink console claim`, `sudo tvlink console reset [--tokens]` | The console's claim code (a new one once it has expired, after an hour); back to claim mode after a lost password (`--tokens`: revoke every API token too) |
 | `sudo tvlink overlay on\|off`, `tvlink overlay status` | The read-only root, from the next boot (below) |
 | `tvlink tunnel` | The tunnel: `off`, `connected` or `not connected` |
@@ -41,7 +41,8 @@ Connect for Organisations past a handful of units. Any other remote shell works 
   `read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink set --stdin` (paste, then Enter).
 - Time zone: `sudo timedatectl set-timezone <zone>`, then `sudo systemctl restart tvlink tvlink-power`.
 - Restart with the console's Reboot, `sudo tvlink reboot` or `sudo reboot` only. Never `poweroff` or `halt`: the Pi
-  then needs someone on site to cycle its power.
+  then needs someone on site to cycle its power. `sudo reboot` counts as a power cut, so `manual` modes wake the TV
+  after it.
 - SSH: public-key only. Once Connect works it can be turned off: `sudo systemctl disable --now ssh`.
 - Network needs: inbound HTTP (80) from the site network for the console, outbound HTTPS (443), HTTP (80) to
   deb.debian.org and archive.raspberrypi.com for updates, and NTP (UDP 123); with a tunnel, outbound 7844 (UDP, or

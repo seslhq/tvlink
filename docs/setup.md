@@ -102,8 +102,9 @@ For `POWER_MODE=motion` or `manual+motion` ([power modes](configuration.md#power
   the TV, vents and windows.
 - Where people sit still, an HLK-LD2410 mmWave sensor on the same pins (5 V, at least 200 mA): it holds its output
   high while anyone is present.
-- A missing gpiozero or a bad pin is logged; an unwired sensor just reads no motion. Either way `motion` keeps its
-  on-hours and `manual+motion` acts as `manual`.
+- A missing gpiozero or a bad pin is logged and `sudo tvlink doctor` shows it; an unwired sensor just reads no
+  motion. Either way `motion` keeps its on-hours and `manual+motion` acts as `manual`. With `POWER_METHOD=ir` the
+  sensor can't share a GPIO with the IR LED or receiver: `tvlink set` refuses it.
 
 ## IR transmitter and receiver
 

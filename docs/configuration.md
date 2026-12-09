@@ -43,7 +43,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `TV_ON` | `06:00` | Start of on-hours, Pi local time. Blank: always on. |
 | `TV_OFF` | `22:00` | End of on-hours. Earlier than `TV_ON` runs past midnight. |
 | `IDLE_MIN` | `15` | `motion`: minutes without motion before standby outside on-hours. `manual+motion`: quiet minutes before motion wakes the TV again. |
-| `MOTION_PIN` | `17` | GPIO (BCM number) wired to the motion sensor's output. |
+| `MOTION_PIN` | `17` | GPIO (BCM number, 2 to 27) wired to the motion sensor's output; not an IR pin with `ir`. |
 | `POWER_METHOD` | `cec` | How the Pi turns the TV on and off: `cec`, `ir`, `signal` or `none` ([below](#power-methods)). The old `CEC=0` still means `none` when this key is absent. |
 | `IR_CODES` | `learned` | `ir`: a brand's built-in codes (`lg`, `samsung`, `sony`, `toshiba`), or `learned` (`tvlink ir learn`). |
 | `IR_TX_PIN` | `18` | `ir`: GPIO (BCM number) driving the IR LED. Reboot to apply. |
@@ -83,15 +83,23 @@ Consumer TVs are built for a few hours a day, so pick the least on-time that sui
 | `manual+motion` | As `manual`, and the sensor wakes it when someone arrives after `IDLE_MIN` with nobody seen | Never | No fixed hours, but people should see the page as they come in |
 
 - On-time starts by waking a TV in standby and switching it to the Pi's input; a TV already on keeps its input.
-  During on-time a TV that reports standby, or that answered before and went silent, is woken again within 5 min,
-  whatever put it there, including the remote.
+  During on-time a TV that reports standby is woken again within 5 min, whatever put it there, including the remote.
+  One that answered before and then misses two checks 30 s apart is woken too, but keeps its input, since it may be
+  on and just silent (eg someone is using another HDMI source).
+- An on or off that does not get through (no CEC answer, the CEC adapter busy, IR can't send) is sent again after
+  30 s, then 2, 5 and 15 min, then hourly, while it is still wanted; the journal says so each time.
 - A TV that never answers CEC power queries is woken when on-time starts only, so its input is not grabbed every
   5 min.
 - Any start in off-hours sends one standby. After a power cut it is re-sent for 10 min, because many TVs come back
   on by themselves a little later.
 - On-hours need the right time: until the clock has synced over the network (or the RTC battery holds it), the TV
   stays on and the log says so.
-- `manual` wakes the TV after a power cut (any boot that was not the nightly reboot), retrying for up to 10 min.
+- `manual` wakes the TV after a power cut, retrying for up to 10 min. A power cut here is any boot that was not
+  planned: the nightly reboot, `sudo tvlink reboot` and the console's Reboot are planned, `sudo reboot` is not. A
+  restart of tvlink-power in those 10 min carries on where it was. An off override on file holds the wake while the
+  clock is not set yet (it can't tell whether the override has ended), for up to 10 min. An override in force
+  replaces the wake: an off one is handled as off-hours after a power cut (standby re-sent for 10 min), and no wake
+  follows when it ends.
 - `manual+motion` never sends standby: a TV switched off while people are still in the room stays off until the next
   arrival. With a PIR, people sitting still for `IDLE_MIN` count as gone; use an mmWave sensor where people sit.
 - `schedule` and `motion` need different `TV_ON` and `TV_OFF` (blank: always on); otherwise the Pi uses `always` and
@@ -118,7 +126,8 @@ sudo tvlink override clear
 - It ends at a fixed instant, kept in `/var/lib/tvlink/override` (root only): it holds through restarts, reboots and
   power cuts, and a clock change in between counts real hours. Then the mode takes over again: `schedule` turns the
   TV on or off as the hours say, `manual` modes leave it as it is.
-- Like on-hours it waits for the clock: until NTP has synced (or the RTC battery holds the time) the TV stays on.
+- Like on-hours it waits for the clock: until NTP has synced (or the RTC battery holds the time) the TV stays on,
+  and setting one is refused (its end would come from the wrong clock).
 
 ## Power methods
 
