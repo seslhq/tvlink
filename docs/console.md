@@ -46,15 +46,15 @@ keeps the current one, and Clear removes it.
 ## Security
 
 - **Privileges.** The console runs as its own system user, `tvlink-console`, in a systemd sandbox (read-only system,
-  private `/tmp`, no home directories), with only the capability to bind port 80. It is in the kiosk's group, to
-  read the screen's state and screenshots, which other local accounts can't. It reaches root through sudo, for a
-  fixed list of `tvlink` commands in `/etc/sudoers.d/tvlink-console` (`status`, `doctor`, `on`, `off`, `identify`,
-  `reload`, `screenshot`, `reboot`, `logs`, `set --stdin`, `update`, `override`, `overlay`). Settings go on stdin,
-  never as arguments, since they can be secrets; arguments go to sudo as a list, never through a shell, and sudo does
-  not log them. `update` runs a commit's install.sh as root, so it is the widest. It takes only a commit through this
-  repo's GitHub archive URL (not another site, a branch or a tag), but GitHub serves a commit pushed to any fork of
-  the repo through that same URL, and old commits too. A console login or API token can therefore run any code anyone
-  pushes to a fork as root on the unit: treat the password and tokens as root access to the unit, not as a
+  private `/tmp`, no home directories, kernel settings or new namespaces), with only the capability to bind port 80. It
+  is in the kiosk's group, to read the screen's state and screenshots, which other local accounts can't. It reaches root
+  through sudo, for a fixed list of `tvlink` commands in `/etc/sudoers.d/tvlink-console` (`status`, `doctor`, `on`,
+  `off`, `identify`, `reload`, `screenshot`, `reboot`, `logs`, `set --stdin`, `update`, `override`, `overlay`). Settings
+  go on stdin, never as arguments, since they can be secrets; arguments go to sudo as a list, never through a shell, and
+  sudo does not log them. `update` runs a commit's install.sh as root, so it is the widest. It takes only a commit
+  through this repo's GitHub archive URL (not another site, a branch or a tag), but GitHub serves a commit pushed to any
+  fork of the repo through that same URL, and old commits too. A console login or API token can therefore run any code
+  anyone pushes to a fork as root on the unit: treat the password and tokens as root access to the unit, not as a
   fenced-off role.
 - **Logs.** The journal gets the console's server errors (5xx) only, not a line a request, so a busy console or a
   fleet's polling never wears the card.

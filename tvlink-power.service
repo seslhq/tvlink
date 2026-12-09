@@ -8,6 +8,22 @@ After=local-fs.target
 ExecStart=/usr/local/bin/tvlink-power
 # lgpio (motion sensor) writes notify files to the working directory: keep them in RAM, not on the SD card.
 WorkingDirectory=/run
+# Root, for CEC, IR and GPIO devices and runuser, in a sandbox: it writes only in /run (its state, the CEC lock, the
+# HDMI signal word) and the planned reboot marker on the boot partition. No PrivateDevices: it needs those devices.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run -/boot/firmware
+ProtectHome=yes
+PrivateTmp=yes
+ProtectHostname=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 Restart=on-failure
 RestartSec=10
 

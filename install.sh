@@ -184,6 +184,22 @@ exit 0
 EOF
 chmod 755 /etc/initramfs-tools/hooks/tvlink-edid
 
+# systemd before 254 (eg Bookworm, with get.sh --force) sets NoNewPrivileges for the console's kernel and address
+# family settings, and sudo then refuses every console action: off there. Trixie has 257.
+d=/etc/systemd/system/tvlink-console.service.d
+v=$(systemctl --version | awk 'NR == 1 {print $2 + 0}')
+if [ "${v:-0}" -lt 254 ]; then
+  mkdir -p "$d"
+  {
+    echo '[Service]'
+    printf '%s=no\n' ProtectHostname ProtectKernelTunables ProtectKernelModules ProtectKernelLogs LockPersonality \
+      RestrictRealtime RestrictNamespaces
+    printf '%s=\n' SystemCallArchitectures RestrictAddressFamilies
+  } >"$d/old-systemd.conf"
+else
+  rm -f "$d/old-systemd.conf"
+fi
+
 # Raspberry Pi Connect (preinstalled on Lite) runs as the admin user's service: keep it up without a login.
 [ -z "${SUDO_USER:-}" ] || loginctl enable-linger "$SUDO_USER"
 

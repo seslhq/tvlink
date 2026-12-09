@@ -24,6 +24,18 @@ ProtectControlGroups=yes
 ProtectProc=invisible
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+# cloudflared parses what the internet sends: the usual service system calls only. A release (from apt) that makes
+# another one gets an error, not a kill.
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+SystemCallArchitectures=native
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+MemoryDenyWriteExecute=yes
 
 [Install]
 WantedBy=multi-user.target

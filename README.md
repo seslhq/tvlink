@@ -75,8 +75,9 @@ TV  <── HDMI + CEC ──  Raspberry Pi 5, Raspberry Pi OS Lite (Trixie)
 ```
 
 Bash, Python 3 and systemd: no build step, no containers, nothing beyond Raspberry Pi OS packages (plus cloudflared
-for a tunnel). The console is the only port tvlink opens. The parts and the reasons behind them:
-[docs/design.md](docs/design.md).
+for a tunnel). The console is the only port tvlink opens to the network (and the setup hotspot's DHCP and DNS while
+it is up); the kiosk's content server and cloudflared's metrics listen on loopback only. The parts and the reasons
+behind them: [docs/design.md](docs/design.md).
 
 ## Quick start
 

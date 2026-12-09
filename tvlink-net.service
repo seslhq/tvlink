@@ -4,6 +4,8 @@
 Description=tvlink Wi-Fi networks from tvlink.conf
 After=NetworkManager.service
 Wants=NetworkManager.service
+# The profiles are in before anything waits for the network (tvlink-content, tvlink-tunnel), so it means them too.
+Before=network-online.target NetworkManager-wait-online.service
 
 [Service]
 Type=oneshot
@@ -11,6 +13,22 @@ RemainAfterExit=yes
 ExecStart=/usr/local/bin/tvlink net
 # Never holds up the boot for long; the splash needs no network.
 TimeoutStartSec=20
+# Root for NetworkManager and iw, in a sandbox: it writes only the profiles and what it loaded, in /run.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

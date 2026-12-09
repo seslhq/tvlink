@@ -284,6 +284,22 @@ check "console calls: in a unit of their own" grep -qx "tvlink-console-$pid" "$t
 check "... with the command" test "$(tail -1 "$t/crun.args")" = status
 check "... stopped when the console gives up" \
   test "$rc $(tr '\n' ' ' <"$t/stop.args")" = "143 stop tvlink-console-$pid "
+# tvlink net: profiles in a folder here; nmcli and nm-online note their calls.
+mkdir -p "$t/run/NetworkManager/system-connections" "$t/nbin"
+for c in nmcli nm-online iw; do
+  # shellcheck disable=SC2016 # the stubs' own $
+  printf '#!/bin/sh\necho "%s $*" >>"%s/net.log"\n' "$c" "$t" >"$t/nbin/$c"
+done
+chmod 755 "$t"/nbin/*
+printf 'WIFI1_SSID=Cafe\nWIFI1_PSK=a secret\n' >"$t/net.conf"
+net() { PATH=$t/nbin:$PATH TVLINK_RUN=$t/run TVLINK_CONF=$t/net.conf "$PWD/tvlink" net 2>&1; }
+out=$(net); check "net: a conf network loaded" says '^Wi-Fi 1: Cafe$'
+check "... from a profile with the password" grep -qx 'psk=a\\ssecret' \
+  "$t/run/NetworkManager/system-connections/tvlink-wifi1.nmconnection"
+check "... never on a command line" no grep -q secret "$t/net.log"
+check "... then waits for a connection, so network-online means one" grep -qx 'nm-online -q -t 15' "$t/net.log"
+: >"$t/net.log"
+out=$(net); check "... unchanged: left alone, no wait" no grep -qE 'load|nm-online' "$t/net.log"
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"

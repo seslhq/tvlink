@@ -27,6 +27,14 @@ ProtectControlGroups=yes
 ProtectProc=invisible
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallFilter=@system-service
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+RestrictSUIDSGID=yes
 # A clean exit (paused, or no CONTENT_URL) stays active: the runtime dir, and the state in it, stay readable
 RemainAfterExit=yes
 Restart=on-failure
