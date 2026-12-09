@@ -225,7 +225,7 @@ check "tvlink: apt's new files named as install.sh names them" \
 # What install.sh writes: upgrades held back by nothing but the bootloader (no hold list, as tvlink stage once kept),
 # and apt's units with nothing but the read-only root's condition. Read from install.sh, as apt reads them.
 # shellcheck disable=SC2016 # install.sh's own text
-sed -n '/^cat >"\$apt_new" <<.EOF.$/,/^EOF$/{/EOF/!p;}' install.sh >"$t/52tvlink.sh"
+sed -n '/^  cat >"\$apt_new" <<.EOF.$/,/^EOF$/{/EOF/!p;}' install.sh >"$t/52tvlink.sh"
 check "install.sh: apt's settings found" grep -q '^APT::Periodic::Unattended-Upgrade "1";$' "$t/52tvlink.sh"
 check "... no hold list" test "$(grep -c Blacklist "$t/52tvlink.sh")" = 1
 if command -v apt-config >/dev/null; then
@@ -244,9 +244,16 @@ fi
 check "... its units' drop-ins: the condition alone" test "$(sed -n '/^for f in "\${drop_ins\[@\]}"; do$/,/^done$/p' \
   install.sh | grep -oE 'Exec[A-Za-z]+' | sort -u)" = ExecCondition
 # A unit an earlier build set up with a hold list (tvlink stage): its files removed
-rm_old=$(grep -A1 '^rm -f /etc/apt/apt\.conf\.d/53tvlink-stage{,\.tmp} ' install.sh)
+rm_old=$(grep -A1 '^  rm -f /etc/apt/apt\.conf\.d/53tvlink-stage{,\.tmp} ' install.sh)
 check "install.sh: an earlier build's hold list and its files removed" \
   test "$(grep -oE 'dpkg-tvstage|tvlink-new|apt-seen\{,\.tmp\}' <<<"$rm_old" | wc -l)" = 3
+# ... and again once the new tvlink (no stage) and its units are in place, after any earlier build's stage still
+# running: one from the old tvlink could write its hold list back after the first time
+# shellcheck disable=SC2016 # install.sh's own text
+check "... and again after the new tvlink and its units, and any stage running" test "$(awk '
+  /^apt_settings$/ {print "settings"} /^for f in "\$\{targets\[@\]\}"; do$/ {print "placed"}
+  /^systemctl daemon-reload$/ {print "reload"} /pgrep -f .\/usr\/local\/bin\/tvlink stage/ {print "wait"}' install.sh |
+  paste -sd ' ')" = 'settings placed reload wait settings'
 # What tvlink wrote beside the files in apt's directories (not the keyrings one, which apt does not read): this one,
 # and each one under the same name
 beside() { # file written

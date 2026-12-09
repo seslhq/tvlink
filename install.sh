@@ -117,19 +117,23 @@ for f in "${drop_ins[@]}"; do
   mv -f "$f.tvlink-new" "$f"
 done
 # Some earlier builds held new upgrades back on units with UPDATE_DAY: tvlink stage, a hold list at the end of 52tvlink,
-# and the files removed below. A stage of theirs may be running: its lock waited for, one that takes it later finds
-# the drop-ins above, as a canary's, and writes no list back.
-[ ! -e /run/tvlink-apt.lock ] || flock /run/tvlink-apt.lock rm -f /run/tvlink-apt.lock
-cat >"$apt_new" <<'EOF'
+# and the files removed below. A stage of theirs that holds its lock is waited for. One that runs later, from the old
+# tvlink and the units systemd still has loaded, may write a list back (some decided from UPDATE_DAY alone), so this
+# runs again once the new tvlink, which has no stage, and its units are in place (below systemctl daemon-reload).
+apt_settings() {
+  [ ! -e /run/tvlink-apt.lock ] || flock /run/tvlink-apt.lock rm -f /run/tvlink-apt.lock
+  cat >"$apt_new" <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=cloudflared"; };
 Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
-sync "$apt_new"
-mv -f "$apt_new" "$apt_conf"
-rm -f /etc/apt/apt.conf.d/53tvlink-stage{,.tmp} "$apt_conf".{tmp,tvlink-new,dpkg-tvstage} \
-  /var/lib/tvlink/apt-seen{,.tmp}
+  sync "$apt_new"
+  mv -f "$apt_new" "$apt_conf"
+  rm -f /etc/apt/apt.conf.d/53tvlink-stage{,.tmp} "$apt_conf".{tmp,tvlink-new,dpkg-tvstage} \
+    /var/lib/tvlink/apt-seen{,.tmp}
+}
+apt_settings
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not
 # use polkit actions (power off, network settings) or cron.
@@ -239,6 +243,13 @@ fi
 
 sync # all of it on the card before anything restarts
 systemctl daemon-reload
+# An earlier build's tvlink stage that started before the new tvlink was in place may still write its hold list: waited
+# for (5 min at most), then apt's settings written again. One started from now on runs the new tvlink: no stage.
+for ((i = 0; i < 60; i++)); do
+  pgrep -f '/usr/local/bin/tvlink stage( |$)' >/dev/null || break
+  sleep 5
+done
+apt_settings
 systemctl enable tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.timer tvlink-console.service \
   tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service
 restart
