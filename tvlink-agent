@@ -600,6 +600,117 @@ def run(argv, conf, splash=SPLASH, memo=None):
             restart_at = next_restart(conf.get("BROWSER_RESTART"), time.time())
 
 
+def test_run():
+    """run() with a stand-in browser and clock: page recovery and the browser restart, a frozen page, the dark screen,
+    a new BOARD_URL kept out then swapped in, and requests, one failing without stopping the rest."""
+    import contextlib
+    import io
+    global Browser, read_status, take_request, dark, network, clock_ok, save, CLI
+    was = Browser, read_status, take_request, dark, network, clock_ok, save, CLI, time.monotonic
+    board, other, clock, sc, made, saved = "https://board.example/", "https://other.example/", [0.0], {}, [], []
+
+    class Events:  # scripted (time, event); each empty wait moves the clock on; None (gone) at the end
+        def __init__(self, script):
+            self.script = sorted(script, key=lambda e: e[0])
+
+        def get_nowait(self):
+            if clock[0] >= sc["end"]:
+                return None
+            if self.script and self.script[0][0] <= clock[0]:
+                return self.script.pop(0)[1]
+            raise queue.Empty
+
+        def get(self, timeout):
+            try:
+                return self.get_nowait()
+            except queue.Empty:
+                clock[0] += timeout
+                raise
+
+    class Fake:
+        def __init__(self, argv):
+            self.sent, self.ran, self.stopped = [], [], False  # sent: (time, method, url or target, session)
+            self.events = Events(sc["events"] + [(0, {"method": "Page.frameNavigated", "params": {"frame": {
+                "url": board}}})])
+            made.append(self)
+
+        def attach(self):
+            return "s1", "t1"
+
+        def send(self, method, params=None, session=None, timeout=10):
+            params = params or {}
+            self.sent.append((clock[0], method, params.get("url") or params.get("targetId"), session))
+            if method in sc.get("fail", ()):
+                raise RuntimeError(f"{method}: failed")
+            if method == "Runtime.evaluate":
+                if (answer := sc["page"](clock[0])) is None:
+                    raise queue.Empty
+                return {"result": {"value": ["complete", *answer]}}
+            return {"data": "/9j/"} if method == "Page.captureScreenshot" else {}
+
+        def run(self, expression, session):
+            self.ran.append(expression)
+
+        def load(self, url):
+            self.sent.append((clock[0], "load", url, None))
+            return sc["load"](clock[0])
+
+        def stop(self):
+            self.stopped = True
+
+    def drive(**scenario):
+        """(rc, the browser, what was printed, memo, times the splash was navigated to)"""
+        sc.clear()
+        sc.update({"events": [], "end": 300, "page": lambda now: (board, 200), "status": lambda now: board},
+                  **scenario)
+        clock[0] = 0.0
+        memo, out = {"recoveries": [], "streak": 0}, io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = run(["chromium"], {}, SPLASH, memo)
+        b = made.pop()
+        return rc, b, out.getvalue(), memo, [t for t, m, url, _ in b.sent if m == "Page.navigate" and url == SPLASH]
+
+    Browser, time.monotonic, CLI = Fake, lambda: clock[0], "true"
+    read_status = lambda: ({"state": "ready", "url": sc["status"](clock[0]), "name": "lobby"}, 1.0)
+    take_request = lambda: sc.get("requests", {}).pop(int(clock[0]), "")
+    dark, network, clock_ok = lambda: sc.get("dark", False), lambda: "Wired", lambda: True
+    save = lambda path, data: saved.append(path)
+    try:
+        # Crashes a minute apart: three recoveries to the splash, the 4th within 10 min restarts the browser
+        crash = lambda t: (t, {"method": "Inspector.targetCrashed", "sessionId": "s1"})
+        rc, b, out, memo, navs = drive(events=[crash(t) for t in (10, 71, 132, 193)])
+        assert rc == "restart" and b.stopped and navs == [10, 71, 132], (rc, navs)
+        assert memo == {"recoveries": [], "streak": 4} and out.count("Recovering the page (crashed)") == 3, out
+        # Frozen: two health checks in a row with no answer, not one
+        rc, b, out, _, navs = drive(page=lambda now: None if 40 <= now < 100 else (board, 200), end=200)
+        assert rc == 1 and navs == [90] and "(frozen)" in out and not b.stopped, (navs, out)
+        assert drive(page=lambda now: None if 40 <= now < 70 else (board, 200), end=200)[4] == []
+        # An error page recovers; a 404 does not, and the badge says so
+        err = lambda now: ("chrome-error://chromewebdata/", 0) if now >= 50 else (board, 200)
+        assert drive(page=err, end=100)[4] == [60]
+        _, b, _, _, navs = drive(page=lambda now: (board, 404), end=100)
+        assert navs == [] and any("Board not found" in r for r in b.ran)
+        # Dark on purpose: no health checks, so no recovery
+        _, b, _, _, navs = drive(page=err, dark=True, end=200)
+        assert navs == [] and not any(m == "Runtime.evaluate" for _, m, _, _ in b.sent)
+        # A new BOARD_URL: a failed load keeps the old page, logged once, tried again a minute later; then swapped
+        # in, the old tab closed and the new one's session used from then on
+        rc, b, out, _, _ = drive(status=lambda now: other if now >= 50 else board, end=250,
+                                 load=lambda now: ("s2", "t2") if now >= 120 else (_ for _ in ()).throw(
+                                     RuntimeError("HTTP 404")))
+        assert [t for t, m, *_ in b.sent if m == "load"] == [50, 110, 170] and out.count("Page switch failed") == 1
+        assert {(170, "Target.activateTarget", "t2", None), (170, "Target.closeTarget", "t1", None)} <= set(b.sent)
+        health = [(t, s) for t, m, _, s in b.sent if m == "Runtime.evaluate"]
+        assert all(s == ("s2" if t > 170 else "s1") for t, s in health) and health[-1][1] == "s2", health
+        # Requests: each its call; one that fails is logged and the rest still run
+        saved.clear()
+        _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
+        assert "Request reload failed" in out and "Request: screenshot" in out and saved == [SCREEN]
+        assert any(m == "Page.captureScreenshot" for _, m, _, _ in b.sent) and any('"lobby"' in r for r in b.ran)
+    finally:
+        Browser, read_status, take_request, dark, network, clock_ok, save, CLI, time.monotonic = was
+
+
 def test():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
@@ -745,6 +856,7 @@ def test():
         for bad in (other, root + "/link.js", root + "/../status.js", root + "/sub/", root, root + "/", "/etc/passwd",
                     root + "/none.png", "/"):
             assert get(bad)[0] == 404, bad
+    test_run()
     print("ok")
 
 

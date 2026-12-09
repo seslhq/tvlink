@@ -338,6 +338,59 @@ def main():
         time.sleep(every if ok else min(every, 60 * 2 ** min(fails, 4)))  # after a failure: 2, 4, 8, 16 min
 
 
+def test_main():
+    """main(): no link clears, the read-only root pauses, a failing sync backs off 2, 4, 8, 16 min (never past the
+    sync interval), and only changes are logged."""
+    import contextlib
+    import io
+    global read_conf, overlay, sync, save_state, clear
+    was = read_conf, overlay, sync, save_state, clear, time.sleep
+    states, sleeps, sc = [], [], {}
+
+    class End(Exception):
+        pass
+
+    def sleep(secs):
+        sleeps.append(secs)
+        if not sc["results"]:
+            raise End
+
+    def stand_in(url, root=SYNC):
+        result = sc["results"].pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    def drive(conf, results=(), ro=False):
+        """(main's answer, what it printed)"""
+        sc.update(conf=conf, results=list(results), ro=ro)
+        states.clear()
+        sleeps.clear()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            try:
+                rc = main()
+            except End:
+                rc = None
+        return rc, out.getvalue()
+
+    read_conf, overlay, sync, clear = lambda: sc["conf"], lambda: sc["ro"], stand_in, lambda: states.append("clear")
+    save_state, time.sleep = lambda ok, msg: states.append((ok, msg)), sleep
+    link, down = "https://cdn.example.com/tv/manifest.json", OSError("Connection refused")
+    try:
+        assert drive({}) == (0, "") and states == ["clear"] and sleeps == []
+        rc, _ = drive({"CONTENT_URL": link}, [down], ro=True)
+        assert rc == 0 and states == [(True, "paused while the read-only root is on; the set from before plays")]
+        rc, out = drive({"CONTENT_URL": link, "CONTENT_SYNC_MIN": "60"}, [down] * 5 + ["2 files, new", "2 files, same"])
+        assert sleeps == [120, 240, 480, 960, 960, 3600, 3600] and len(states) == 7, sleeps
+        assert states[0] == (False, "Connection refused; kept the set before") and states[5] == (True, "2 files, new")
+        assert out.count("Sync failed: ") == 1 and out.count("Synced: ") == 2, out  # changes only
+        drive({"CONTENT_URL": link, "CONTENT_SYNC_MIN": "5"}, [down] * 4)
+        assert sleeps == [120, 240, 300, 300], sleeps
+    finally:
+        read_conf, overlay, sync, save_state, clear, time.sleep = was
+
+
 def test():
     import io
     global fetch, space
@@ -431,6 +484,8 @@ def test():
         # A bad checksum, a file over its size, or a missing one: refused, the live set kept, nothing left behind
         for bad, why in ((doc(entry("a.png", a), {**entry("c.png", a), "sha256": sha(b)}), "c.png: checksum"),
                          (doc(entry("a.png", a), {**entry("c.png", a), "size": 3}), "c.png: bigger"),
+                         (doc(entry("a.png", a), {**entry("c.png", a), "size": len(a) + 1}),
+                          f"c.png: {len(a)} bytes, not {len(a) + 1}"),  # a short body
                          (doc(entry("a.png", a), entry("d.png", a)), "d.png: HTTP 404")):
             served.update({url("c.png"): a, base: bad})
             try:
@@ -465,6 +520,11 @@ def test():
         served[base], fetched[:] = doc(entry("e.png", e1), entry("f.png", e2), entry("c.png", a)), []  # fixed
         assert sync(base, root).endswith(", new") and fetched == [base] + [url(n) for n in ("e.png", "f.png", "c.png")]
         assert open(f"{cur}/e.png", "rb").read() == e1 and CACHE not in os.listdir(root)  # all live: cache gone
+        # A live set whose own manifest is corrupt: nothing trusted from it, all fetched again
+        with open(os.path.join(cur, MANIFEST), "w") as f:
+            f.write("{")
+        fetched[:] = []
+        assert sync(base, root).endswith(", new") and len(fetched) == 4 and open(f"{cur}/c.png", "rb").read() == a
         third = os.path.realpath(cur)
         # Too little room on the card for what must be fetched: refused before any of it, the live set kept
         space, room = (lambda path: RESERVE + 5), space
@@ -503,6 +563,7 @@ def test():
                                                                       ("b.mp4", "b.mp4", sha(b))], made
         # A server that trickles a byte at a time: refused at the deadline, not held for good
         test_trickle(os.path.join(root, "slow.png"))
+    test_main()
     print("ok")
 
 

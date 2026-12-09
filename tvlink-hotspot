@@ -191,6 +191,61 @@ def main():
         time.sleep(TICK)
 
 
+def test_main():
+    """main() with a stand-in clock, network and nmcli: when it starts, stops and retries, and its passwords."""
+    import contextlib
+    import io
+    global read_conf, online, run, start, stop
+    was = read_conf, online, run, start, stop, time.monotonic, time.sleep
+    clock, log, sc = [0.0], [], {}
+
+    class End(Exception):
+        pass
+
+    def sleep(secs):
+        clock[0] += secs
+        if clock[0] >= sc["end"]:
+            raise End
+
+    def drive(net, end=1500, ok=lambda now: True, conf=None):
+        """[(time, what, password)]: start, stop and nmcli's calls"""
+        sc.update(net=net, end=end, ok=ok, conf=conf or {"HOTSPOT": "1", "HOTSPOT_MIN": "5"})
+        clock[0] = 0.0
+        log.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                main()
+            except End:
+                pass
+        return list(log)
+
+    read_conf, online = lambda: sc["conf"], lambda: sc["net"](clock[0])
+    def run(*cmd, timeout=60):  # nmcli noted; iw: nobody joined
+        if cmd[0] == "nmcli":
+            log.append((clock[0], " ".join(cmd[1:]), None))
+        return True, ""
+
+    start = lambda name, psk: (log.append((clock[0], "start", psk)), sc["ok"](clock[0]))[1]
+    stop = lambda: log.append((clock[0], "stop", None))
+    time.monotonic, time.sleep = lambda: clock[0], sleep
+    try:
+        # Offline 5 min: on. Up 10 min with nobody joined: a try of the networks, then on again with a new password.
+        # Back online: off. Offline again: on after another 5 min, a new password again.
+        got = drive(lambda now: 1000 <= now < 1100)
+        assert [(t, w) for t, w, _ in got] == [(300, "start"), (900, "stop"), (900, "-w 45 device connect wlan0"),
+                                               (900, "start"), (1000, "stop"), (1390, "start")], got
+        assert len({p for _, w, p in got if w == "start"}) == 3
+        # The try finds a network: off, and it stays off
+        got = drive(lambda now: any("device connect" in w for _, w, _ in log))
+        assert [w for _, w, _ in got if w in ("start", "stop")] == ["start", "stop"], got
+        # A start that fails waits another HOTSPOT_MIN before the next
+        got = drive(lambda now: False, 1000, lambda now: now >= 900)
+        assert [t for t, w, _ in got if w == "start"] == [300, 600, 900], got
+        assert drive(lambda now: False, conf={"HOTSPOT": "0"}) == [] and clock[0] == 0  # off: gone at once
+    finally:
+        read_conf, online, run, start, stop, time.monotonic, time.sleep = was
+
+
 def test():
     import tempfile
     global STATE
@@ -238,6 +293,7 @@ def test():
         save("tvlink-tv-lobby-01", "abcd-efgh-jkmn", gid=-1)  # no kiosk group: root only
         os.umask(mask)
         assert os.stat(STATE).st_mode & 0o777 == 0o600 and kiosk_gid() >= -1
+    test_main()
     print("ok")
 
 

@@ -7,8 +7,8 @@ set -euo pipefail
 # Files others read (the polkit rule, Chromium's policy, folders) get the same modes whatever umask sudo passed on;
 # private ones set their own.
 umask 022
-# Under the read-only overlay every change here would vanish at the next reboot.
-! grep -q ' / overlay ' /proc/mounts ||
+# Under the read-only overlay every change here would vanish at the next reboot. TVLINK_MOUNTS: as in tvlink (tests).
+! grep -q ' / overlay ' "${TVLINK_MOUNTS:-/proc/mounts}" ||
   { echo "The read-only root is on: turn it off (sudo tvlink overlay off) and reboot first" >&2; exit 1; }
 cd "$(dirname "$0")"
 BOOT=/boot/firmware

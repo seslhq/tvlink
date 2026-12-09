@@ -8,22 +8,27 @@ permissions:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    container: debian:trixie # the units' Python 3.13 and shellcheck
+    # Trixie, as the units run: Python 3.13, shellcheck, systemd. By digest, so a run changes only with a commit. Bump
+    # it by hand for a point release or monthly: docker buildx imagetools inspect debian:trixie gives the new digest.
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
     timeout-minutes: 5
     env:
       LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3
+      # Unpinned on purpose: Trixie's versions stay fixed within the release, and the archive is signed
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - name: 120 columns
+      - name: 120 columns (Markdown tables aside)
         run: |
-          grep -nE '.{121}' tvlink tvlink-* install.sh get.sh splash.html *.rules tests/* .github/*/* &&
-            exit 1 || test $? = 1
+          grep -nE '.{121}' tvlink tvlink-* tvlink.* install.sh get.sh splash.html *.rules tests/* .github/*/* \
+            .github/*.yml && exit 1 || test $? = 1
+          grep -nE '.{121}' *.md docs/*.md .github/*/*.md | grep -vE '^[^:]+:[0-9]+:\|' && exit 1 || test $? = 1
       - name: No em dashes
         run: "grep -rnIP --exclude-dir=.git '\\x{2014}' . && exit 1 || test $? = 1"
       - run: shellcheck tvlink install.sh get.sh tests/*.sh
+      # Also visudo on the sudoers file and systemd-analyze verify on the units: their section fails without them
       - run: tests/cli-test.sh
       - name: Python static checks (unused names, undefined names)
         run: pyflakes3 tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot
