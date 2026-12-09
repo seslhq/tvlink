@@ -216,14 +216,16 @@ def until(args, now, mode, on, off):
 
 
 def read_override(path=None, now=None):
-    """(power, until) of the override in force, or None: none set, unreadable, or ended."""
+    """(power, until) of the override in force, or None: none set, unreadable, or ended. An end further off than
+    tvlink override can set (or Infinity, NaN) is a bad file: None, not a crash on showing its time."""
     try:
         with open(path or OVERRIDE) as f:
             o = json.load(f)
         power, end = o["power"], float(o["until"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    return (power, end) if power in ("on", "off") and end > (time.time() if now is None else now) else None
+    now = time.time() if now is None else now
+    return (power, end) if power in ("on", "off") and now < end <= now + MAX_OVERRIDE + 86400 else None
 
 
 def when(ts):
@@ -334,9 +336,11 @@ class Power:
             print(f"Override: TV {o[0]} until {when(o[1])}" if o else f"Override over: back to POWER_MODE={self.mode}",
                   flush=True)
             self.held = o and o[0]
+            if not o and self.mode.startswith("manual"):  # its failed on, off or wake is not a manual mode's to resend
+                self.retry = None  # (manual+motion keeps only an arrival's wake, sent again while they stay)
         age = None if self.motion_at is None else now - self.motion_at
         want = wanted(self.mode, self.wall(), self.on, self.off, age, self.idle, self.held, self.trusted)
-        if self.retry and (want is None and self.mode == "manual" or (self.retry[0] == "off") != (want is False)):
+        if self.retry and (self.retry[0] == "off") != (want is False):
             self.retry = None  # no longer wanted
         if want is None:  # manual, no override: the TV is left alone, but for a power cut and arrivals
             self.prev = None
@@ -596,6 +600,9 @@ def test():
     pir.motion_detected = True
     sent = sim("manual+motion", hours=12, every=60, pir=pir, override=lambda t: 12 <= hour(t) < 14 and ("off", 0))[0]
     assert sent == [(9 * 3600, "off")], sent
+    # ... nor through an on override whose sends all fail: its retries end with it, no on an hour later
+    sent = sim("manual+motion", hours=3, pir=pir, fails=range(99), override=lambda t: t < 3600 and ("on", 0))[0]
+    assert sent and max(t for t, _ in sent) < 3600, sent
     # Overrides through a day in each mode: on from 23:00 to 01:00, off from 12:00 to 14:00. Each mode takes over again
     # when one ends; manual modes send nothing then.
     o = {23: "on", 0: "on", 12: "off", 13: "off"}
@@ -682,7 +689,9 @@ def test():
     with tempfile.TemporaryDirectory() as tmp:
         path, conf = os.path.join(tmp, "override"), os.path.join(tmp, "tvlink.conf")
         for text, want in (('{"power": "on", "until": 1000}', ("on", 1000.0)), ('{"power": "x", "until": 1000}', None),
-                           ('{"power": "off"}', None), ("{", None), ("[]", None)):
+                           ('{"power": "off"}', None), ("{", None), ("[]", None),
+                           ('{"power": "on", "until": 1e20}', None), ('{"power": "on", "until": Infinity}', None),
+                           ('{"power": "on", "until": NaN}', None)):  # time.localtime() would raise on the first two
             with open(path, "w") as f:
                 f.write(text)
             assert read_override(path, 999) == want and read_override(path, 1000) is None, text
