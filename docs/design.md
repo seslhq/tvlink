@@ -80,12 +80,18 @@ of the kiosk's group, and no other local account can.
   every power mode works with every method. CEC through `cec-ctl`: a TV that drops hotplug in standby is woken from
   the unregistered address, the only message the kernel still lets through. The modes need only one thing from a
   method: whether `status` can be believed. `unknown` (IR, or a TV that never answered) means no re-wake checks, so a
-  one-way method never loops; `standby` or `off` means wake again in on-time.
+  one-way method never loops; `standby` or `off` means wake again in on-time. A TV that answered and then misses two
+  checks is woken with `tvlink wake` (Image View On only): it may be on and silent, so its input is not taken. A
+  failed send (non-zero exit, or no CEC answer) is retried with a growing wait (30 s to an hour), never a storm.
+- **Power cuts.** Any boot without the planned-reboot marker (nightly reboot, `tvlink reboot`) is a power cut. The
+  marker is used up at the first start, whatever the method; the 10-minute window after a cut is kept in `/run` as
+  a monotonic deadline, so a restart (eg after a hung `cec-ctl`) resumes it, and the loop runs it tick by tick, so
+  clock trust, overrides and motion are handled meanwhile.
 - **Overrides as instants, in tvlink-power.** An override replaces the mode's answer to "should the TV be on" and
   nothing else, so it reuses on-time and off-hours handling and works with every mode and method; manual modes, which
   have no answer, get one only while it lasts. Its end is stored as an absolute time (Unix seconds), not wall time, so
-  restarts, reboots, clock changes and NTP jumps all leave it right; it is honoured only once the clock can be
-  trusted. tvlink-power rereads the root-only file every second (cheap, no card writes) instead of being restarted,
+  restarts, reboots, clock changes and NTP jumps all leave it right; it is set and honoured only once the clock can
+  be trusted. tvlink-power rereads the root-only file every second (cheap, no card writes) instead of being restarted,
   and its `override` subcommand holds the parsing, so the logic and its self-tests sit in one place. Without a length
   it ends at the next `TV_ON` or `TV_OFF`, the thermostat's "hold until the next change"; modes without hours need
   one, rather than a made-up default.

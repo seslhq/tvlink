@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -s
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 """TV power: always on, on-hours, plus motion wake, manual, or manual plus motion wake, by any POWER_METHOD.
@@ -8,45 +8,53 @@ POWER_MODE in tvlink.conf:
   always    on 24/7
   schedule  on from TV_ON to TV_OFF; standby at TV_OFF
   motion    as schedule, and outside those hours a sensor on MOTION_PIN wakes it; standby after IDLE_MIN without motion
-  manual    people use the TV remote; the Pi only wakes the TV after a power cut (a boot that was not the planned
-            nightly reboot)
+  manual    people use the TV remote; the Pi only wakes the TV after a power cut (a boot that was not planned: the
+            nightly reboot, tvlink reboot and the console's Reboot are; sudo reboot is not)
   manual+motion  as manual, and the sensor wakes the TV when someone arrives after IDLE_MIN with nobody seen; the
             Pi never sends standby, so a TV switched off while people are still in the room stays off (with a PIR,
             people sitting still for IDLE_MIN count as gone: use an mmWave sensor where people sit)
 On-time starts with `tvlink on` (wakes a TV that is not on, claims its input). Every 5 min after that the TV is woken
-again if it reports standby, or if it answered before and has gone silent (some TVs drop hotplug in standby), so in
-on-time any standby is undone, even one from the remote. A TV that never answers is only woken when on-time starts.
-Standby is sent when on-time ends and at any start in off-hours; after a power cut it is re-sent for 10 min while the
-TV may still be coming on. Until the clock can be trusted (NTP synced, or the RTC holds a sane date) the TV stays on.
+again if it reports standby, or if it answered before and then misses two checks 30 s apart (some TVs drop hotplug in
+standby): `tvlink wake`, which leaves the input alone, as the TV may be on and just silent. So in on-time any standby
+is undone, even one from the remote. A TV that never answers is only woken when on-time starts. Standby is sent when
+on-time ends and at any start in off-hours; after a power cut it is re-sent for 10 min while the TV may still be
+coming on. An on or off that fails (an error, or no CEC answer) is sent again after 30 s, 2, 5 and 15 min, then
+hourly. Until the clock can be trusted (NTP synced, or the RTC holds a sane date) the TV stays on.
 
 POWER_METHOD: how `tvlink on|off` reaches the TV. cec answers status queries. ir never does (status unknown), so it is
 handled as a TV that never answers: codes at the boundaries and after a power cut, never a re-wake loop. signal
 reports what was last sent (on or off; off counts as standby). none: this exits.
 
 An override (tvlink override) forces the TV on or off over any mode until an instant it stores, so a restart, a
-reboot or a clock change keeps it; it is honoured once the clock can be trusted. While it lasts the TV is handled as in
-on-time (on) or off-hours (off); when it ends the mode takes over again, and manual modes send nothing.
+reboot or a clock change keeps it; it is set and honoured only once the clock can be trusted. While it lasts the TV is
+handled as in on-time (on) or off-hours (off); when it ends the mode takes over again, and manual modes send nothing.
 """
+import fcntl
 import glob
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, time as dtime, timedelta
 
 CLI = "/usr/local/bin/tvlink"
 MODES = ("always", "schedule", "motion", "manual", "manual+motion")
 POLL = 300  # seconds between power checks during on-time
-# tmpfs: present means this boot already ran, eg a restart after `tvlink set`
+# tmpfs: this boot's post-power-cut window, so a restart (tvlink set, a hung tvlink) resumes it: when it ends
+# (monotonic), 0 when there is none, inf while a manual wake waits for the clock
 STARTED = "/run/tvlink-power"
-PLANNED = "/boot/firmware/.tvlink-planned-reboot"  # left by the nightly reboot
+PLANNED = "/boot/firmware/.tvlink-planned-reboot"  # left by the nightly reboot and tvlink reboot
 SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd creates it once NTP has synced this boot
 RTC = "/sys/class/rtc/rtc0/since_epoch"  # Pi 5 RTC: kept across a warm reboot, across a power cut only with a battery
 CLOCK_FLOOR = 1793491200  # 2026-11-01: an RTC reading before this has lost power
 OVERRIDE = "/var/lib/tvlink/override"  # root only: {"power": "on", "until": epoch}
 MAX_OVERRIDE = 31 * 86400
+CUT = 600  # after a power cut: standby re-sent (modes with hours) or wakes tried (manual modes) for 10 min
+RETRY = (30, 120, 300, 900, 3600)  # seconds before a failed on or off is sent again; the last repeats
+INF = float("inf")
 
 
 def read_conf(cli=CLI, **run):
@@ -142,41 +150,46 @@ def clock_ok():
         return False
 
 
-def after_power_cut():
-    """True on the first run after a boot that was not the planned nightly reboot, eg a power cut."""
-    if os.path.exists(STARTED):
-        return False
-    open(STARTED, "w").close()
+def after_power_cut(now):
+    """When this boot's post-power-cut window ends (monotonic, now: time.monotonic()): now + CUT on the first run
+    after a boot that was not planned (eg a power cut, or sudo reboot), 0 after a planned one. Kept in STARTED, so a
+    restart resumes the window rather than losing it."""
+    try:
+        with open(STARTED) as f:
+            return float(f.read())
+    except FileNotFoundError:
+        pass
+    except ValueError:  # an older version's empty marker
+        return 0.0
     planned = os.path.exists(PLANNED)
+    mark_cut(0.0 if planned else now + CUT)
     if planned:
         os.remove(PLANNED)
-    return not planned
+    return 0.0 if planned else now + CUT
 
 
-def follow_up(action, seen, answered):
-    """After a check or settle, what to send given what the TV reports: on, standby (or off: signal), unknown."""
+def mark_cut(end):
+    with open(STARTED, "w") as f:
+        f.write(f"{end}\n")
+
+
+def follow_up(action, seen, answered, silent=False):
+    """After a check or settle, what to do given what the TV reports: on, standby (or off: signal), unknown. silent:
+    the check before went unanswered too. A TV that answered before and goes silent may have dropped hotplug in
+    standby, or missed a query while on: recheck in 30 s, then wake it without claiming its input."""
     asleep = seen in ("standby", "off")
     if action == "settle":
         return None if asleep else "off"
-    if action == "check" and (asleep or (seen == "unknown" and answered)):
-        return "on"  # standby, or silent after answering before: it dropped hotplug in standby
+    if action == "check" and asleep:
+        return "on"
+    if action == "check" and seen == "unknown" and answered:
+        return "wake" if silent else "recheck"
     return None
 
 
 def check_at(action, now, cur):
     """When the next power check is due after action: POLL after on or a check, 30 s after off or a settle."""
     return now + POLL if action in ("on", "check") else now + 30 if action in ("off", "settle") else cur
-
-
-def wake_after_cut(tv, sleep=time.sleep, tries=20):
-    """Manual modes after a power cut: wake the TV, which may still be starting up; stop once a wake got through."""
-    woke = False
-    for _ in range(tries):
-        seen = tv("status")
-        if seen == "on" or (woke and seen != "standby"):  # no input grabbing once it is on
-            break
-        woke = "woken" in tv("on")
-        sleep(30)
 
 
 def next_at(now, times):
@@ -218,122 +231,217 @@ def when(ts):
 
 
 def override(args, path=None):
-    """tvlink override: show, set (on|off [DURATION|until HH:MM]) or clear. Written root only, beside then renamed."""
+    """tvlink override: show, set (on|off [DURATION|until HH:MM]) or clear. One writer at a time (a lock on the
+    folder); written root only under a name of its own, flushed, renamed over, the folder flushed."""
     path = path or OVERRIDE
     if not args:
         o = read_override(path)
         return f"{o[0]} until {when(o[1])}" if o else "none"
-    if args == ["clear"]:
+    if args != ["clear"]:
+        if args[0] not in ("on", "off"):
+            raise ValueError("Usage: sudo tvlink override [on|off [DURATION|until HH:MM]|clear]")
+        conf = read_conf(CLI)
+        if conf.get("POWER_METHOD", "cec") == "none":
+            raise ValueError("POWER_METHOD=none: the Pi never turns the TV on or off")
+        if not clock_ok():  # its end would come from a wrong clock
+            raise ValueError("The clock is not set yet (no NTP sync, no RTC time): try again once it has synced")
+        mode, on, off, _, _ = settings(conf)
+        end = until(args[1:], datetime.now(), mode, on, off)
+    folder = os.open(os.path.dirname(path) or ".", os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(folder, fcntl.LOCK_EX)
+        if args == ["clear"]:
+            try:
+                os.remove(path)
+            except FileNotFoundError:
+                pass
+            return "Override cleared: back to the power mode"
+        fd, tmp = tempfile.mkstemp(prefix=".override.", dir=os.path.dirname(path) or ".")  # 0600
         try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        return "Override cleared: back to the power mode"
-    if args[0] not in ("on", "off"):
-        raise ValueError("Usage: sudo tvlink override [on|off [DURATION|until HH:MM]|clear]")
-    conf = read_conf(CLI)
-    if conf.get("POWER_METHOD", "cec") == "none":
-        raise ValueError("POWER_METHOD=none: the Pi never turns the TV on or off")
-    mode, on, off, _, _ = settings(conf)
-    end = until(args[1:], datetime.now(), mode, on, off)
-    fd = os.open(f"{path}.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump({"power": args[0], "until": int(end)}, f)
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(f"{path}.tmp", path)
+            with os.fdopen(fd, "w") as f:
+                json.dump({"power": args[0], "until": int(end)}, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            os.remove(tmp)
+            raise
+        os.fsync(folder)
+    finally:
+        os.close(folder)
     return f"Override: TV {args[0]} until {when(end)}"
 
 
 def tv(action):
-    """tvlink on|off|status. Returns its output (status: on, standby or unknown); on and off output also goes to the
-    journal. A hung cec-ctl raises after 60 s and systemd restarts the service."""
-    out = subprocess.run([CLI, action], stdout=subprocess.PIPE, text=True, timeout=60).stdout.strip()
-    if action != "status" and out:
+    """tvlink on|off|wake|status. status: on, standby, off (signal) or unknown. on, off and wake: the output (also to
+    the journal), or None when it did not get through (an error, eg CEC busy or IR can't send, or no CEC adapter
+    answered). A hung cec-ctl raises after 60 s and systemd restarts the service, which resumes from STARTED."""
+    p = subprocess.run([CLI, action], stdout=subprocess.PIPE, text=True, timeout=60)
+    out = p.stdout.strip()
+    if action == "status":
+        return out
+    if out:
         print(out, flush=True)
-    return out
+    lines = out.split("\n")
+    return out if p.returncode == 0 and out and not all(ln.endswith("no answer") for ln in lines) else None
+
+
+class Power:
+    """main()'s loop, one tick a second. Clocks, the override, the sensor and tvlink come in as arguments, so the test
+    runs this loop itself. cut_end: when the post-power-cut window ends (after_power_cut)."""
+
+    def __init__(self, mode, on, off, idle, cut_end, tv=tv, pir=None, clock=clock_ok, override=read_override,
+                 wall=datetime.now, mono=time.monotonic, mark=mark_cut):
+        self.mode, self.on, self.off, self.idle, self.cut_end, self.tv, self.pir = mode, on, off, idle, cut_end, tv, pir
+        self.clock, self.override, self.wall, self.mono, self.mark = clock, override, wall, mono, mark
+        self.trusted = clock()
+        self.prev, self.next_check, self.motion_at, self.state, self.held = None, 0.0, None, None, None
+        self.answered = self.silent = self.woke = False
+        self.retry = None  # a send that failed: (action, when to send it again, failures before)
+        self.cut_try = 0.0  # manual modes: the next post-cut wake
+        self.hold_until = mono() + CUT  # ... how long it may wait for the clock to judge an off override
+        self.last = mono()  # manual+motion: anyone here at a start (power cut, reboot, tvlink set) is already here
+
+    def set_cut(self, end):
+        self.cut_end = end
+        self.mark(end)
+
+    def send(self, action, now):
+        """tvlink on, off or wake; one that fails is sent again after the next of RETRY's waits."""
+        out = self.tv(action)
+        if out is not None:
+            self.retry = None
+            return out
+        n = self.retry[2] + 1 if self.retry and self.retry[0] == action else 0
+        wait = RETRY[min(n, len(RETRY) - 1)]
+        self.retry = (action, now + wait, n)
+        print(f"TV {action} did not get through: trying again in {wait} s", flush=True)
+        return None
+
+    def tick(self):
+        if not self.trusted and self.clock():
+            self.trusted = True
+            print("Clock set", flush=True)
+        now = self.mono()
+        moving = self.pir is not None and self.pir.motion_detected  # held high while someone stays, eg PIR or mmWave
+        if moving:
+            self.motion_at = now
+        arrived = False  # manual+motion: last moves on every tick, so an override ending is never taken for an arrival
+        if self.mode == "manual+motion":
+            arrived, self.last = presence(self.last, now, moving, self.idle)
+        o = self.override() if self.trusted else None
+        if (o and o[0]) != self.held:
+            print(f"Override: TV {o[0]} until {when(o[1])}" if o else f"Override over: back to POWER_MODE={self.mode}",
+                  flush=True)
+            self.held = o and o[0]
+        age = None if self.motion_at is None else now - self.motion_at
+        want = wanted(self.mode, self.wall(), self.on, self.off, age, self.idle, self.held, self.trusted)
+        if self.retry and (want is None and self.mode == "manual" or (self.retry[0] == "off") != (want is False)):
+            self.retry = None  # no longer wanted
+        if want is None:  # manual, no override: the TV is left alone, but for a power cut and arrivals
+            self.prev = None
+            self.manual(now, arrived)
+            return
+        if self.mode.startswith("manual"):  # an override in force: no manual wake, but an off one settles as off-hours
+            self.cut_try = INF
+        if self.cut_end == INF:  # held in a manual mode (or before a restart in a mode with hours): the window starts
+            self.set_cut(now + CUT)
+        if self.prev is None:  # first tick: wake in on-hours, one standby in off-hours (a restart must not leave it on)
+            self.prev = not want
+        action = step(want, self.prev, now >= self.next_check, now < self.cut_end)
+        nxt = None
+        if action in ("check", "settle"):
+            seen = self.tv("status")
+            self.answered = self.answered or seen == "on"
+            if seen != self.state:
+                self.state = seen
+                print(f"TV reports {seen}", flush=True)
+            send = follow_up(action, seen, self.answered, self.silent)
+            self.silent = send == "recheck"
+            if self.silent:
+                nxt = now + 30
+            elif send:
+                self.send(send, now)
+        elif action:
+            self.send(action, now)
+        elif self.retry and now >= self.retry[1]:
+            self.send(self.retry[0], now)
+        self.next_check, self.prev = nxt or check_at(action, now, self.next_check), want
+
+    def manual(self, now, arrived):
+        """Manual modes with no override. After a power cut, wake the TV (it may still be starting up) every 30 s for
+        10 min; stop once it reports on, or a wake got through and it does not report standby (no input grabbing once
+        it is on). An off override can't be judged before the clock is trusted (it reads behind): one on file holds the
+        wake for up to 10 min, until it is. An override in force cancels the wake: once it ends, the window is closed.
+        manual+motion: wake on an arrival, never send standby."""
+        if self.cut_try == INF and self.cut_end:
+            self.set_cut(0.0)  # in STARTED too, so a restart does not wake it again
+        if self.cut_try <= now < self.cut_end:
+            o = None if self.trusted else self.override()
+            if o and o[0] == "off" and now < self.hold_until:
+                if self.cut_end != INF:
+                    print("Power cut, but an off override may be in force: waiting up to 10 min for the clock",
+                          flush=True)
+                    self.set_cut(INF)
+            else:
+                if self.cut_end == INF:
+                    self.set_cut(now + CUT)
+                seen = self.tv("status")
+                if seen == "on" or (self.woke and seen != "standby"):
+                    self.set_cut(0.0)
+                else:
+                    self.woke = "woken" in (self.tv("on") or "")
+                    self.cut_try = now + 30
+        if self.mode == "manual+motion":
+            if arrived:
+                print("Motion after a quiet spell: waking the TV", flush=True)
+                self.send("on", now)
+            elif self.retry and now >= self.retry[1] and now - self.last < self.idle:  # still here
+                self.send(self.retry[0], now)
 
 
 def main():
-    conf = read_conf()
+    conf = read_conf(CLI)
     method = conf.get("POWER_METHOD", "cec")
+    cut_end = after_power_cut(time.monotonic())  # even with none: the planned-reboot marker is this boot's
     if method == "none":
         print("POWER_METHOD=none: not controlling the TV", flush=True)
         return
     mode, on, off, idle, pin = settings(conf)
-    power_cut = after_power_cut()
     pir = None
     if mode in ("motion", "manual+motion"):
+        ir = (conf.get("IR_TX_PIN"), conf.get("IR_RX_PIN")) if method == "ir" else ()
         try:
+            if str(pin) in ir:
+                raise ValueError("an IR pin too: set another MOTION_PIN")
             from gpiozero import MotionSensor
             pir = MotionSensor(pin)
+            print(f"Motion sensor on GPIO{pin}: ready", flush=True)
         except Exception as e:  # no sensor, no gpiozero, wrong pin: still keep on-hours (or manual)
             print(f"Motion sensor on GPIO{pin} unavailable ({e}): no motion wake", flush=True)
     for _ in range(30 if method == "cec" else 0):  # /dev/cec* can appear after boot starts this
         if glob.glob("/dev/cec*"):
             break
         time.sleep(1)
-    trusted = clock_ok()
+    power = Power(mode, on, off, idle, cut_end, pir=pir)
     if mode.startswith("manual"):
-        forced = trusted and read_override()  # an override in force decides, not the power cut
         print(f"POWER_MODE={mode} by {method}: "
-              + ("power cut, waking the TV" if power_cut and not forced else "leaving the TV alone"),
-              flush=True)
-        if power_cut and not forced:
-            wake_after_cut(tv)
+              + ("power cut, waking the TV" if cut_end > time.monotonic() else "leaving the TV alone"), flush=True)
         if pir is not None:
             print(f"Motion wake after {idle // 60} min with nobody seen", flush=True)
     else:
         print(f"POWER_MODE={mode} by {method}" + ("" if mode == "always" else f" {on:%H:%M}-{off:%H:%M}")
               + (f", idle {idle // 60} min" if mode == "motion" else ""), flush=True)
-        if not trusted:
+        if not power.trusted:
             print("Clock not set yet (no NTP sync, no RTC time): keeping the TV on until it is", flush=True)
-    settle_until = time.monotonic() + 600 if power_cut else 0.0  # a TV set to come back on after a cut may be slow
-    prev, next_check, motion_at, state, answered, held = None, 0.0, None, None, False, None
-    last = time.monotonic()  # manual+motion: anyone here at a start (power cut, reboot, tvlink set) is already here
     while True:
-        if not trusted and clock_ok():
-            trusted = True
-            print("Clock set", flush=True)
-        now = time.monotonic()
-        moving = pir is not None and pir.motion_detected  # held high while someone stays, eg PIR or mmWave
-        if moving:
-            motion_at = now
-        o = read_override() if trusted else None
-        if (o and o[0]) != held:
-            print(f"Override: TV {o[0]} until {when(o[1])}" if o else f"Override over: back to POWER_MODE={mode}",
-                  flush=True)
-            held = o and o[0]
-        age = None if motion_at is None else now - motion_at
-        want = wanted(mode, datetime.now(), on, off, age, idle, held, trusted)
-        if mode == "manual+motion":  # wake on an arrival, never send standby
-            wake, last = presence(last, now, moving, idle)
-            if wake and want is None:
-                print("Motion after a quiet spell: waking the TV", flush=True)
-                tv("on")
-        if want is None:  # manual, no override: the TV is left alone
-            prev = None
-            time.sleep(1)
-            continue
-        if prev is None:  # first tick: wake in on-hours, one standby in off-hours (a restart must not leave it on)
-            prev = not want
-        action = step(want, prev, now >= next_check, now < settle_until)
-        if action in ("check", "settle"):
-            seen = tv("status")
-            answered = answered or seen == "on"
-            if seen != state:
-                state = seen
-                print(f"TV reports {state}", flush=True)
-            if send := follow_up(action, seen, answered):
-                tv(send)
-        elif action:
-            tv(action)
-        next_check, prev = check_at(action, now, next_check), want
+        power.tick()
         time.sleep(1)
 
 
 def test():
-    import tempfile
+    import contextlib
+    import io
     global STARTED, PLANNED, SYNCED, RTC, CLI
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
         cli = os.path.join(tmp, "tvlink")
@@ -384,30 +492,51 @@ def test():
     assert step(False, False, True, True) == "settle" and step(False, False, False, True) is None
     assert step(False, False, True, False) is None and step(True, True, True, True) == "check"
     assert follow_up("check", "standby", False) == "on" and follow_up("check", "off", False) == "on"  # signal: off
-    assert follow_up("check", "unknown", True) == "on" and follow_up("check", "unknown", False) is None  # IR: never
+    assert follow_up("check", "unknown", False) is None  # IR, or a TV that never answered: never
+    assert follow_up("check", "unknown", True) == "recheck" and follow_up("check", "unknown", True, True) == "wake"
     assert follow_up("check", "on", True) is None and follow_up("settle", "unknown", False) == "off"
     assert follow_up("settle", "standby", True) is None and follow_up("settle", "off", True) is None
-    # Each method through a day from a power cut at 03:00, as main() runs it, the TV back on by itself after the cut,
-    # and turned off at 12:00 (the remote; the console for signal). What each reports: CEC the truth, IR nothing,
-    # signal the last send.
+
+    class Pir:
+        motion_detected = False
+
+    def sim(mode, method="cec", hours=24, cut=0.0, power="on", answers=None, fails=(), at=None, every=30,
+            clock=lambda t: True, override=lambda t: None, pir=None):
+        """main()'s loop (Power) from 03:00 for hours, a tick every `every` s, with a fake TV: what each method reports
+        (CEC the truth, IR nothing, signal the last send) or answers(t, power); the sends numbered in fails fail;
+        at(t, tv) changes things first. Returns the sends as (seconds, action), a failed one marked !, the windows
+        marked in STARTED and the log."""
+        t, tvs, sent, marks, log = [0], {"power": power}, [], [], io.StringIO()
+
+        def fake(action):
+            if action == "status":
+                if answers:
+                    return answers(t[0], tvs["power"])
+                cec = "standby" if tvs["power"] == "off" else "on"
+                return {"cec": cec, "ir": "unknown", "signal": tvs["power"]}[method]
+            sent.append((t[0], action + "!" * (len(sent) in fails)))
+            if sent[-1][1].endswith("!"):
+                return None
+            tvs["power"] = "off" if action == "off" else "on"
+            return {"cec": "/dev/cec0: standby sent" if action == "off" else "/dev/cec0: TV woken",
+                    "ir": f"IR: power {action} sent", "signal": f"HDMI signal {action}"}[method]
+        with contextlib.redirect_stdout(log):
+            p = Power(mode, six, ten, 900, cut, tv=fake, pir=pir, clock=lambda: clock(t[0]),
+                      override=lambda: override(t[0]), wall=lambda: d(3) + timedelta(seconds=t[0]), mono=lambda: t[0],
+                      mark=marks.append)
+            while t[0] < hours * 3600:
+                if at:
+                    at(t[0], tvs)
+                p.tick()
+                t[0] += every
+        return sent, marks, log.getvalue()
+    hour = lambda t: (3 + t // 3600) % 24
+    # Each method through a day from a power cut at 03:00, the TV back on by itself after the cut, and turned off at
+    # 12:00 (the remote; the console for signal).
     for mode in ("always", "schedule", "motion"):
         for method in ("cec", "ir", "signal"):
-            power, sent, prev, next_check, answered = "on", [], None, 0, False
-            for t in range(0, 24 * 3600, 30):
-                now = d(3) + timedelta(seconds=t)
-                if now == d(12):
-                    power = "off"
-                want = want_on(mode, now, six, ten, None, 900)
-                prev = not want if prev is None else prev
-                action = send = step(want, prev, t >= next_check, t < 600)
-                if action in ("check", "settle"):
-                    seen = {"cec": "standby" if power == "off" else "on", "ir": "unknown", "signal": power}[method]
-                    answered = answered or seen == "on"
-                    send = follow_up(action, seen, answered)
-                if send:
-                    sent.append((now.hour, send))
-                    power = send
-                next_check, prev = check_at(action, t, next_check), want
+            sent = [(hour(t), a) for t, a in sim(mode, method, cut=CUT,
+                                                 at=lambda t, tv: t == 9 * 3600 and tv.update(power="off"))[0]]
             ons = [h for h, a in sent if a == "on"]
             offs = [h for h, a in sent if a == "off" and h != 3]
             assert offs == ([] if mode == "always" else [22]), (mode, method, sent)
@@ -417,27 +546,61 @@ def test():
             else:  # one standby after the cut, which the TV reports; the 12:00 standby undone at the next check
                 assert ons == ([3, 12] if mode == "always" else [6, 12]), (mode, method, sent)
                 assert sent.count((3, "off")) == (0 if mode == "always" else 1), (mode, method, sent)
-    # Manual modes after a power cut: wake until a wake gets through, then leave the TV alone
+    # A send that fails (IR can't send, no CEC answer) is sent again after 30 s, then 2, 5, 15 min, then hourly, until
+    # it gets through or is no longer wanted
+    sent, _, log = sim("schedule", "ir", hours=4, fails={1})
+    assert sent == [(0, "off"), (3 * 3600, "on!"), (3 * 3600 + 30, "on")] and "trying again in 30 s" in log, sent
+    sent = sim("schedule", "ir", hours=20, fails=range(1, 99))[0]
+    times = [t for t, a in sent if a == "on!"]
+    assert [b - a for a, b in zip(times, times[1:])] == [30, 120, 300, 900] + [3600] * 15, times
+    assert times[-1] < 19 * 3600 and (19 * 3600, "off!") in sent  # 22:00: on is no longer wanted
+    # A CEC TV that answered, then misses a check while on: checked again 30 s later, nothing sent if it answers then;
+    # two misses in a row: woken without claiming its input, as it may be on and silent. Never answered: nothing.
+    calls = iter(["on", "unknown", "on", "unknown", "unknown"])
+    sent = sim("always", "cec", hours=1, answers=lambda t, p: next(calls, "on"))[0]
+    assert sent == [(0, "on"), (960, "wake")], sent
+    assert sim("always", "cec", hours=2, answers=lambda t, p: "unknown")[0] == [(0, "on")]
+    # Manual modes after a power cut: wake every 30 s until it reports on, or a wake got through and it does not
+    # report standby; 10 min at most (IR never says woken); the window closed in STARTED once done
     for seen, wakes in ((["on"], 0), (["standby", "on"], 1), (["unknown", "unknown", "unknown"], 1),
                         (["standby", "standby", "on"], 2), (["standby"] * 20, 20)):
-        calls, log = iter(seen), []
-        fake = lambda a: log.append(a) or (next(calls, "standby") if a == "status" else "HDMI: TV woken")
-        wake_after_cut(fake, lambda s: None)
-        assert log.count("on") == wakes, (seen, log)
+        calls = iter(seen)
+        sent, marks, _ = sim("manual", hours=1, cut=CUT, answers=lambda t, p: next(calls, "standby"))
+        assert [a for _, a in sent] == ["on"] * wakes and marks == ([] if wakes == 20 else [0.0]), (seen, sent, marks)
+    assert [a for _, a in sim("manual", "ir", hours=1, cut=CUT)[0]] == ["on"] * 20
+    assert sim("manual", hours=1)[0] == [] and sim("schedule", hours=1)[0] == [(0, "off")]  # no cut: no wake
+    # ... the clock not trusted yet: an off override on file may be in force (the clock reads behind), so the wake
+    # waits; once trusted the override decides (standby), or the wake goes ahead if it has ended
+    sent, marks, _ = sim("manual", hours=1, cut=CUT, clock=lambda t: t >= 300, override=lambda t: ("off", 1e12))
+    assert sent == [(300, "off")] and marks == [INF, 300 + CUT], (sent, marks)
+    # ... an off override in force: standby re-sent for 10 min as in off-hours, never a wake; the window closed when
+    # it ends
+    for mode in ("manual", "manual+motion"):
+        sent, marks, _ = sim(mode, hours=1, cut=CUT, override=lambda t: t < 1200 and ("off", 1e12),
+                             at=lambda t, tv: t == 120 and tv.update(power="on"))
+        assert sent == [(0, "off"), (120, "off")] and marks == [0.0], (mode, sent, marks)
+    sent, marks, _ = sim("manual", hours=1, cut=CUT, power="off", clock=lambda t: t >= 300,
+                         override=lambda t: ("off", 1e12) if t < 300 else None)
+    assert sent == [(300, "on")] and marks == [INF, 300 + CUT, 0.0], (sent, marks)
+    sent, marks, _ = sim("manual", hours=1, cut=CUT, power="off", clock=lambda t: False,
+                         override=lambda t: ("off", 1e12))  # no clock in 10 min: woken, as before overrides
+    assert sent == [(600, "on")] and marks == [INF, 600 + CUT, 0.0], (sent, marks)
+    sent, marks, _ = sim("schedule", "ir", hours=1, cut=INF)  # held, then a restart in a mode with hours: its window
+    assert sent.count((0, "off")) == 1 and len(sent) == 20 and marks == [CUT], (sent, marks)
+    # manual+motion: an arrival's wake that fails is sent again while they stay
+    pir = Pir()
+    sent = sim("manual+motion", hours=1, fails={0}, pir=pir,
+               at=lambda t, tv: setattr(pir, "motion_detected", 1200 <= t < 1800))[0]
+    assert sent == [(1200, "on!"), (1230, "on")], sent
+    # ... someone there all through an off override (sensor held high): its end is not an arrival, nothing is sent
+    pir.motion_detected = True
+    sent = sim("manual+motion", hours=12, every=60, pir=pir, override=lambda t: 12 <= hour(t) < 14 and ("off", 0))[0]
+    assert sent == [(9 * 3600, "off")], sent
     # Overrides through a day in each mode: on from 23:00 to 01:00, off from 12:00 to 14:00. Each mode takes over again
-    # when one ends; manual modes send nothing then. Until the clock can be trusted they wait.
+    # when one ends; manual modes send nothing then.
+    o = {23: "on", 0: "on", 12: "off", 13: "off"}
     for mode in MODES:
-        prev, sent = None, []
-        for t in range(0, 24 * 3600, 60):
-            now = d(3) + timedelta(seconds=t)
-            want = wanted(mode, now, six, ten, None, 900, {23: "on", 0: "on", 12: "off", 13: "off"}.get(now.hour))
-            if want is None:
-                prev = None
-                continue
-            prev = not want if prev is None else prev
-            if action := step(want, prev, False):
-                sent.append((now.hour, action))
-            prev = want
+        sent = [(hour(t), a) for t, a in sim(mode, every=60, override=lambda t: hour(t) in o and (o[hour(t)], 0))[0]]
         assert sent == {"always": [(3, "on"), (12, "off"), (14, "on")],
                         "manual": [(12, "off"), (23, "on")], "manual+motion": [(12, "off"), (23, "on")]}.get(
             mode, [(3, "off"), (6, "on"), (12, "off"), (14, "on"), (22, "off"), (23, "on"), (1, "off")]), (mode, sent)
@@ -476,10 +639,34 @@ def test():
     assert settings({"TV_ON": "06:00", "TV_OFF": "22:00", "IDLE_MIN": "0"})[3] == 60  # 0 would never wake
     with tempfile.TemporaryDirectory() as tmp:
         STARTED, PLANNED = os.path.join(tmp, "started"), os.path.join(tmp, "planned")
-        assert after_power_cut() and not after_power_cut()  # power cut, then a service restart in the same boot
+        assert after_power_cut(100) == 100 + CUT  # power cut: its window
+        assert after_power_cut(400) == 100 + CUT  # a restart in the same boot (tvlink set, a hung tvlink) resumes it
+        mark_cut(0.0)
+        assert after_power_cut(500) == 0  # done
         os.remove(STARTED)
         open(PLANNED, "w").close()
-        assert not after_power_cut() and not os.path.exists(PLANNED)  # nightly reboot: marker used up
+        assert after_power_cut(100) == 0 and not os.path.exists(PLANNED)  # nightly reboot: marker used up
+        open(STARTED, "w").close()
+        assert after_power_cut(100) == 0  # an older version's marker
+        # POWER_METHOD=none still uses up the marker, so a later power cut is not taken for a planned reboot
+        os.remove(STARTED)
+        open(PLANNED, "w").close()
+        CLI = os.path.join(tmp, "tvlink")
+        with open(CLI, "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = show ] && echo POWER_METHOD=none && exit\nprintf "$TV_OUT"; exit "$TV_RC"\n')
+        os.chmod(CLI, 0o755)
+        with contextlib.redirect_stdout(io.StringIO()):
+            main()
+            assert not os.path.exists(PLANNED) and after_power_cut(100) == 0
+            # tvlink on|off|wake got through: exit 0, and some adapter took it
+            for out, rc, ok in (("/dev/cec0: TV woken\n", 0, True), ("/dev/cec0: no answer\n", 0, False),
+                                ("/dev/cec0: no answer\n/dev/cec1: standby sent\n", 0, True), ("", 0, False),
+                                ("IR: power on sent\n", 1, False), ("HDMI signal on\n", 0, True)):
+                os.environ.update(TV_OUT=out, TV_RC=str(rc))
+                assert (tv("on") is not None) == ok, (out, rc)
+            os.environ.update(TV_OUT="unknown\n", TV_RC="1")
+            assert tv("status") == "unknown"
+            del os.environ["TV_OUT"], os.environ["TV_RC"]
         SYNCED, RTC = os.path.join(tmp, "synced"), os.path.join(tmp, "rtc")
         assert not clock_ok()  # power cut, no battery, no NTP yet
         with open(RTC, "w") as f:
@@ -503,8 +690,17 @@ def test():
         os.environ["TVLINK_CONF"] = conf
         with open(conf, "w") as f:
             f.write("POWER_MODE=always\n")
+        SYNCED, RTC = os.path.join(tmp, "synced"), os.path.join(tmp, "rtc")
+        os.remove(path)
+        try:
+            override(["off", "90m"], path)
+            raise AssertionError("set with no clock")
+        except ValueError as e:
+            assert "clock is not set" in str(e) and not os.path.exists(path)
+        open(SYNCED, "w").close()
         assert override(["off", "90m"], path).startswith("Override: TV off until ")
         assert os.stat(path).st_mode & 0o777 == 0o600 and read_override(path)[0] == "off"
+        assert sorted(os.listdir(tmp)) == ["override", "synced", "tvlink.conf"]  # no temp file left
         assert override([], path).startswith("off until ") and override(["clear"], path).startswith("Override cleared")
         assert override([], path) == "none" and override(["clear"], path)
         for bad in (["on"], ["sideways"], ["on", "until", "noon"]):  # always has no hours to end it
