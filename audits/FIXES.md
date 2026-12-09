@@ -333,6 +333,37 @@ that remain, since this container is not a Pi:
 - The iframe watch (9852d19) was checked end to end with headless Chrome on this container, not with the Pi's
   Chromium on a real display. Its streak and missed-check fixes (14fc65f) were checked with the agent's built-in tests.
 
+### Review of the gate removal
+
+The gate's removal (8b140f5, described in the next section) was reviewed in further rounds with the same method,
+numbered on from round 9. Round 10 here ran over 8b140f5, after the empty round 10 above over 84ebd19. Its confirmed
+reports were in install.sh, tvlink-agent, tvlink-power and docs/operations.md, each fixed in its own group and that
+fix reviewed on its own before it was committed. Round 11 ran over the result, be597a6, and came back empty: no
+reviewer reported a new regression, so the review stopped there.
+
+| Round | Regression | Status | Commit |
+|---|---|---|---|
+| 10 | A stage from a build that read the conf could still write a hold list after install.sh cleared it, and nothing removed it | fixed | 54975f3 |
+| 10 | A local index.html without `<meta charset>` showed garbled text, as the content server sent text/html with no charset | fixed | ee888a6 |
+| 10 | manual+motion: a failed arrival wake's retry backoff carried over, so a later arrival's failed wake waited an hour | fixed | 179e814 |
+| 10 | The new manual `apt-mark hold` and timer-pause advice was silently lost on units with the read-only root | fixed | be597a6 |
+
+Notes on these fixes:
+
+- 54975f3: install.sh writes apt's settings and removes the gate's files at the original point, then again once the
+  new tvlink is in place, `systemctl daemon-reload` has run and no old `tvlink stage` process is left (5 min at most).
+- ee888a6: the content server now sends `; charset=utf-8` with text types, SVG, JavaScript and JSON. A header charset
+  overrides a page's `<meta charset>`, so local files must be saved as UTF-8; docs/configuration.md says so.
+- 179e814: each manual+motion arrival starts its own retry sequence at 30 s, as the docs describe.
+- be597a6: docs/operations.md and docs/security.md say to turn the read-only root off and reboot before holding a
+  package or pausing the timer. `tvlink doctor` and the console's Status page list held packages, with a note when
+  the read-only root is on.
+
+Totals for the review of the gate removal: 4 reports, 4 fixed, 0 duplicates, 0 open. Open review problems: none.
+Every fix group's review closed with nothing left open. The limits above still apply; in addition, the wait for an
+old `tvlink stage` in 54975f3 was checked with pgrep against a real process command line and a static order check in
+tests/cli-test.sh, not with an install over a unit running an old build.
+
 ## Staged-updates gate removed
 
 17-01 was first fixed with a gate (86c67b3): `tvlink stage`, run by apt's own units, noted each upgrade on offer and
