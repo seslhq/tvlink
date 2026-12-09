@@ -11,7 +11,7 @@ service token.
 
 | Page | Shows or does |
 | --- | --- |
-| Overview | Every unit: its last screenshot, its badge as on its TV (Live, Cached, Offline, or what the splash shows), TV state, when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
+| Overview | Every unit: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
 | Units | The units and their addresses; New Unit adds one, Remove forgets one |
 | A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Wi-Fi and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
 

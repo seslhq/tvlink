@@ -50,7 +50,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `IR_RX_PIN` | `23` | `ir`: GPIO (BCM number) of the IR receiver, to learn codes; blank: none. Reboot to apply. |
 | `RESOLUTION` | `1920x1080@60` | HDMI mode, eg `1280x720@60`; `auto`: the TV's preferred mode. |
 | `HDMI_FORCE_HOTPLUG` | `0` | `1`: HDMI0 counts as connected while the TV is off, on another input or unplugged (`vc4.force_hotplug=1` on the kernel command line). Reboot to apply. |
-| `OVERLAY_CORNER` | `bottom-right` | Corner of the status badge: `bottom-right`, `bottom-left`, `top-right`, `top-left` or `off`. |
+| `OVERLAY_CORNER` | `bottom-right` | Corner of the status badge: `bottom-right`, `bottom-left`, `top-right`, `top-left` or `off`. `off` hides the badge, but not the setup hotspot's details while offline (`HOTSPOT=1`) or the date on the last good screen (`LAST_GOOD=1`): those show bottom-right. |
 | `WIFI_COUNTRY` | (blank) | Wi-Fi country code, eg `AU`. Blank keeps the one set in Imager. |
 | `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network (up to 32 bytes) and its password: 8 to 63 bytes, or the raw key as 64 hex digits; blank: an open network. Hidden networks work. |
 | `WIFI2_SSID`, `WIFI2_PSK` | (blank) | A second network, eg the next one when a site changes its Wi-Fi. |
@@ -187,10 +187,10 @@ screen, and if you are unsure, change the console's password once the unit is ba
 Put files in the `tvlink` folder on the boot partition (`/boot/firmware/tvlink/` on the Pi). New files show within
 a few seconds.
 
-- Images (`jpg`, `png`, `webp`, `gif`, `svg`) show for `SLIDE_SECONDS` each; `name.30s.jpg` sets its own time. Size
-  them to 1920x1080.
+- Images (`jpg` or `jpeg`, `png`, `webp`, `gif`, `svg`) show for `SLIDE_SECONDS` each; `name.30s.jpg` sets its own
+  time. Size them to 1920x1080.
 - Videos: MP4, H.264, 1080p at 30 fps, about 8 Mb/s or less. They play muted to the end; a single video loops. HEVC,
-  VP9 and 4K do not play in Chromium on a Pi 5.
+  VP9 and 4K do not play in Chromium on a Pi 5. A `.webm` (VP8) plays too, but only H.264 MP4 is tested.
 - Files play in name order, so prefix numbers: `01-welcome.png`, `02-safety.mp4`.
 - An `index.html` there is shown as a web page. The agent serves it, and the files beside it, from
   `http://127.0.0.1` (a free port), never from `file://`, so its scripts can't read the unit's files: link to files

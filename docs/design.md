@@ -23,7 +23,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink kiosk` (`tvlink.service`) | kiosk | Starts the status loop and cage with Chromium on tty1 |
 | status loop (in `tvlink kiosk`) | kiosk | Probes the page (HTTP below 500 counts as up; HEAD, and GET when HEAD gets a 5xx), scans the local folder, and writes `/run/tvlink/status.js` |
 | `splash.html` | Chromium | Shows what the loop reports, plays local content, and hands over to the page once it answers |
-| `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge, recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
+| `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge (and saves it for the console and fleet), recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
 | `tvlink-power` (`tvlink-power.service`) | root | The only process that turns the TV on and off by itself (CEC, IR or the HDMI signal), and the only user of the motion sensor: power modes, overrides, clock trust, power-cut handling |
 | `tvlink net` (`tvlink-net.service`) | root | Turns the Wi-Fi keys into NetworkManager profiles held in RAM, before `network-online.target`, and waits up to 15 s for a connection after loading one |
 | `tvlink-console` (`tvlink-console.service`) | tvlink-console | The console: web pages and JSON API on port 80 ([console](console.md)); root only through sudo for a fixed list of `tvlink` commands |
@@ -46,6 +46,8 @@ hotspot password, so it is the kiosk's alone, mode 0640 in a 0750 `/run/tvlink`:
 of the kiosk's group, and no other local account can.
 
 ## Decisions
+
+The threat model these serve, with the accepted risks in one place, is in [security](security.md).
 
 - **cage and Chromium, Raspberry Pi OS Lite Trixie only.** cage shows one app full screen and hides the cursor
   without a mouse. It ignores `video=`, so the kiosk sets `RESOLUTION` with `wlr-randr` and repeats it every 30 s for
