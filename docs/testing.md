@@ -95,9 +95,10 @@ is corrupt fetched again whole; too little free space refused before any fetch; 
 trickles bytes refused at the deadline) and `manifest`; tvlink-content's loop (a blank `CONTENT_URL` clears, the
 read-only root pauses, failures back off 2, 4, 8 and 16 min but never past the sync interval, and only changes are
 logged); the agent's requests (two at once both taken, oldest first, one still being written left); the agent's content
-server (only regular files in the content folders: links, `..`, folders, a NUL and other paths 404; one byte range, 206
-or 416, a range with If-Range or several ignored; HEAD; never 304 and no Last-Modified, `no-store`; any `Host` but
-`127.0.0.1:<port>` 421, so DNS rebinding gets nothing; a client gone mid-file not logged, any other error one line); the
+server (only regular files in the content folders: links, `..`, folders, a NUL, a lone surrogate and other paths 404;
+one byte range, 206 or 416, a range with If-Range, several or over 18 digits ignored; HEAD; never 304 and no
+Last-Modified, `no-store`; any `Host` but `127.0.0.1:<port>` 421, so DNS rebinding gets nothing; a client gone mid-file
+not logged, any other error one line); the
 console's journal lines (server errors only) and its read-only root warning on a revoked token; the setup hotspot's
 start, stop and retry timing, and its loop with a stand-in clock (on after `HOTSPOT_MIN` offline, a try of the networks
 after 10 min with nobody joined, off once online, a new password each time it starts, a failed start waiting another
