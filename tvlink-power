@@ -424,6 +424,7 @@ class Power:
         if self.mode == "manual+motion":
             if arrived:
                 print("Motion after a quiet spell: waking the TV", flush=True)
+                self.retry = None  # a new arrival: its own retries, from 30 s, not an earlier visit's
                 self.send("on", now)
             elif self.retry and now >= self.retry[1] and now - self.last < self.idle:  # still here
                 self.send(self.retry[0], now)
@@ -628,6 +629,10 @@ def test():
     sent = sim("manual+motion", hours=1, fails={0}, pir=pir,
                at=lambda t, tv: setattr(pir, "motion_detected", 1200 <= t < 1800))[0]
     assert sent == [(1200, "on!"), (1230, "on")], sent
+    # ... each arrival's retries start again at 30 s: an earlier visit's failures do not carry over
+    sent = sim("manual+motion", hours=3, every=10, fails=range(99), pir=pir,
+               at=lambda t, tv: setattr(pir, "motion_detected", 1000 <= t < 2500 or 6000 <= t < 6600))[0]
+    assert [t for t, _ in sent] == [1000, 1030, 1150, 1450, 2350, 6000, 6030, 6150, 6450, 7350], sent
     # ... someone there all through an off override (sensor held high): its end is not an arrival, nothing is sent
     pir.motion_detected = True
     sent = sim("manual+motion", hours=12, every=60, pir=pir, override=lambda t: 12 <= hour(t) < 14 and ("off", 0))[0]
