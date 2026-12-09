@@ -9,11 +9,11 @@ Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium wit
   answered; Offline, Cached (the server failed, the page shows old content), Board not found or Clock not set when not
   live. The state comes from the status loop in tvlink (/run/tvlink/status.js), so there is one prober. The badge
   goes to /run/tvlink/badge.json too ({} while the splash shows), for the console's status and the fleet.
-- recovers a crashed or frozen tab, a Chromium error page or a 5xx page by going back to the splash, which hands over
-  again once the board answers; at most once a minute. After 3 recoveries in 10 min Chromium restarts (cage and the
-  agent stay). From the 5th in a row the splash waits before it hands over again: 1 min, then twice as long each
-  time, up to 30 min, until the page has stayed up for 10 min or BOARD_URL changes. A new link or a reload request
-  ends a wait at once.
+- recovers a crashed or frozen tab (or the splash's local page, which runs in a renderer of its own), a Chromium error
+  page or a 5xx page by going back to the splash, which hands over again once the board answers; at most once a
+  minute. After 3 recoveries in 10 min Chromium restarts (cage and the agent stay). From the 5th in a row the splash
+  waits before it hands over again: 1 min, then twice as long each time, up to 30 min, until the page has stayed up
+  for 10 min or BOARD_URL changes. A new link or a reload request ends a wait at once.
 After start and every 30 s it runs `tvlink mode`, which sets the HDMI mode again if the TV came back at its own
 (hotplug in standby), and turns the outputs off or on as root last asked (POWER_METHOD=signal). It also takes
 requests from the tvlink CLI in /run/tvlink/request-*, a file each, oldest first: identify (name and IP big on screen
@@ -383,6 +383,19 @@ def waiting(href):
     return href.startswith(SPLASH) and "wait=" in href.partition("?")[2]
 
 
+def answers(browser, frames):
+    """Whether every frame in frames (sessions) answers in time; one that has gone is dropped from frames."""
+    every = True
+    for frame in list(frames):
+        try:
+            browser.send("Runtime.evaluate", {"expression": "0"}, frame)
+        except queue.Empty:  # a frozen frame, or one whose renderer crashed
+            every = False
+        except RuntimeError:  # detached: navigated away, or the splash moved on
+            frames.discard(frame)
+    return every
+
+
 LOADED = "[document.readyState, location.href, performance.getEntriesByType('navigation')[0]?.responseStatus || 0]"
 
 
@@ -471,6 +484,10 @@ class Browser:
         session = self.send("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
         for method in ("Page.enable", "Inspector.enable"):  # no Runtime.enable: its console events are not needed
             self.send(method, session=session)
+        # Frames from another site (the splash's local page, from 127.0.0.1) run in a renderer of their own: a session
+        # each, as Target.attachedToTarget, so run() can watch them too
+        self.send("Target.setAutoAttach", {"autoAttach": True, "flatten": True, "waitForDebuggerOnStart": False},
+                  session)
         self.send("Page.addScriptToEvaluateOnNewDocument", {"source": OVERLAY, "worldName": WORLD}, session)
         self.run(OVERLAY, session)  # the document already there
         return session
@@ -549,6 +566,9 @@ def run(argv, conf, splash=SPLASH, memo=None):
     href = next((a for a in argv if a.startswith(SPLASH)), "")
     board, wanted, next_switch, switch_err, live_at, next_shot = None, None, 0.0, None, 0.0, 0.0  # BOARD_URL shown
     crashed, good_since = False, None  # a crash stays pending until a recovery runs; since when the page checks fine
+    # The page's frames in a renderer of their own (sessions): the splash's local page, from 127.0.0.1, is one. It can
+    # crash or freeze while the splash still answers, so while the splash shows they count as the page.
+    frames = set()
     while True:
         try:
             event = browser.events.get(timeout=TICK)  # wait a tick for the first, then take what is queued
@@ -558,8 +578,18 @@ def run(argv, conf, splash=SPLASH, memo=None):
                     return 1
                 method, params = event.get("method"), event.get("params", {})
                 frame = params.get("frame", {})
-                if event.get("sessionId", session) != session:  # a tab loading in the background
+                if event.get("sessionId", session) in frames:  # a crashed frame raises it in its own session
+                    crashed = crashed or (method == "Inspector.targetCrashed" and href.startswith(SPLASH))
+                elif event.get("sessionId", session) != session:  # a tab loading in the background
                     pass
+                elif method == "Target.attachedToTarget" and params.get("targetInfo", {}).get("type") == "iframe":
+                    frames.add(params["sessionId"])
+                    try:  # for its Inspector.targetCrashed
+                        browser.send("Inspector.enable", session=params["sessionId"])
+                    except (queue.Empty, RuntimeError):
+                        pass  # gone already: its Target.detachedFromTarget follows
+                elif method == "Target.detachedFromTarget":
+                    frames.discard(params.get("sessionId"))
                 elif method == "Page.frameNavigated" and "parentId" not in frame:  # new page: check it, badge it
                     next_push, next_health, href, page_status = 0.0, 0.0, frame.get("url", ""), 0
                     live_at, crashed = time.monotonic(), False  # a crashed tab loads nothing: this one lives
@@ -619,7 +649,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
                     browser.send("Target.closeTarget", {"targetId": target})
                 except (queue.Empty, RuntimeError):
                     pass
-                session, target, board, switch_err = new, new_target, want, None
+                session, target, board, switch_err, frames = new, new_target, want, None, set()
                 print("Page switch: the new page is showing", flush=True)  # never the link: it carries its key
                 now = time.monotonic()
                 next_push, next_health, href, page_status, live_at = 0.0, now + HEALTH, want, 0, now
@@ -634,7 +664,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
                 href, page_status = browser.send("Runtime.evaluate", {"returnByValue": True, "expression": LOADED},
                                                  session)["result"]["value"][1:]
                 href, page_status = str(href), page_status if type(page_status) is int else 0  # the page can lie
-                misses = 0
+                misses = 0 if not href.startswith(SPLASH) or answers(browser, frames) else misses + 1
                 if href.startswith("http") and page_status < 500:  # up 10 min since: the streak is over
                     good_since = good_since or now
                     if now - good_since >= 600:
@@ -750,6 +780,12 @@ def test_run():
             self.sent.append((clock[0], method, params.get("url") or params.get("targetId"), session))
             if method in sc.get("fail", ()):
                 raise RuntimeError(f"{method}: failed")
+            if method == "Runtime.evaluate" and session in sc.get("frames", {}):  # True, None (no answer), gone
+                if (answer := sc["frames"][session](clock[0])) is None:
+                    raise queue.Empty
+                if answer == "gone":
+                    raise RuntimeError(f"{method}: No session with given id")
+                return {"result": {"type": "number", "value": 0}}
             if method == "Runtime.evaluate":
                 if (answer := sc["page"](clock[0])) is None:
                     raise queue.Empty
@@ -848,6 +884,32 @@ def test_run():
         _, b, out, memo, navs = drive(memo={"recoveries": [], "streak": 6, "url": board}, events=[crash(10)],
                                       status=lambda now: other if now >= 12 else board, end=20)
         assert navs == [12] and memo["streak"] == 0 and "hands over to the new page" in out, (b.sent, memo, out)
+        # The splash's local page, in a renderer of its own (another site): its crash comes in its own session and
+        # recovers; a frame that freezes counts as the page frozen, two checks in a row; one that has gone is dropped.
+        # A board's frames are not the splash's: neither checked nor recovered.
+        on = lambda t, f: (t, {"method": "Target.attachedToTarget", "sessionId": "s1",
+                               "params": {"sessionId": f, "targetInfo": {"type": "iframe"}}})
+        off = lambda t, f: (t, {"method": "Target.detachedFromTarget", "sessionId": "s1", "params": {"sessionId": f}})
+        local = lambda: {"navigated": False, "page": lambda now: (SPLASH, 0), "end": 200}
+        frame_crash = (40, {"method": "Inspector.targetCrashed", "sessionId": "f1"})
+        rc, b, out, _, navs = drive(**local(), events=[nav(0, SPLASH), on(2, "f1"), frame_crash, off(41, "f1"),
+                                                       on(42, "f2")], frames={"f1": lambda now: True,
+                                                                              "f2": lambda now: True})
+        assert navs == [40] and out.count("Recovering the page (crashed)") == 1, (navs, out)
+        assert (2, "Inspector.enable", None, "f1") in b.sent and (42, "Inspector.enable", None, "f2") in b.sent, b.sent
+        checked = [(t, s) for t, m, _, s in b.sent if m == "Runtime.evaluate" and s != "s1"]
+        assert checked and all(s == ("f1" if t < 40 else "f2") for t, s in checked), checked
+        _, b, out, _, navs = drive(**local(), events=[nav(0, SPLASH), on(2, "f1"), off(91, "f1"), on(92, "f2")],
+                                   frames={"f1": lambda now: None if now >= 40 else True, "f2": lambda now: True})
+        assert navs == [90] and out.count("Recovering the page (frozen)") == 1, (navs, out)
+        assert drive(**local(), events=[nav(0, SPLASH), on(2, "f1")],
+                     frames={"f1": lambda now: None if 40 <= now < 70 else True})[4] == []
+        _, b, _, _, navs = drive(**local(), events=[nav(0, SPLASH), on(2, "f1")],
+                                 frames={"f1": lambda now: "gone" if now >= 40 else True})
+        assert navs == [] and max(t for t, m, _, s in b.sent if s == "f1" and m == "Runtime.evaluate") == 60, b.sent
+        _, b, _, _, navs = drive(events=[on(2, "f1"), (40, {"method": "Inspector.targetCrashed", "sessionId": "f1"})],
+                                 frames={"f1": lambda now: None}, end=200)
+        assert navs == [] and not any(s == "f1" and m == "Runtime.evaluate" for _, m, _, s in b.sent), b.sent
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
