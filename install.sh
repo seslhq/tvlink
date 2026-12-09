@@ -39,7 +39,8 @@ targets=() added=() placed=0
 for ((i = 2; i < ${#put[@]}; i += 3)); do targets+=("${put[i]}"); done
 # apt's settings and the drop-ins of its units, each written beside it first: under a name apt skips without a notice
 # (.dpkg-*; any other one would be named in every apt run's output) and one systemd skips (not .conf). finish removes
-# any left.
+# any left, without the hold list's lock: tvlink stage writes beside 52tvlink under a name of its own (.dpkg-tvstage),
+# removed below under that lock.
 apt_conf=/etc/apt/apt.conf.d/52tvlink
 apt_new=$apt_conf.dpkg-tvlink
 drop_ins=(/etc/systemd/system/apt-daily{,-upgrade}.service.d/tvlink.conf)
@@ -112,7 +113,8 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
 # Written whole, as tvlink stage does: beside it ($apt_new, above), flushed, renamed over it. One cut short by a power
 # cut would stop every apt command, this script's apt-get update included, before it got here. Also
-# removes 52tvlink.tmp, which an older tvlink stage could leave behind and apt names in every run's output.
+# removes 52tvlink.tmp, which an older tvlink stage could leave behind and apt names in every run's output, and the
+# list a power cut left beside it as tvlink stage wrote it.
 (umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
 {
   flock 6
@@ -128,7 +130,7 @@ EOF
   } >"$apt_new"
   sync "$apt_new"
   mv -f "$apt_new" "$apt_conf"
-  rm -f /etc/apt/apt.conf.d/53tvlink-stage "$apt_conf.tmp"
+  rm -f /etc/apt/apt.conf.d/53tvlink-stage "$apt_conf.tmp" "$apt_conf.dpkg-tvstage"
 } 6>>/run/tvlink-apt.lock
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not
