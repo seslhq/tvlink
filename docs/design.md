@@ -146,7 +146,9 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   script, `status.js` included, and send it on. A local `index.html` comes from a USB stick or a manifest's host, so
   the agent serves it, and only regular files in the three content folders (links resolved first, no listings), from
   `http://127.0.0.1` on a free port it hands the splash as `?content=`. A web page can't open `file://` links at
-  all. Images and videos stay `file://`: they run no script.
+  all. Images and videos stay `file://`: they run no script. Any `Host` but `127.0.0.1:<port>` gets 421, so a board
+  page can't point a name of its own at the server and read it (DNS rebinding). Byte ranges work, so a page's videos
+  can seek, and nothing is cached (`no-store`): a file copied over with an older time still shows.
 - **Last good screen: the kiosk takes it, root keeps it.** The agent saves the live page (badge hidden) to its own
   `/run/tvlink` every 10 min; an hourly timer has root copy it to `/var/lib/tvlink/last.jpg`, root's and readable by
   the kiosk's group only (it shows the board), which the kiosk can read but not write. Screenshots in `/run/tvlink`

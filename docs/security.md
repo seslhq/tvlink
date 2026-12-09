@@ -54,7 +54,8 @@ escape runs as `kiosk`, which reads `status.js` (page key, claim code, hotspot p
 Stopped by: sticks mounted read-only, `nosuid,nodev,noexec`, only with a `tvlink` folder; sync over https only,
 redirects included, each file checked against its size and SHA-256 and swapped in whole, by a service without
 capabilities; an `index.html` served from `http://127.0.0.1`, never `file://`, so it can't load `status.js` or any
-other file outside the content folders. Left: they choose what the screen shows while local content plays.
+other file outside the content folders. That server answers only `Host: 127.0.0.1:<port>` (else 421), so a board
+page can't read the content by DNS rebinding. Left: they choose what the screen shows while local content plays.
 
 **Physical access.** Not stopped, by design: there is no disk encryption, so the card gives root, the Wi-Fi
 passwords and the tunnel token (revoke the tunnel: [Cloudflare](cloudflare.md)); a USB stick replaces local content
