@@ -389,8 +389,11 @@ def save(changes):
     if not changes:
         return True, "Nothing changed", None
     for k, v in changes.items():
-        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k) or not isinstance(v, str):
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k):
             return False, f"Unknown setting: {k}", None
+        if not isinstance(v, str):  # a JSON number or true: the key may be right, so say what is wrong with the value
+            eg = json.dumps(str(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) else '"5"'
+            return False, f"Value for {k} is a string, eg {eg}", k
         if re.search(r"[\x00-\x1f\x7f]", v):  # as tvlink set: bash's read would drop a NUL, saving another value
             return False, f"Value for {k} can't contain a newline, tab or other control character", k
     ok, out, err = tvlink("set", "--stdin", stdin="".join(f"{k}={v}\n" for k, v in changes.items()),
@@ -2018,8 +2021,11 @@ def test():
     assert error_key("Unknown setting: FOO=1 (keys: ...)", ["FOO"]) == "FOO" and error_key("Can't write", ["A"]) is None
     assert power_method({"keys": [{"key": "POWER_METHOD", "value": "ir"}]}) == "ir" and power_method({}) == "cec"
     assert set(METHODS) == {"cec", "ir", "signal", "none"}  # as tvlink's POWER_METHOD choices
-    assert save({"bad key": "1"})[0] is False and save({"A": 1})[0] is False and save({}) == (True, "Nothing changed",
-                                                                                                None)
+    assert save({"bad key": "1"}) == (False, "Unknown setting: bad key", None) and save({}) == (True, "Nothing changed",
+                                                                                                    None)
+    # a known key sent as a JSON number or boolean: the error is about its value, not an unknown key
+    assert save({"IDLE_MIN": 5}) == (False, 'Value for IDLE_MIN is a string, eg "5"', "IDLE_MIN")
+    assert save({"A": True}) == (False, 'Value for A is a string, eg "5"', "A") and save({"A": None})[2] == "A"
     for bad in ("1\nTUNNEL_TOKEN=x", "1\r", "a\x00b", "a\tb", "\x7f"):  # one key a line; a NUL not dropped
         assert save({"A": bad}) == (False, "Value for A can't contain a newline, tab or other control character", "A")
     # past tvlink set's worst case: its lock, then with a first tunnel token apt's lists, dpkg's lock and the download
