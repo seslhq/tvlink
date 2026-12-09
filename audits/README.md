@@ -2,6 +2,8 @@
 
 Branch: `claude/kind-cerf-q7d7v7`
 
+Resolution log: [FIXES.md](FIXES.md) records how each finding was fixed, mitigated or documented.
+
 ## Method
 
 This run covers 19 independent audits, each focused on one area of the codebase. One to three skeptic reviewers then tried to disprove every finding, with more reviewers for more severe findings. Only findings that held up are counted below. Each report lists its rejected findings and the reason each one was dropped.
