@@ -381,11 +381,12 @@ tl set BOARD_URL= >/dev/null
 # passes its TERM on), not left running as root
 mkdir "$t/cbin"
 # shellcheck disable=SC2016 # the stubs' own $
-printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/crun.args"\nexec sleep 3\n' "$t" >"$t/cbin/systemd-run"
+printf '#!/bin/sh\n[ "$1" != --version ] || exec echo "systemd $TL_SYSTEMD (x)"
+printf "%%s\\n" "$@" >"%s/crun.args"\nexec sleep "$TL_SLEEP"\n' "$t" >"$t/cbin/systemd-run"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/stop.args"\n' "$t" >"$t/cbin/systemctl"
 chmod 755 "$t"/cbin/*
-SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" status >/dev/null 2>&1 &
+TL_SYSTEMD=257 TL_SLEEP=3 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" status >/dev/null 2>&1 &
 pid=$!
 sleep 1
 kill -TERM "$pid"
@@ -395,6 +396,34 @@ check "console calls: in a unit of their own" grep -qx "tvlink-console-$pid" "$t
 check "... with the command" test "$(tail -1 "$t/crun.args")" = status
 check "... stopped when the console gives up" \
   test "$rc $(tr '\n' ' ' <"$t/stop.args")" = "143 stop tvlink-console-$pid "
+check "... arguments as given: systemd expands no \$" grep -qx -- --expand-environment=no "$t/crun.args"
+# shellcheck disable=SC2016 # literally
+TL_SYSTEMD=252 TL_SLEEP=0 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" update 'https://x/$$x${X}' \
+  >/dev/null 2>&1
+# shellcheck disable=SC2016 # literally
+check "... before 254, which has no switch for it, each \$ goes as \$\$" \
+  test "$(grep -c expand-environment "$t/crun.args") $(tail -1 "$t/crun.args")" = '0 https://x/$$$$x$${X}'
+# CEC: root takes the lock; the admin user (in the video group, not root) asks the TV without it
+mkdir "$t/dev" "$t/user"
+: >"$t/dev/cec0"
+printf '#!/bin/sh\necho 1000\n' >"$t/user/id"
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh\ncase "$*" in *power-status*) printf "\\tpwr-state: on (0x00)\\n" ;; esac\n' >"$t/cbin/cec-ctl"
+chmod 755 "$t/user/id" "$t/cbin/cec-ctl"
+printf 'POWER_METHOD=cec\n' >"$t/cec.conf"
+# The lock as given, $t/cec.lock by default; one in a folder that isn't there fails, as /run does for a user
+cec() {
+  PATH=$t/cbin:$PATH TVLINK_CONF=$t/cec.conf TVLINK_DEV=$t/dev TVLINK_CEC_LOCK=${lock:-$t/cec.lock} \
+    "$PWD/tvlink" "$@" 2>&1
+}
+out=$(cec status); check "tvlink status over CEC as root: the TV's answer" says '^on$'
+check "... under a lock only root can open" test "$(stat -c %a "$t/cec.lock" 2>/dev/null ||
+  stat -f %Lp "$t/cec.lock")" = 600
+lock=$t/nowhere/lock
+out=$(cec status); check "... root with no lock: unknown, nothing asked" says '^unknown$'
+out=$(PATH=$t/user:$PATH cec status); check "... not root: asked without the lock, which it can't open" says '^on$'
+out=$(PATH=$t/user:$PATH cec on)
+check "... and tvlink on the same, not CEC busy" says 'cec0: TV already on'
 # tvlink net: profiles in a folder here; nmcli and nm-online note their calls.
 mkdir -p "$t/run/NetworkManager/system-connections" "$t/nbin"
 for c in nmcli nm-online iw; do

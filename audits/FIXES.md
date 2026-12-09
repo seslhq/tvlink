@@ -31,6 +31,11 @@ A review regression left open by the console cluster (three docs prose lines ove
 and docs/testing.md) was fixed by later rewrapping and confirmed in the final sweep. The CI width check now covers
 Markdown, so it cannot come back unnoticed.
 
+Two cross-group regressions were found and fixed later. The root-only CEC lock (737faff) with 12-03's checked lock
+(02dafa7) made `tvlink status` without sudo always say `unknown`, and `tvlink on|off` say "CEC busy": only root now
+takes the CEC lock. 06-06's drop-in fixed sudo on systemd before 254, but `tvlink` still passed systemd-run's
+`--expand-environment=no`, new in 254: there it now doubles each `$` instead. tests/cli-test.sh covers both.
+
 ## Findings
 
 | ID | Severity | Title | Status | Resolution |
