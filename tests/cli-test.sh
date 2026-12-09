@@ -199,7 +199,8 @@ mkdir -p "$t/abin" "$t/apt"
 printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\ncat "%s/offer" 2>/dev/null\n' "$t" "$t" >"$t/abin/apt-get"
 chmod 755 "$t/abin/apt-get"
 apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp "$PWD/tvlink" "$@" 2>&1; }
-hold=$t/apt/apt.conf.d/53tvlink-stage
+hold=$t/apt/apt.conf.d/52tvlink
+mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
 held() { grep -qxF "  \"$1\$\";" "$hold"; }
 printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm64]) []' \
   'Inst libstdc++6:arm64 [14.2] (14.3 Debian:13.1/stable [arm64])' \
@@ -215,6 +216,9 @@ printf '%s\n' "chromium 1:141 $((today - 3)) $((today - 3))" "libstdc++6 14.2.9 
 out=$(apt stage); check "... seen 3 days ago: goes ahead" no held chromium
 check "... seen 2 days ago: still waits" held linux-image-new
 check "... a package with upgrades waiting 14 days goes ahead, whatever the version" no held 'libstdc\+\+6'
+check "... the list a block at the end of install.sh's apt settings, written again, theirs kept" \
+  test "$(head -1 "$hold") $(grep -c 'tvlink stage:' "$hold") $(tail -1 "$hold")" = \
+  'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; }; 1 };'
 check "... its first day kept while a newer version came" grep -qx "libstdc++6 14.3 $today $((today - 20))" "$t/seen"
 check "... one no longer on offer forgotten" no grep -q '^gone ' "$t/seen"
 python3 -c 'import os, sys, time; open(sys.argv[1], "w").close(); t = time.time() - 20 * 86400; os.utime(sys.argv[1],

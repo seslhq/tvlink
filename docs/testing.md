@@ -39,17 +39,18 @@ route, due with none, after a week up whatever the board, and with `SOURCE=folde
 probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs, get.sh's branch names (a slash allowed;
 `..`, an empty or dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a
 comma once, staged updates (`tvlink stage`: a new upgrade held under its escaped name, one seen 3 days ago let through,
-a package waiting 14 days let through whatever its version, gone ones forgotten), `tvlink doctor`'s update age and its
-warning past 14 days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from a file of two, the
-source signed by it, the repo pinned to cloudflared, only its lists updated; a key not pinned refused, the trusted one
-kept), `tvlink usb unmount` finding its stick under another, `tvlink edid` refused under the read-only root and `tvlink
-overlay on` while the console has no password, and, where `flock` exists (Linux), two sticks mounted at once ending with
-one mounted and the lock not passed to `mount` (an exFAT stick's FUSE daemon would keep it), two `tvlink set`s at once
-both saved, a set rereading the settings once it holds the lock (the IR pins as they are then, a key commented out back
-to its default), and the install lock holding back the reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink
-set` waiting for it, the console's calls run in a unit of their own, stopped when the console gives up on them, and,
-where `systemd-analyze` and `visudo` exist (CI installs them, and the section fails there without them), the sudoers
-file checked by `visudo` and every unit by `systemd-analyze verify` with its programs in place, any warning a failure.
+a package waiting 14 days let through whatever its version, gone ones forgotten, the list a block after install.sh's own
+apt settings), `tvlink doctor`'s update age and its warning past 14 days (naming the read-only root), `tvlink tunnel
+repo` (only the pinned key kept from a file of two, the source signed by it, the repo pinned to cloudflared, only its
+lists updated; a key not pinned refused, the trusted one kept), `tvlink usb unmount` finding its stick under another,
+`tvlink edid` refused under the read-only root and `tvlink overlay on` while the console has no password, and, where
+`flock` exists (Linux), two sticks mounted at once ending with one mounted and the lock not passed to `mount` (an exFAT
+stick's FUSE daemon would keep it), two `tvlink set`s at once both saved, a set rereading the settings once it holds the
+lock (the IR pins as they are then, a key commented out back to its default), and the install lock holding back the
+reboot gate, `tvlink reboot` and `tvlink update`, with `tvlink set` waiting for it, the console's calls run in a unit of
+their own, stopped when the console gives up on them, and, where `systemd-analyze` and `visudo` exist (CI installs them,
+and the section fails there without them), the sudoers file checked by `visudo` and every unit by `systemd-analyze
+verify` with its programs in place, any warning a failure.
 
 The self-tests cover the settings parser (through `tvlink show`, including `CEC=0` as `POWER_METHOD=none`, typos as the
 default, and a value with `\x1c` adding no keys), `read_conf`, the same in each program (lines split at `\n` only,

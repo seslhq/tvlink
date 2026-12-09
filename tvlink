@@ -799,10 +799,13 @@ cloudflared_install() {
 # blank) run it for a night and a reboot first, and there is time to hold a bad one. A package with upgrades on offer
 # for 14 days goes ahead (Chromium can release faster than that). Each upgrade on offer, with the day (since 1970) this
 # unit first saw that version and any upgrade of the package, in $STAGE; the waiting ones in unattended-upgrades'
-# blacklist, which it reads as it starts.
+# blacklist, which it reads as it starts: a block at the end of install.sh's 52tvlink, which every install.sh, an older
+# one too, writes whole, so going back to a version without staged updates holds nothing back. Under the lock, as
+# install.sh writes that file (and keeps the block).
 stage() {
-  local hold=$APT/apt.conf.d/53tvlink-stage today offer
+  local hold=$APT/apt.conf.d/52tvlink today offer
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
+  write_lock
   today=$(($(date +%s) / 86400))
   offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade 9>&-) || die "Can't list the upgrades on offer"
   # Inst name [old version] (new version origin...): a new package has no old version
@@ -813,7 +816,8 @@ stage() {
     die "Can't write $STAGE"
   settle "$STAGE" || die "Can't write $STAGE"
   mkdir -p "${hold%/*}" || exit 1
-  { echo "// tvlink stage: upgrades this unit first saw under $STAGE_DAYS days ago (tvlink doctor, docs/operations.md)"
+  { sed '/^\/\/ tvlink stage:/,$d' "$hold" 2>/dev/null
+    echo "// tvlink stage: upgrades this unit first saw under $STAGE_DAYS days ago (tvlink doctor, docs/operations.md)"
     echo 'Unattended-Upgrade::Package-Blacklist {'
     awk -v t="$today" -v d="$STAGE_DAYS" 't - $3 < d && t - $4 < 14 {print $1}' "$STAGE" |
       sed 's/[.+]/\\&/g; s/.*/  "&$";/'
@@ -826,7 +830,7 @@ stage() {
 # reaching the unit: under the read-only root none run.
 updates() {
   local days held
-  held=$(grep -c '\$";$' "$APT/apt.conf.d/53tvlink-stage" 2>/dev/null)
+  held=$(sed -n '/^\/\/ tvlink stage:/,$p' "$APT/apt.conf.d/52tvlink" 2>/dev/null | grep -c '\$";$')
   if [ -e "$UPGRADED" ]; then
     days=$((($(date +%s) - $(date -r "$UPGRADED" +%s)) / 86400))
     printf 'Updates: last run %s' "$([ "$days" = 0 ] && echo today || echo "$days days ago")"
