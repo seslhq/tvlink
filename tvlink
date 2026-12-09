@@ -23,6 +23,9 @@ WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOK
 TUNNEL=/etc/tvlink/tunnel-token
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
 APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin; the staged updates' hold list (the CLI test widens it)
+# apt's settings, source and pin are written beside them under this suffix, as install.sh does: a name apt skips
+# without a notice. file.tmp, left by a failure or a power cut, would be named in every apt run's output.
+APT_NEW=.dpkg-tvlink
 # Cloudflare's package signing key, by fingerprint: of what pkg.cloudflare.com serves, only this key is kept. Rolled
 # 2025-10-30 ("CloudFlare Software Packaging 2025"); at the next roll, add the new one and update the units.
 CF_KEYS=${TVLINK_CF_KEYS:-CC94B39C77AE7342A68B89628A682D308D4E5E73}
@@ -102,8 +105,8 @@ SPEC=${SPEC//$'\\\n'/} SPEC=${SPEC/|BRANDS /|$IR_BRANDS } # lines ending in \ go
 
 die() { echo "$*" >&2; exit 1; }
 
-# file.tmp over file: flush, rename, flush, so a power cut leaves the old file or the new one.
-settle() { sync "$1.tmp" && mv -f "$1.tmp" "$1" && sync -f "$1"; }
+# file.tmp, or the name given, over file: flush, rename, flush, so a power cut leaves the old file or the new one.
+settle() { local new=${2:-$1.tmp}; sync "$new" && mv -f "$new" "$1" && sync -f "$1"; }
 
 # Write file from a command's output, beside then settled.
 atomic() { # file command...
@@ -771,10 +774,15 @@ cloudflared_repo() {
     return 1
   fi
   rm -f "$key.dl"
-  printf 'Package: %s\nPin: origin pkg.cloudflare.com\nPin-Priority: %s\n\n' cloudflared 500 '*' -1 >"$pin.tmp" &&
-    settle "$pin" || return 1
-  echo "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" >"$list.tmp" && settle "$list" ||
+  rm -f "$pin.tmp" "$list.tmp" # where an older tvlink wrote them
+  if ! printf 'Package: %s\nPin: origin pkg.cloudflare.com\nPin-Priority: %s\n\n' cloudflared 500 '*' -1 \
+    >"$pin$APT_NEW" || ! settle "$pin" "$pin$APT_NEW" ||
+    ! echo "deb [signed-by=$key] https://pkg.cloudflare.com/cloudflared any main" >"$list$APT_NEW" ||
+    ! settle "$list" "$list$APT_NEW"; then
+    rm -f "$pin$APT_NEW" "$list$APT_NEW"
+    echo "Can't write Cloudflare's apt source" >&2
     return 1
+  fi
   for i in {1..12}; do
     apt-get -q -o Dir::Etc::SourceList="$list" -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0 update \
       >/dev/null 9>&- && return
@@ -815,6 +823,7 @@ cloudflared_install() {
 # one cut short (empty after a power cut, say): staged, as before, the list and the days seen kept.
 stage() {
   local hold=$APT/apt.conf.d/52tvlink today offer unit
+  local new=$hold$APT_NEW
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
   offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
   { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
@@ -822,8 +831,10 @@ stage() {
   # A canary, nothing waits, as install.sh leaves it: its whole drop-in, without stage
   if grep -qx '\[Service\]' <<<"$unit" && grep -q '^ExecCondition=' <<<"$unit" && [[ $unit != *'tvlink stage'* ]]; then
     if [ -e "$hold" ]; then
-      sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold.tmp" || die "Can't write $hold"
-      settle "$hold" || die "Can't write $hold"
+      if ! sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$new" || ! settle "$hold" "$new"; then
+        rm -f "$new"
+        die "Can't write $hold"
+      fi
     fi
     rm -f "$STAGE" || die "Can't remove $STAGE"
     echo "install.sh made this unit a canary (UPDATE_DAY blank): nothing waits"
@@ -838,14 +849,16 @@ stage() {
     die "Can't write $STAGE"
   settle "$STAGE" || die "Can't write $STAGE"
   mkdir -p "${hold%/*}" || exit 1
-  { sed '/^\/\/ tvlink stage:/,$d' "$hold" 2>/dev/null
+  if ! { sed '/^\/\/ tvlink stage:/,$d' "$hold" 2>/dev/null
     echo "// tvlink stage: upgrades this unit first saw under $STAGE_DAYS days ago (tvlink doctor, docs/operations.md)"
     echo 'Unattended-Upgrade::Package-Blacklist {'
     awk -v t="$today" -v d="$STAGE_DAYS" 't - $3 < d && t - $4 < 14 {print $1}' "$STAGE" |
       sed 's/[.+]/\\&/g; s/.*/  "&$";/'
     echo '};'
-  } >"$hold.tmp" || die "Can't write $hold"
-  settle "$hold" || die "Can't write $hold"
+  } >"$new" || ! settle "$hold" "$new"; then
+    rm -f "$new"
+    die "Can't write $hold"
+  fi
 }
 
 # When unattended-upgrades last ran, and how many upgrades wait for staging. Past 14 days, security fixes are not
