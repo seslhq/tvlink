@@ -217,6 +217,22 @@ hold=$t/apt/apt.conf.d/52tvlink
 # shellcheck disable=SC2016 # the variable's name, as install.sh spells it
 check "install.sh: apt's settings never written in place" \
   no grep -nE '(>|sed -i.*)("?\$apt_conf"?|/etc/apt/apt\.conf\.d/[^ ]*)( |$)' install.sh
+# Beside them under a name apt skips without a notice (any other one, left by a failed install or a power cut, would
+# be named in every apt run's output), which install.sh removes when it fails
+# shellcheck disable=SC2016 # install.sh's own text
+apt_new=$(sed -n 's/^apt_new=\$apt_conf//p' install.sh)
+check "install.sh: apt's new settings named as apt skips them silently" grep -qE '^\.dpkg-[a-z]+$' <<<"$apt_new"
+# shellcheck disable=SC2016 # install.sh's own text
+check "... removed when the install fails" \
+  grep -qE '^  rm -f .*"\$apt_new".*"\$\{drop_ins\[@\]/%/\.tvlink-new\}"' install.sh
+if command -v apt-config >/dev/null && [ -n "$apt_new" ]; then
+  mkdir -p "$t/parts" && echo 'Tvlink::Test "1";' >"$t/parts/52tvlink"
+  cp "$t/parts/52tvlink" "$t/parts/52tvlink$apt_new"
+  printf 'Dir::Etc::Parts "%s";\n' "$t/parts" >"$t/apt-config"
+  out=$(APT_CONFIG=$t/apt-config apt-config dump 2>&1)
+  check "... apt reads 52tvlink beside one left" grep -q '^Tvlink::Test ' <<<"$out"
+  check "... and names no ignored file" no says Ignoring
+fi
 mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
 held() { grep -qxF "  \"$1\$\";" "$hold"; }
 printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm64]) []' \
@@ -283,7 +299,7 @@ if [ ! -e "$t/bin/flock" ]; then
   apt stage >/dev/null &
   sleep 0.5
   : >"$t/apt.conf" && canary
-  { flock 6 && sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold.tvlink-new" && mv -f "$hold.tvlink-new" "$hold" &&
+  { flock 6 && sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold$apt_new" && mv -f "$hold$apt_new" "$hold" &&
     rm -f "$t/seen"; } 6>>"$t/apt.lock"
   wait
   rm "$t/apt.slow"
