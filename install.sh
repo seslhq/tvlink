@@ -102,18 +102,23 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # Cloudflare's cloudflared on units with a tunnel (tvlink set TUNNEL_TOKEN adds it, pinned to that package). Not the
 # bootloader (rpi-eeprom): a flash at the nightly reboot is not needed for signage; update it by hand. Staged updates'
 # hold list (tvlink stage, below) is a block at the end, kept here. Every install.sh before them writes the file
-# whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.)
-hold=$(sed -n '/^\/\/ tvlink stage:/,$p' /etc/apt/apt.conf.d/52tvlink 2>/dev/null) || hold=
+# whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.) Under the hold
+# list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
+(umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
 {
-  cat <<'EOF'
+  flock 6
+  hold=$(sed -n '/^\/\/ tvlink stage:/,$p' /etc/apt/apt.conf.d/52tvlink 2>/dev/null) || hold=
+  {
+    cat <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=cloudflared"; };
 Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
-  [ -z "$hold" ] || printf '%s\n' "$hold"
-} >/etc/apt/apt.conf.d/52tvlink
-rm -f /etc/apt/apt.conf.d/53tvlink-stage
+    [ -z "$hold" ] || printf '%s\n' "$hold"
+  } >/etc/apt/apt.conf.d/52tvlink
+  rm -f /etc/apt/apt.conf.d/53tvlink-stage
+} 6>>/run/tvlink-apt.lock
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not
 # use polkit actions (power off, network settings) or cron.
@@ -185,8 +190,11 @@ for u in apt-daily:ExecStartPost apt-daily-upgrade:ExecStartPre; do
   } >"/etc/systemd/system/${u%:*}.service.d/tvlink.conf"
 done
 if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits
-  sed -i '/^\/\/ tvlink stage:/,$d' /etc/apt/apt.conf.d/52tvlink
-  rm -f /var/lib/tvlink/apt-seen
+  {
+    flock 6
+    sed -i '/^\/\/ tvlink stage:/,$d' /etc/apt/apt.conf.d/52tvlink
+    rm -f /var/lib/tvlink/apt-seen
+  } 6>>/run/tvlink-apt.lock
 fi
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf

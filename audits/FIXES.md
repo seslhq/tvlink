@@ -38,7 +38,11 @@ takes the CEC lock. 06-06's drop-in fixed sudo on systemd before 254, but `tvlin
 
 A later cross-group review found staged updates' hold list (`53tvlink-stage`) outliving a reinstall of a commit from
 before them, which never rewrote or ran it, so its packages stayed held. The list is now a block at the end of
-install.sh's `52tvlink`, which every install.sh writes whole; `tvlink stage` takes the install lock to rewrite it.
+install.sh's `52tvlink`, which every install.sh writes whole. `tvlink stage` first took the install lock to rewrite
+it, which made the nightly reboot gate, `tvlink update` and `tvlink reboot` see an install while apt-daily ran it, and
+which it gave up on after 300 s, leaving a new upgrade off the list for the upgrade run. The hold list now has a lock of
+its own (`/run/tvlink-apt.lock`), which install.sh takes around its writes of it and stage takes only after listing
+the upgrades, waiting as long as it takes. tests/cli-test.sh covers both.
 
 13-05's iw log line (d24a076) said "iw lists the hotspot's phones again" each time the hotspot went down, though iw
 was not run while it was down: with iw still broken, the journal alternated between the two lines. The hotspot now

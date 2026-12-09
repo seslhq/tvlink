@@ -43,6 +43,7 @@ LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy 
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
 NET_RUN=${TVLINK_RUN:-/run} # tvlink net: Wi-Fi profiles in RAM and what it loaded (the CLI test widens it)
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
+APT_LOCK=${TVLINK_APT_LOCK:-/run/tvlink-apt.lock} # the staged updates' hold list: stage; install.sh takes it too
 LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
 MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overlay_on
@@ -800,14 +801,16 @@ cloudflared_install() {
 # for 14 days goes ahead (Chromium can release faster than that). Each upgrade on offer, with the day (since 1970) this
 # unit first saw that version and any upgrade of the package, in $STAGE; the waiting ones in unattended-upgrades'
 # blacklist, which it reads as it starts: a block at the end of install.sh's 52tvlink, which every install.sh, an older
-# one too, writes whole, so going back to a version without staged updates holds nothing back. Under the lock, as
-# install.sh writes that file (and keeps the block).
+# one too, writes whole, so going back to a version without staged updates holds nothing back. Both files under a lock
+# of their own, which install.sh takes around its writes of them: not write_lock's, which would make the reboot gate,
+# tvlink update and reboot see an install (apt-daily runs this at any hour). Waited for without a limit: a stage that
+# gave up before an upgrade run would leave a new upgrade off the hold list, and the run would install it.
 stage() {
   local hold=$APT/apt.conf.d/52tvlink today offer
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
-  write_lock
+  offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
+  { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
   today=$(($(date +%s) / 86400))
-  offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade 9>&-) || die "Can't list the upgrades on offer"
   # Inst name [old version] (new version origin...): a new package has no old version
   awk -v t="$today" -v f="$STAGE" 'BEGIN {while ((getline l <f) > 0) {split(l, a, " "); v[a[1]] = a[2]
       seen[a[1]] = a[3]; since[a[1]] = a[4]}}
