@@ -24,8 +24,8 @@ a9bccdf Keep secrets and screenshots off other local accounts
 
 Statuses: fixed (code or docs changed so the finding no longer holds), duplicate (same root cause as another
 finding, resolved there), mitigated (risk reduced, residual listed below), documented (kept on purpose and
-described), no change (informational, nothing to do), open (not addressed). Totals: 92 fixed, 17 duplicate,
-11 mitigated, 7 documented, 3 no change, 0 open.
+described), no change (informational, nothing to do), open (not addressed). Totals: 91 fixed, 17 duplicate,
+11 mitigated, 8 documented, 3 no change, 0 open.
 
 A review regression left open by the console cluster (three docs prose lines over 120 columns in docs/console.md
 and docs/testing.md) was fixed by later rewrapping and confirmed in the final sweep. The CI width check now covers
@@ -37,12 +37,8 @@ takes the CEC lock. 06-06's drop-in fixed sudo on systemd before 254, but `tvlin
 `--expand-environment=no`, new in 254: there it now doubles each `$` instead. tests/cli-test.sh covers both.
 
 A later cross-group review found staged updates' hold list (`53tvlink-stage`) outliving a reinstall of a commit from
-before them, which never rewrote or ran it, so its packages stayed held. The list is now a block at the end of
-install.sh's `52tvlink`, which every install.sh writes whole. `tvlink stage` first took the install lock to rewrite
-it, which made the nightly reboot gate, `tvlink update` and `tvlink reboot` see an install while apt-daily ran it, and
-which it gave up on after 300 s, leaving a new upgrade off the list for the upgrade run. The hold list now has a lock of
-its own (`/run/tvlink-apt.lock`), which install.sh takes around its writes of it and stage takes only after listing
-the upgrades, waiting as long as it takes. tests/cli-test.sh covers both.
+before them, and the fixes that followed (a block in `52tvlink`, a lock of its own) brought more. Superseded: the
+hold list was removed altogether (see [Staged-updates gate removed](#staged-updates-gate-removed)).
 
 13-05's iw log line (d24a076) said "iw lists the hotspot's phones again" each time the hotspot went down, though iw
 was not run while it was down: with iw still broken, the journal alternated between the two lines. The hotspot now
@@ -157,11 +153,11 @@ logs an iw change only on a tick where it ran iw; tvlink-hotspot's test mode cov
 | 16-06 | Info | Fork PR trigger and token scope are safe | no change | Informational: triggers and token scope already safe (b2c7d56) |
 | 16-07 | Info | No stated requirement that main is protected, yet main is the default install target | documented | CONTRIBUTING.md states the required main branch ruleset (86c67b3) |
 | 16-08 | Info | VM test harness downloads unpinned image and keyring without checksums | documented | Checksums could not be looked up; testing.md says the VM image rests on HTTPS (b2c7d56) |
-| 17-01 | Medium | Staged updates have no fixed version set | fixed | tvlink stage holds new upgrades for 3 days (14 at most) through an unattended-upgrades blacklist (86c67b3) |
+| 17-01 | Medium | Staged updates have no fixed version set | documented | Staging is by the apt-daily-upgrade timer alone: a unit with UPDATE_DAY installs whatever is newest that night, so canaries warn but do not pin versions; a bad package is held by hand (apt-mark hold) or updates paused (operations.md, design.md, security.md). tvlink stage's hold list (86c67b3) was removed after review rounds 2 to 9 kept finding regressions in it |
 | 17-02 | Medium | Cloudflare apt key trusted on first use, never refreshed | fixed | Cloudflare key pinned by fingerprint and refreshed on every token set and install (86c67b3) |
 | 17-03 | Low | Read-only root stops security updates indefinitely, no age signal | fixed | doctor and /api/status show an Updates line and warn past 14 days (86c67b3) |
 | 17-04 | Low | Cloudflare repo not pinned to the cloudflared package | fixed | apt preferences pin pkg.cloudflare.com to cloudflared only (86c67b3) |
-| 17-05 | Low | RPi origin pattern auto-installs every RPi package, not just security | mitigated | rpi-eeprom blacklisted; other Pi packages go through staging (86c67b3) |
+| 17-05 | Low | RPi origin pattern auto-installs every RPi package, not just security | mitigated | rpi-eeprom blacklisted; other Pi packages follow the UPDATE_DAY timer, canaries first (86c67b3) |
 | 17-06 | Info | Runtime binaries assumed from the Pi OS image; get.sh accepts Debian | fixed | install.sh installs network-manager, wireless-regdb and systemd-timesyncd; get.sh refuses non Pi OS without --force (86c67b3) |
 | 18-01 | Low | Bad POWER_MODE, TV_ON/TV_OFF, WIFI_COUNTRY do not fall back to defaults | fixed | check_conf falls back to defaults for bad POWER_MODE, TV_ON/TV_OFF, WIFI_COUNTRY, IDLE_MIN and MOTION_PIN (6e98acb) |
 | 18-02 | Low | Hand-edit LAST_GOOD=0 never deletes the saved screen | fixed | tvlink-lastgood.service also runs when last.jpg exists, so LAST_GOOD=0 deletes it (6e98acb) |
@@ -199,8 +195,8 @@ Mitigated items:
 - 07-07: fleet tokens have no scopes; a unit token can do anything, including making more tokens.
 - 19-08: an operator can still choose a plain-http BOARD_URL (warned about, not refused).
 - 11-02: a revocation or console reset made under the read-only overlay is undone at reboot (warned about).
-- 17-05: kernel, firmware and Chromium still update automatically once staging lets them through, and the
-  wlr-randr and cec-ctl parsers do not log when their output format changes.
+- 17-05: kernel, firmware and Chromium still update automatically (on canaries nightly, on the rest on their
+  `UPDATE_DAY`), and the wlr-randr and cec-ctl parsers do not log when their output format changes.
 
 Documented and accepted:
 
@@ -210,6 +206,9 @@ Documented and accepted:
 - 16-07: the main branch ruleset is stated in CONTRIBUTING.md but cannot be set or checked from the repository.
 - 16-08: the VM test image and Pi keyring rest on HTTPS alone (test VM only).
 - 18-05: OVERLAY_CORNER=off leaves the setup hotspot line and the last good screen's date.
+- 17-01: staging is by the timer alone. A unit with `UPDATE_DAY` installs whatever is newest on that day, which may be
+  newer than anything a canary ran; a bad package is held on each unit by hand (`sudo apt-mark hold <package>`) or
+  updates are paused (`sudo systemctl disable --now apt-daily-upgrade.timer`). There is no fleet-wide hold.
 
 Other residuals noted in fixed items:
 
@@ -217,7 +216,6 @@ Other residuals noted in fixed items:
 - 02-01: a browser that has never logged in can still be refused during a login attack.
 - 09-01: a default route whose traffic is dead still looks like a board outage, so the nightly reboot is skipped.
 - 09-04: if Chromium itself exits, the kiosk restarts and the backoff streak starts again.
-- 17-01: there is no fleet-wide upgrade hold; each unit counts age from its own list updates.
 - 17-02: the pinned Cloudflare fingerprint was not confirmed from pkg.cloudflare.com; if wrong, the check fails
   closed.
 - 06-01, 06-02, 06-03, 16-02, 18-02: unit hardening was checked with systemd-analyze verify (systemd 255) only, not
@@ -236,14 +234,15 @@ tvlink-console, tvlink-agent, tvlink-power, tvlink-hotspot, the docs and the tes
 skeptics checked each report, and a finding counted only when two of them confirmed it. Confirmed findings were
 fixed in groups, and each group's fix was reviewed independently before it was committed. The review then ran again
 over the new HEAD, and this repeated until a round found nothing new. Duplicates (the same root cause reported by
-more than one reviewer) are listed with the commit that fixed them.
+more than one reviewer) are listed with the commit that fixed them. Superseded: a report that concerned only the
+staged-updates gate (`tvlink stage`), since removed, listed with the commit that once fixed it.
 
 | Round | Regression | Status | Commit |
 |---|---|---|---|
 | 1 | `tvlink status` without sudo always printed `unknown` under CEC because the CEC lock is root-only | fixed | a1fb2fc |
 | 1 | The Bookworm console sudo fix was incomplete: `tvlink` still passed systemd-run `--expand-environment=no`, which systemd before 254 rejects | fixed | a1fb2fc |
 | 1 | The systemd < 254 console workaround is dead code because the sudo rerun needs systemd 254 | not a bug (fixed by a1fb2fc) | none |
-| 1 | Going back to a commit from before staged updates left `53tvlink-stage` frozen, holding its packages for good | fixed | 94a1e11 |
+| 1 | Going back to a commit from before staged updates left `53tvlink-stage` frozen, holding its packages for good | superseded | 94a1e11 |
 | 1 | POST /tokens without a `revoke` field crashed with KeyError (HTTP 500) | fixed | 9ce34fa |
 | 1 | The fleet hid the new 421 Host refusal behind "answered HTTP 421, not as a tvlink console" | fixed | 9ce34fa |
 | 1 | The console's 330 s limit for `tvlink set` was below set's own worst case for a BOARD_URL change | fixed | 9ce34fa |
@@ -256,37 +255,37 @@ more than one reviewer) are listed with the commit that fixed them.
 | 1 | An override file with Infinity or a huge `until` crashed tvlink-power on every start and `tvlink override` | fixed | d520bf3 |
 | 1 | The hotspot logged "iw lists the hotspot's phones again" each time it went down while iw was failing | fixed | c254781 |
 | 1 | docs/console.md said API errors are `{"error": ...}`, but a failed POST /api/update returns `{"ok": false, "message": ...}` | fixed | 5d9566a |
-| 2 | `tvlink stage` failed open when the write lock was busy over 300 s, so new upgrades were not held | fixed | 36e0772 |
-| 2 | stage holding the write lock made installing() report an install, so the reboot gate, update and reboot refused | fixed | 36e0772 |
-| 2 | stage holding the install lock read as an install to the nightly reboot gate and `tvlink update`/`reboot` | duplicate | 36e0772 |
-| 2 | stage holding the shared write lock made update, reboot and the 03:30 gate report an install | duplicate | 36e0772 |
+| 2 | `tvlink stage` failed open when the write lock was busy over 300 s, so new upgrades were not held | superseded | 36e0772 |
+| 2 | stage holding the write lock made installing() report an install, so the reboot gate, update and reboot refused | superseded | 36e0772 |
+| 2 | stage holding the install lock read as an install to the nightly reboot gate and `tvlink update`/`reboot` | superseded | 36e0772 |
+| 2 | stage holding the shared write lock made update, reboot and the 03:30 gate report an install | superseded | 36e0772 |
 | 2 | read_override still crashed on an override whose `until` is a huge integer (OverflowError) | fixed | bb92f25 |
 | 2 | The hotspot test's first iw assertion checked the HOTSPOT=0 run, so it tested nothing | fixed | 7ccf104 |
 | 2 | Content server: a `%00` in the path raised ValueError, dropping the client and logging a line per request | fixed | 02fedc6 |
 | 2 | docs/testing.md did not list the content-server self-tests (Host, byte-range, no-304) | fixed | d8ebf9f |
-| 3 | A `tvlink stage` running across an install that makes the unit a canary wrote the hold list back for good | fixed | fc09d0f |
-| 3 | A stage waiting while install.sh made the unit a canary wrote its hold list back afterwards | duplicate | fc09d0f |
-| 3 | A stage already running when install.sh made the unit a canary left packages held until the next install | duplicate | fc09d0f |
-| 3 | A stage in flight when a unit switches to canary could leave packages held on it for good (install.sh view) | duplicate | fc09d0f |
+| 3 | A `tvlink stage` running across an install that makes the unit a canary wrote the hold list back for good | superseded | fc09d0f |
+| 3 | A stage waiting while install.sh made the unit a canary wrote its hold list back afterwards | superseded | fc09d0f |
+| 3 | A stage already running when install.sh made the unit a canary left packages held until the next install | superseded | fc09d0f |
+| 3 | A stage in flight when a unit switches to canary could leave packages held on it for good (install.sh view) | superseded | fc09d0f |
 | 3 | The splash back-off hold ignored a new BOARD_URL, so a fixed link stayed behind "Can't Show the Board" | fixed | 425a6a9 |
 | 3 | The content server still dropped the client and logged for a lone surrogate or an over-long Range | fixed | 40395ac |
 | 3 | The content server still dropped the client for a lone-surrogate path such as `%ED%A0%80` | duplicate | 40395ac |
 | 3 | read_override still crashed on a deeply nested override file (RecursionError) | fixed | 5a96d43 |
-| 3 | The CLI test "nightly reboot: due while tvlink stage runs" never ran while stage held a lock | fixed | a13d999 |
-| 4 | `tvlink stage` read a missing or unreadable tvlink.conf as a canary and wiped the hold list and apt-seen | fixed | a06a390 |
-| 4 | stage read a missing or unreadable tvlink.conf as canary and wiped the seen history before an upgrade run | duplicate | a06a390 |
-| 4 | stage failed open: a missing conf, or an UPDATE_DAY hand edit not yet applied, wiped the hold list | duplicate | a06a390 |
-| 4 | stage acted on a hand-edited UPDATE_DAY before install.sh was rerun, so a revert restarted every clock | duplicate | a06a390 |
+| 3 | The CLI test "nightly reboot: due while tvlink stage runs" never ran while stage held a lock | superseded | a13d999 |
+| 4 | `tvlink stage` read a missing or unreadable tvlink.conf as a canary and wiped the hold list and apt-seen | superseded | a06a390 |
+| 4 | stage read a missing or unreadable tvlink.conf as canary and wiped the seen history before an upgrade run | superseded | a06a390 |
+| 4 | stage failed open: a missing conf, or an UPDATE_DAY hand edit not yet applied, wiped the hold list | superseded | a06a390 |
+| 4 | stage acted on a hand-edited UPDATE_DAY before install.sh was rerun, so a revert restarted every clock | superseded | a06a390 |
 | 4 | Console JSON parsing missed RecursionError, so a deeply nested unit answer, status.js or API body gave a 500 | fixed | c24eb77 |
 | 4 | After a Chromium restart onto a waiting splash, a reload or new BOARD_URL in the first 30 s did not end the wait | fixed | f01b6a8 |
 | 4 | For 30 s after a Chromium restart the agent did not see the waiting splash | duplicate | f01b6a8 |
 | 4 | A new BOARD_URL just after a Chromium restart or a recovery reset the streak but left the back-off wait | duplicate | f01b6a8 |
 | 4 | tvlink-power kept its silent state past an on-time ending, so the next day's first miss woke at once | fixed | b9850d9 |
 | 4 | docs/design.md recovery section did not say a new BOARD_URL or `tvlink reload` ends the splash wait | fixed | 566c0b9 |
-| 5 | `tvlink stage` took an empty or half-written apt-daily-upgrade drop-in for a canary and wiped the hold list | fixed | 4793e1b |
-| 5 | stage read an empty or half-written drop-in as a canary, clearing the hold list and the seen dates | duplicate | 4793e1b |
-| 5 | install.sh rewrote the drop-in stage reads in place, outside the lock, so a stage during a re-install cleared holds | duplicate | 4793e1b |
-| 5 | stage could read install.sh's drop-in mid-rewrite, take the unit for a canary and wipe the hold list | duplicate | 4793e1b |
+| 5 | `tvlink stage` took an empty or half-written apt-daily-upgrade drop-in for a canary and wiped the hold list | superseded | 4793e1b |
+| 5 | stage read an empty or half-written drop-in as a canary, clearing the hold list and the seen dates | superseded | 4793e1b |
+| 5 | install.sh rewrote the drop-in stage reads in place, outside the lock, so a stage during a re-install cleared holds | superseded | 4793e1b |
+| 5 | stage could read install.sh's drop-in mid-rewrite, take the unit for a canary and wipe the hold list | superseded | 4793e1b |
 | 6 | install.sh still wrote 52tvlink in place, so a power cut mid-write could stop every apt command for good | fixed | d2470b2 |
 | 6 | POST /api/settings answered "Unknown setting" for a known key whose value was a JSON number or boolean | fixed | a4ad00e |
 | 6 | A crashed or frozen local index.html, now in an out-of-process iframe, was no longer detected or recovered | fixed | 9852d19 |
@@ -299,12 +298,12 @@ more than one reviewer) are listed with the commit that fixed them.
 | 7 | A crashing or freezing local index.html drove the board's back-off streak, and the splash blamed the board | duplicate | 14fc65f |
 | 7 | One missed check of the local frame carried over to the board, so its first (loading) check counted as frozen | fixed | 14fc65f |
 | 7 | An override in schedule/motion mode with a blank TV_ON/TV_OFF: the console's default end failed, and each override warned | fixed | 3ffb29a |
-| 8 | `tvlink stage` still wrote 52tvlink beside itself as 52tvlink.tmp, which apt names in every run, and left it on failure | fixed | 556940b |
-| 8 | stage, the other writer of 52tvlink, kept the .tmp name after install.sh moved to a silent name, despite its comment | duplicate | 556940b |
-| 8 | stage wrote the hold list as 52tvlink.tmp, named by apt in every run, and did not remove it when the write failed | duplicate | 556940b |
-| 8 | stage still used a temp name apt reports (.tmp); only install.sh was moved to .dpkg-tvlink | duplicate | 556940b |
-| 9 | stage now shared install.sh's temp file, which install.sh's exit trap deletes without taking the apt lock | fixed | 89ded95 |
-| 9 | install.sh's finish removed the shared 52tvlink.dpkg-tvlink without the lock, so it could delete stage's new hold list | duplicate | 89ded95 |
+| 8 | `tvlink stage` still wrote 52tvlink beside itself as 52tvlink.tmp, which apt names in every run, and left it on failure | superseded | 556940b |
+| 8 | stage, the other writer of 52tvlink, kept the .tmp name after install.sh moved to a silent name, despite its comment | superseded | 556940b |
+| 8 | stage wrote the hold list as 52tvlink.tmp, named by apt in every run, and did not remove it when the write failed | superseded | 556940b |
+| 8 | stage still used a temp name apt reports (.tmp); only install.sh was moved to .dpkg-tvlink | superseded | 556940b |
+| 9 | stage now shared install.sh's temp file, which install.sh's exit trap deletes without taking the apt lock | superseded | 89ded95 |
+| 9 | install.sh's finish removed the shared 52tvlink.dpkg-tvlink without the lock, so it could delete stage's new hold list | superseded | 89ded95 |
 | 9 | `tvlink override` locked a world-readable folder, so any local account could block every override set or clear | fixed | 84ebd19 |
 | 9 | An override clear was not flushed, so a power cut soon after it could bring the cleared override back | fixed | 84ebd19 |
 
@@ -316,19 +315,44 @@ fixes to 52tvlink and the local frame watch led to rounds 7 and 8, and the round
 with install.sh's exit cleanup. Round 10, over the branch at 84ebd19, came back empty: no reviewer reported a new
 regression, so the review stopped there.
 
-Totals: 67 reports, 45 fixed, 21 duplicates, 1 not a bug, 0 open. Rounds 1 to 3: 33 reports, 25 fixed, 7
-duplicates, 1 not a bug. Rounds 4 to 6: 17 reports, 9 fixed, 8 duplicates. Rounds 7 to 9: 17 reports, 11 fixed, 6
-duplicates. The round 9 install.sh report was already fixed at its HEAD by 89ded95, so it needed no new commit.
+Totals: 67 reports, 36 fixed, 6 duplicates, 24 superseded, 1 not a bug, 0 open. Rounds 1 to 3: 33 reports, 20 fixed,
+2 duplicates, 10 superseded, 1 not a bug. Rounds 4 to 6: 17 reports, 7 fixed, 2 duplicates, 8 superseded. Rounds 7
+to 9: 17 reports, 9 fixed, 2 duplicates, 6 superseded. The 24 superseded were 9 fixes and 15 duplicates before the
+gate was removed.
 
 Open review problems: none. Every fix group's review closed with nothing left open, in rounds 7 to 9 as before. Limits
 that remain, since this container is not a Pi:
 
 - The systemd < 254 path of the console sudo rerun (a1fb2fc) was tested against stubs and checked against the systemd
   252 source only, since this container runs systemd 255; it has not run on a real Bookworm unit.
-- The whole-file writes of 52tvlink and the apt drop-ins (4793e1b, d2470b2, be62ac4, 556940b, 89ded95) were checked
-  with apt-config and extracted install.sh blocks in a temp dir; no real power cut was tried.
+- The whole-file writes of 52tvlink and the apt drop-ins (d2470b2, be62ac4, and as kept after the gate's removal)
+  were checked with apt-config and extracted install.sh blocks in a temp dir; no real power cut was tried.
 - Which temp names apt reports was checked with apt 2.8.4 in this container. It reported 52tvlink.tmp in apt.conf.d
   but not a .tmp file in sources.list.d or preferences.d, so the cloudflared source and pin moves in 556940b are for
   consistency and cleanup on failure. Other apt versions were not tried.
 - The iframe watch (9852d19) was checked end to end with headless Chrome on this container, not with the Pi's
   Chromium on a real display. Its streak and missed-check fixes (14fc65f) were checked with the agent's built-in tests.
+
+## Staged-updates gate removed
+
+17-01 was first fixed with a gate (86c67b3): `tvlink stage`, run by apt's own units, noted each upgrade on offer and
+kept the ones a unit with `UPDATE_DAY` had seen for under 3 days in an unattended-upgrades blacklist. It kept producing
+regressions: review rounds 2 to 9 kept finding new ones in it (its lock, the hold list's place in `52tvlink`, how it
+told a canary, its temp names and their cleanup), 24 of the 67 reports in all. It was removed, and staging went back to
+main's: the apt-daily-upgrade timer alone, canaries nightly and the rest on `UPDATE_DAY`. 17-01 is now documented: the
+canaries give early warning but do not pin the versions later units get, and a bad package is held by hand
+(`sudo apt-mark hold <package>` on each unit) or updates paused. The docs (operations.md, design.md, configuration.md,
+security.md, README.md, tvlink.conf.example) say so.
+
+Removed: the `tvlink stage` subcommand and its state (`/var/lib/tvlink/apt-seen`), its lock (`/run/tvlink-apt.lock`),
+its temp name (`.dpkg-tvstage`), the hold-list block in `52tvlink`, the `tvlink stage` lines in apt's units, the canary
+step in install.sh, the "waiting for staging" count in `tvlink doctor`, and their tests. Kept: `52tvlink` and apt's
+drop-ins written whole (beside them under a name apt or systemd skips, flushed, renamed; removed by install.sh's exit
+on failure), the rpi-eeprom blacklist (17-05), the Cloudflare key fingerprint and repo pin (17-02, 17-04), the update
+age in `tvlink doctor` (17-03) and the shared install lock. A unit that ran a build with the gate is cleaned up by the
+next install.sh: it writes apt's drop-ins without `tvlink stage`, waits for the old lock if one is there (a stage of
+that build taking it later finds the drop-ins as a canary's and writes no list back), writes `52tvlink` without the
+block, and removes `53tvlink-stage` (and a `.tmp` of it), `52tvlink.tmp`, `52tvlink.tvlink-new`,
+`52tvlink.dpkg-tvstage`, `apt-seen` and the lock. tests/cli-test.sh checks install.sh's apt settings hold back nothing
+but rpi-eeprom (read with apt-config) and that its drop-ins carry the read-only root's condition alone;
+tests/vm-test.sh checks the same after a real install, and that nothing of the gate is left.

@@ -192,35 +192,22 @@ out=$(ro); check "overlay on: refused while the console has no password" says 'c
 mkdir "$t/console" && touch "$t/console/password"
 out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
 
-echo "== Apt: staged updates, update age, Cloudflare's source"
-# Stand-in apt-get: notes its arguments, and simulates the upgrades in $t/offer (taking 2 s with $t/apt.slow). Its
-# sync notes what it flushes, takes 3 s once with $t/sync.slow (on a path holding its text; empty: stage's first
-# write, under its lock), and fails on a path holding the text in $t/sync.fail (a disk full, say).
+echo "== Apt: install.sh's settings, update age, Cloudflare's source"
+# Stand-in apt-get: notes its arguments. Its sync notes what it flushes, and fails on a path holding the text in
+# $t/sync.fail (a disk full, say).
 mkdir -p "$t/abin" "$t/apt"
 # shellcheck disable=SC2016 # the stub's own $
-printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
-  "$t" "$t" "$t" >"$t/abin/apt-get"
+printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n' "$t" >"$t/abin/apt-get"
 cat >"$t/abin/sync" <<EOF
 #!/bin/sh
 echo "\$*" >>"$t/sync.args"
-s=\$(cat "$t/sync.slow" 2>/dev/null) && case "\$*" in *"\$s"*) rm "$t/sync.slow" && sleep 3 ;; esac
 f=\$(cat "$t/sync.fail" 2>/dev/null) && case "\$*" in *"\$f"*) exit 1 ;; esac
 exit 0
 EOF
 chmod 755 "$t/abin/apt-get" "$t/abin/sync"
-# A unit install.sh set up with UPDATE_DAY: its upgrade run's drop-in runs tvlink stage (staged, as install.sh writes
-# it; canary: without stage), and its own conf
-unit=$t/apt-daily-upgrade.conf
-staged() { printf '[Service]\nExecCondition=/bin/true\nExecStartPre=-/usr/local/bin/tvlink stage\n' >"$unit"; }
-canary() { printf '[Service]\nExecCondition=/bin/true\n' >"$unit"; }
-staged && echo UPDATE_DAY=Wed >"$t/apt.conf"
-apt() {
-  PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp TVLINK_APT_LOCK=$t/apt.lock \
-    TVLINK_APT_UNIT=$unit TVLINK_CONF=$t/apt.conf "$PWD/tvlink" "$@" 2>&1
-}
-hold=$t/apt/apt.conf.d/52tvlink
-# install.sh writes apt's settings as stage does, beside them then renamed: never in place, where a power cut would
-# leave them cut short and stop every apt command (its own apt-get update too, before it could write them again)
+apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_UPGRADED=$t/stamp "$PWD/tvlink" "$@" 2>&1; }
+# install.sh writes apt's settings beside them, then renamed: never in place, where a power cut would leave them cut
+# short and stop every apt command (its own apt-get update too, before it could write them again)
 # shellcheck disable=SC2016 # the variable's name, as install.sh spells it
 check "install.sh: apt's settings never written in place" \
   no grep -nE '(>|sed -i.*)("?\$apt_conf"?|/etc/apt/apt\.conf\.d/[^ ]*)( |$)' install.sh
@@ -235,130 +222,44 @@ check "... removed when the install fails" \
 # tvlink (Cloudflare's source and pin) the same, checked as it writes them below
 check "tvlink: apt's new files named as install.sh names them" \
   test "$(sed -n 's/^APT_NEW=//p' tvlink)" = "$apt_new"
-# stage's hold list under a name of its own, as apt skips silently too: install.sh's exit removes its own without the
-# hold list's lock (checked below), and removes stage's, one a power cut left, only under it
-stage_new=$(sed -n 's/^APT_STAGE_NEW=//p' tvlink)
-check "tvlink: stage's new hold list named as apt skips it silently, not as install.sh's" \
-  test "$(grep -cE '^\.dpkg-[a-z]+$' <<<"$stage_new") $stage_new" = "1 ${stage_new/#"$apt_new"/same}"
+# What install.sh writes: upgrades held back by nothing but the bootloader (no hold list, as tvlink stage once kept),
+# and apt's units with nothing but the read-only root's condition. Read from install.sh, as apt reads them.
 # shellcheck disable=SC2016 # install.sh's own text
-check "... one left removed by install.sh under the hold list's lock" \
-  test "$(sed -n '/^  flock 6$/,/^} 6>>\/run\/tvlink-apt\.lock$/p' install.sh |
-    grep -cF "\"\$apt_conf$stage_new\"")" = 1
+sed -n '/^cat >"\$apt_new" <<.EOF.$/,/^EOF$/{/EOF/!p;}' install.sh >"$t/52tvlink.sh"
+check "install.sh: apt's settings found" grep -q '^APT::Periodic::Unattended-Upgrade "1";$' "$t/52tvlink.sh"
+check "... no hold list" test "$(grep -c Blacklist "$t/52tvlink.sh")" = 1
+if command -v apt-config >/dev/null; then
+  mkdir -p "$t/parts" && cp "$t/52tvlink.sh" "$t/parts/52tvlink"
+  printf 'Dir::Etc::Parts "%s";\n' "$t/parts" >"$t/apt-config"
+  out=$(APT_CONFIG=$t/apt-config apt-config dump 2>&1 | grep -A1 '^Unattended-Upgrade::Package-Blacklist ')
+  check "... apt holds back the bootloader alone" test "$(tail -1 <<<"$out")" = \
+    'Unattended-Upgrade::Package-Blacklist:: "rpi-eeprom$";'
+  # Beside one left (a power cut, or a failed install that could not remove it), apt reads it silently
+  echo 'Tvlink::Test "1";' >"$t/parts/52tvlink$apt_new"
+  out=$(APT_CONFIG=$t/apt-config apt-config dump 2>&1)
+  check "... apt reads 52tvlink beside one left" grep -q '^APT::Periodic::Update-Package-Lists ' <<<"$out"
+  check "... and skips it, naming no ignored file" no says 'Ignoring\|Tvlink::Test'
+fi
+# shellcheck disable=SC2016 # install.sh's own text
+check "... its units' drop-ins: the condition alone" test "$(sed -n '/^for f in "\${drop_ins\[@\]}"; do$/,/^done$/p' \
+  install.sh | grep -oE 'Exec[A-Za-z]+' | sort -u)" = ExecCondition
+# A unit an earlier build set up with a hold list (tvlink stage): its files removed
+rm_old=$(grep -A1 '^rm -f /etc/apt/apt\.conf\.d/53tvlink-stage{,\.tmp} ' install.sh)
+check "install.sh: an earlier build's hold list and its files removed" \
+  test "$(grep -oE 'dpkg-tvstage|tvlink-new|apt-seen\{,\.tmp\}' <<<"$rm_old" | wc -l)" = 3
 # What tvlink wrote beside the files in apt's directories (not the keyrings one, which apt does not read): this one,
 # and each one under the same name
 beside() { # file written
   grep -qxF -- "$1" "$t/sync.args" &&
     ! grep -v '^-f ' "$t/sync.args" | grep "^$t/apt/" | grep -v "^$t/apt/keyrings/" | grep -vqF -- ".${1##*.}"
 }
-if command -v apt-config >/dev/null && [ -n "$apt_new" ] && [ -n "$stage_new" ]; then
-  mkdir -p "$t/parts" && echo 'Tvlink::Test "1";' >"$t/parts/52tvlink"
-  cp "$t/parts/52tvlink" "$t/parts/52tvlink$apt_new" && cp "$t/parts/52tvlink" "$t/parts/52tvlink$stage_new"
-  printf 'Dir::Etc::Parts "%s";\n' "$t/parts" >"$t/apt-config"
-  out=$(APT_CONFIG=$t/apt-config apt-config dump 2>&1)
-  check "... apt reads 52tvlink beside one left" grep -q '^Tvlink::Test ' <<<"$out"
-  check "... and names no ignored file" no says Ignoring
-fi
-mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
-held() { grep -qxF "  \"$1\$\";" "$hold"; }
-printf '%s\n' 'Inst chromium [1:140] (1:141 Raspberry Pi Foundation:stable [arm64]) []' \
-  'Inst libstdc++6:arm64 [14.2] (14.3 Debian:13.1/stable [arm64])' \
-  'Inst linux-image-new (1:6.12 Raspberry Pi Foundation:stable [arm64])' \
-  'Conf chromium (1:141 Raspberry Pi Foundation:stable [arm64])' >"$t/offer"
-: >"$t/sync.args"
-out=$(apt stage); check "stage: a new upgrade waits" held chromium
-check "... the list written beside it as apt skips silently" beside "$hold$stage_new"
-check "... a package new to the unit too" held linux-image-new
-check "... its name as a regex, escaped, without the architecture" held 'libstdc\+\+6'
-check "... simulated, without apt's lock" grep -q -- '-s -o Debug::NoLocking=1 dist-upgrade' "$t/apt.args"
-today=$(($(date +%s) / 86400))
-printf '%s\n' "chromium 1:141 $((today - 3)) $((today - 3))" "libstdc++6 14.2.9 $((today - 1)) $((today - 20))" \
-  "gone 1 $today $today" "linux-image-new 1:6.12 $((today - 2)) $((today - 2))" >"$t/seen"
-out=$(apt stage); check "... seen 3 days ago: goes ahead" no held chromium
-check "... seen 2 days ago: still waits" held linux-image-new
-check "... a package with upgrades waiting 14 days goes ahead, whatever the version" no held 'libstdc\+\+6'
-check "... the list a block at the end of install.sh's apt settings, written again, theirs kept" \
-  test "$(head -1 "$hold") $(grep -c 'tvlink stage:' "$hold") $(tail -1 "$hold")" = \
-  'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; }; 1 };'
-check "... its first day kept while a newer version came" grep -qx "libstdc++6 14.3 $today $((today - 20))" "$t/seen"
-check "... one no longer on offer forgotten" no grep -q '^gone ' "$t/seen"
-cp "$hold" "$t/hold.was" && cp "$t/seen" "$t/seen.was"
-# Canary or not is what install.sh applied: a conf missing (boot partition not mounted), or a hand edit install.sh
-# has not applied yet, holds on, the list and what the unit saw kept
-echo 'UPDATE_DAY=' >"$t/apt.conf"
-for conf in "$t/apt.conf.missing" "$t/apt.conf"; do
-  out=$(TVLINK_CONF=$conf apt stage)
-  check "stage, conf ${conf##*/}, unit still staged: the hold list kept" cmp -s "$hold" "$t/hold.was"
-  check "... what it saw kept" cmp -s "$t/seen" "$t/seen.was"
-done
-rm "$unit" && out=$(apt stage); check "... no drop-in at all: still holds" cmp -s "$hold" "$t/hold.was"
-# A drop-in cut short (empty after a power cut, or its header alone) is not a canary's: the list and the days kept
-for cut in '' '[Service]\n'; do
-  printf '%b' "$cut" >"$unit" && out=$(apt stage)
-  check "... a drop-in cut short ($(wc -c <"$unit") bytes): still holds" cmp -s "$hold" "$t/hold.was"
-  check "... what it saw kept" cmp -s "$t/seen" "$t/seen.was"
-done
-canary && out=$(apt stage); check "stage on a canary (install.sh's drop-in without it): its hold list cleared" \
-  test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
-check "... what it saw forgotten" no test -e "$t/seen"
-check "... and said" says 'a canary (UPDATE_DAY blank): nothing waits'
-check "... written beside it as apt skips silently" beside "$hold$stage_new"
-staged && echo UPDATE_DAY=Wed >"$t/apt.conf" && mv "$t/hold.was" "$hold" && mv "$t/seen.was" "$t/seen"
-# A write that fails (a disk full) leaves the list as it was, and nothing beside it, on a staged unit and a canary
-cp "$hold" "$t/hold.was" && cp "$t/seen" "$t/seen.was" && echo "$hold" >"$t/sync.fail"
-for kind in staged canary; do
-  "$kind" && out=$(apt stage); check "stage, $kind, a write that fails: says so" says "^Can't write $hold$"
-  check "... the list as it was" cmp -s "$hold" "$t/hold.was"
-  check "... nothing left beside it" test "$(ls -A "${hold%/*}")" = 52tvlink
-  cp "$t/seen.was" "$t/seen"
-done
-staged && rm "$t/sync.fail" "$t/hold.was" "$t/seen.was"
 python3 -c 'import os, sys, time; open(sys.argv[1], "w").close(); t = time.time() - 20 * 86400; os.utime(sys.argv[1],
   (t, t))' "$t/stamp"
-out=$(apt doctor); check "doctor: when updates last ran, and what waits" \
-  says '^Updates: last run 20 days ago, 1 waiting for staging: security fixes are not reaching this unit$'
+out=$(apt doctor); check "doctor: when updates last ran" \
+  says '^Updates: last run 20 days ago: security fixes are not reaching this unit$'
 out=$(TVLINK_MOUNTS=$t/mounts apt doctor); check "... the read-only root named as the cause" \
   says 'not reaching this unit (the read-only root is on'
-touch "$t/stamp" && out=$(apt doctor); check "... a recent run: no warning" says '^Updates: last run today, 1 waiting'
-if [ ! -e "$t/bin/flock" ]; then
-  # Its own lock, waited for without a limit (giving up would let the upgrade run install a new upgrade); not the
-  # install lock, which the nightly reboot, tvlink update and reboot would read as an install (checked there).
-  echo 'Inst newpkg [1] (2 Debian:13.1/stable [arm64])' >>"$t/offer"
-  flock "$TVLINK_LOCK" sleep 3 &
-  install=$!
-  flock "$t/apt.lock" sleep 1.5 &
-  sleep 0.5
-  out=$(apt stage); check "stage: waits for the hold list's lock, then holds a new upgrade" held newpkg
-  check "... not for the install lock" kill -0 "$install"
-  check "... its lock root's alone" test "$(stat -c %a "$t/apt.lock")" = 600
-  wait
-  # An install that makes the unit a canary while stage lists the offer: install.sh's canary step, under the lock
-  touch "$t/apt.slow"
-  apt stage >/dev/null &
-  sleep 0.5
-  : >"$t/apt.conf" && canary
-  { flock 6 && sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$hold$apt_new" && mv -f "$hold$apt_new" "$hold" &&
-    rm -f "$t/seen"; } 6>>"$t/apt.lock"
-  wait
-  rm "$t/apt.slow"
-  check "stage: a unit made a canary while it ran writes no hold list back" \
-    test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
-  check "... nor what it saw" no test -e "$t/seen"
-  staged && echo UPDATE_DAY=Wed >"$t/apt.conf"
-  # An install (or tvlink update) exiting while stage writes its list, under its lock: install.sh's exit removes its
-  # new apt settings without that lock, and stage's list is not among them
-  # shellcheck disable=SC2016 # install.sh's own text
-  finish_rm=$(sed -n '/^finish() {$/,/^}$/{/^  rm -f .*"\$apt_new"/p;}' install.sh)
-  echo "$hold." >"$t/sync.slow"
-  apt stage >"$t/stage.out" &
-  sleep 1
-  # shellcheck disable=SC2016 # the script's own $
-  bash -c 'targets=() drop_ins=() apt_new=$1 && eval "$2"' - "$hold$apt_new" "$finish_rm"
-  wait $!
-  out="$? $(cat "$t/stage.out")" && rm -f "$t/sync.slow"
-  check "stage: an install exiting as it writes its list: still written" test -n "$finish_rm" -a "$out" = '0 '
-  check "... the new upgrade held" held chromium
-  check "... nothing left beside it" test "$(ls -A "${hold%/*}")" = 52tvlink
-fi
+touch "$t/stamp" && out=$(apt doctor); check "... a recent run: no warning" says '^Updates: last run today$'
 # A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
 python3 -c 'import sys
 k = lambda b: b"\x99" + len(b).to_bytes(2, "big") + b
@@ -493,15 +394,6 @@ if [ ! -e "$t/bin/flock" ]; then
   out=$(tl update "$c1" "$sum"); check "tvlink update: not while it does" says 'install or settings change'
   tl set IDLE_MIN=9 >/dev/null
   check "tvlink set waits for it, then saves" setting IDLE_MIN=9
-  wait
-  # tvlink stage, from apt-daily at any hour, is not an install: its lock is the hold list's own. Checked while it
-  # holds that lock, writing its list.
-  touch "$t/sync.slow"
-  apt stage >/dev/null &
-  sleep 1
-  check "tvlink stage: holds its lock as it writes" no flock -n "$t/apt.lock" true
-  check "nightly reboot: due while it does" gate
-  out=$(tl update "$c1" "$sum"); check "tvlink update: not refused while it does" says 'Download failed'
   wait
 fi
 # The probe and the gate with a board: curl answers $TL_HEAD to HEAD and $TL_GET to GET (000: no answer), and ip

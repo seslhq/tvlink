@@ -58,19 +58,19 @@ unattended-upgrades installs at 02:30 (every night on canary units, weekly on `U
 reboot loads it all: Debian's security updates, every update in the Raspberry Pi repo (Chromium, the kernel, firmware,
 cage and the rest, not only security fixes), and on units with a tunnel, cloudflared.
 
-- **Staged.** A unit with `UPDATE_DAY` installs an upgrade only once it has seen it on offer for 3 days (seen on Monday:
-  installed from Thursday), so canary units run each one for at least a night and a reboot first. A package whose
-  upgrades have waited 14 days goes ahead with its newest version (Chromium can release faster than every 3 days).
-  `tvlink stage` keeps the list, run by apt's own units after each list update and before each upgrade run; what waits
-  is a block at the end of `/etc/apt/apt.conf.d/52tvlink`, and `tvlink doctor` counts it (`Updates: last run 2 days ago,
-  4 waiting for staging`). Every install.sh writes that file whole, so installing a version from before staged updates
-  holds nothing back. On a canary (`UPDATE_DAY` blank) `tvlink stage` clears the list instead, also when an install made
-  the unit a canary while it ran. Canary is what install.sh last applied, not the conf as it is now: an edit to
-  `UPDATE_DAY` waits for install.sh, and a conf that is missing or can't be read (the boot partition not mounted) keeps
-  the list. install.sh writes `52tvlink` and apt's drop-ins whole (beside them, flushed, renamed over them), so a power
-  cut leaves the old file or the new one, and only a whole canary drop-in (without `tvlink stage`) counts: one that is
-  missing, empty or cut short keeps the list too. Watch the canaries in that window, and hold a bad package on each unit
-  with `sudo apt-mark hold <package>` (there is no fleet-wide hold).
+- **Staged by the timer alone.** Canary units (`UPDATE_DAY` blank) upgrade every night; a unit with `UPDATE_DAY`
+  upgrades only on that day, so the canaries have run most upgrades for days first. That is all the staging there is:
+  on its `UPDATE_DAY` a unit installs whatever is newest then, which may be a version that came out the day before
+  and that no canary has run. The canaries give early warning; they do not pin the versions the other units get.
+- **Stopping a bad package.** When a canary shows a bad upgrade, hold the package on every unit before their
+  `UPDATE_DAY` (in a root shell on each, there is no fleet-wide hold), and release it once a fixed version is out:
+
+  ```bash
+  sudo apt-mark hold <package>    # sudo apt-mark unhold <package> later
+  ```
+
+  Or pause a unit's upgrades altogether with `sudo systemctl disable --now apt-daily-upgrade.timer` (`enable --now` to
+  resume); `tvlink doctor` warns once they have not run for 14 days.
 - **Not the bootloader.** `rpi-eeprom` is left out, so a bootloader is never flashed at the nightly reboot; update it
   by hand when a release note asks: `sudo apt install rpi-eeprom && sudo rpi-eeprom-update -a`, then reboot.
 - **cloudflared only from Cloudflare.** Its repo is pinned to that one package
@@ -113,16 +113,13 @@ Either way the install is safe to cut short:
   `tvlink edid` and `tvlink overlay on|off` take the same one, so a settings change waits for an install and the
   other way round. While an install runs, the nightly reboot skips that night, `tvlink reboot` (and the console's
   Reboot) refuses, and a second `tvlink update` refuses. Only root can open the lock (mode 600), so another user
-  (the kiosk, say) cannot hold it to stop reboots and updates. `tvlink stage` (from apt's units, at any hour) is not
-  an install: it and install.sh write the hold list under a lock of its own (`/run/tvlink-apt.lock`, root's alone),
-  held only for that write, and stage waits for it as long as it takes, so an upgrade run never starts on an old list.
+  (the kiosk, say) cannot hold it to stop reboots and updates.
 - **Whole files.** Each program, unit, the sudoers file, the udev rule and the splash go in beside the old one, are
   flushed to the card, then renamed over it, and everything is flushed again before a service restarts: a power cut
   leaves the old file or the new one, never an empty one.
 - **The previous version kept.** install.sh first copies the installed files to `/var/lib/tvlink/prev`. If anything
   after that fails, or the console does not come up and stay up, it puts them back and restarts the services on the
-  old version. To go back after an install that worked, install the earlier commit the same way (one from before
-  staged updates also drops their hold list: the unit then installs whatever is on offer on its `UPDATE_DAY`).
+  old version. To go back after an install that worked, install the earlier commit the same way.
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
   whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 0.1.0+66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.

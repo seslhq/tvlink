@@ -209,17 +209,17 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   way back in, so a release that breaks it must not stay. One lock, `/run/tvlink.lock` (a file no install replaces,
   root's alone since any user who can open it can hold it), serializes install.sh, `tvlink set`, `tvlink boot`,
   `tvlink edid` and `tvlink overlay`; the nightly reboot and `tvlink reboot` wait while it is held or `tvlink-update`
-  runs. The staged updates' hold list has a lock of its own, `/run/tvlink-apt.lock`, so `tvlink stage` (apt-daily, at
-  any hour) is never taken for an install. Not a versioned folder and a symlink: the programs
-  call each other by path, and a rename per file gives the same guarantee for far less.
-- **Staged updates.** unattended-upgrades for Debian security and the whole Raspberry Pi repo at 02:30 (not
-  `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly, the rest weekly
-  on `UPDATE_DAY` and only with upgrades they first saw 3 days before (`tvlink stage`, from apt's own units, writing
-  unattended-upgrades' blacklist at the end of install.sh's apt settings, which any install.sh rewrites), so the
-  canaries run each one first and a bad package can be held before it reaches everyone. The age is counted per unit from
-  its own list updates, not from a snapshot or an approved version list, which would need a server; a package waiting 14
-  days goes ahead, so a fast release cycle (Chromium) can't starve a unit. Nothing upgrades under the read-only root, so
-  `tvlink doctor` says when updates last ran.
+  runs. Not a versioned folder and a symlink: the programs call each other by path, and a rename per file gives the
+  same guarantee for far less. apt's settings (`52tvlink`) and its units' drop-ins are written the same way, since
+  one cut short would stop every apt command, install.sh's own included.
+- **Staged updates, by the timer alone.** unattended-upgrades for Debian security and the whole Raspberry Pi repo at
+  02:30 (not `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly,
+  the rest weekly on `UPDATE_DAY`, so the canaries run most upgrades days ahead and a bad package can be held
+  (`apt-mark hold`, unit by unit) before the rest upgrade. A unit installs whatever is newest on its night, so the
+  canaries warn but do not pin the versions the rest get. A per-unit hold list of upgrades not yet seen for some days
+  (`tvlink stage`) was tried and removed: it kept a second writer of apt's settings, a lock and state of its own, and
+  each fix to it brought a new race. Pinning versions for real would need a snapshot or an approved version list on a
+  server. Nothing upgrades under the read-only root, so `tvlink doctor` says when updates last ran.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
   off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on
@@ -297,7 +297,7 @@ The threat model these serve, with the accepted risks in one place, is in [secur
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and
-  unattended-upgrades then keeps it current with the staged updates. The key it downloads is kept only if its
+  unattended-upgrades then keeps it current with the unit's other updates. The key it downloads is kept only if its
   fingerprint is the one in `tvlink` (`CF_KEYS`; anything else in the file is dropped), and an apt pin lets that repo
   supply cloudflared alone, so neither a swapped key nor a bad package there reaches past cloudflared. Key, source and
   pin are written again at each install.sh run and token change, so a key roll needs only a tvlink update; a failure
@@ -340,7 +340,7 @@ The threat model these serve, with the accepted risks in one place, is in [secur
 | The Pi 5 RTC keeps time across a power cut only with a battery | Clock trust rule; battery recommended |
 | A Pi 5 boots by itself when power returns, but halt needs a power cycle | Reboot remotely, never halt |
 | unattended-upgrades applies only Debian origins by default | install.sh adds `origin=Raspberry Pi Foundation` |
-| The Raspberry Pi repo has no security suite: kernel, firmware, bootloader and Chromium updates come together | All of it staged; `rpi-eeprom` by hand |
+| The Raspberry Pi repo has no security suite: kernel, firmware, bootloader and Chromium updates come together | All of it on the `UPDATE_DAY` timer; `rpi-eeprom` by hand |
 | A repo's `signed-by` key limits who signs, not which packages it can supply | Cloudflare's repo pinned to cloudflared, its key to a fingerprint |
 | Pi OS calls itself `debian`; only its sources tell it from plain Debian | get.sh looks for `archive.raspberrypi.com` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |

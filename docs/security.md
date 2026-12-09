@@ -92,3 +92,7 @@ key included.
 - Anyone who sees the TV can claim an unclaimed unit in the first hour after a console start, and join the setup
   hotspot while it is up.
 - Fixes reach a unit only when someone updates it ([SECURITY.md](../SECURITY.md#for-operators)).
+- OS packages (Debian security, the whole Raspberry Pi repo, cloudflared) install unattended from their signed repos.
+  A unit with `UPDATE_DAY` installs whatever is newest that night: canaries give early warning but do not pin the
+  versions the rest get. A bad package is stopped only by hand, held on every unit (`sudo apt-mark hold <package>`)
+  or with updates paused ([operations](operations.md#updates)).

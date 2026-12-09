@@ -39,8 +39,7 @@ targets=() added=() placed=0
 for ((i = 2; i < ${#put[@]}; i += 3)); do targets+=("${put[i]}"); done
 # apt's settings and the drop-ins of its units, each written beside it first: under a name apt skips without a notice
 # (.dpkg-*; any other one would be named in every apt run's output) and one systemd skips (not .conf). finish removes
-# any left, without the hold list's lock: tvlink stage writes beside 52tvlink under a name of its own (.dpkg-tvstage),
-# removed below under that lock.
+# any left.
 apt_conf=/etc/apt/apt.conf.d/52tvlink
 apt_new=$apt_conf.dpkg-tvlink
 drop_ins=(/etc/systemd/system/apt-daily{,-upgrade}.service.d/tvlink.conf)
@@ -105,33 +104,32 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 [ ! -s /etc/tvlink/tunnel-token ] || ./tvlink tunnel repo 9>&- ||
   echo "Warning: Cloudflare's apt source not refreshed: cloudflared keeps the version it has" >&2
 
+# Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
 # Daily updates: Debian's security ones, all of the Raspberry Pi repo's (Chromium, the kernel, firmware, cage), and
 # Cloudflare's cloudflared on units with a tunnel (tvlink set TUNNEL_TOKEN adds it, pinned to that package). Not the
-# bootloader (rpi-eeprom): a flash at the nightly reboot is not needed for signage; update it by hand. Staged updates'
-# hold list (tvlink stage, below) is a block at the end, kept here. Every install.sh before them writes the file
-# whole, so going back to one holds nothing back. (53tvlink-stage: where the hold list was at first.) Under the hold
-# list's own lock, which tvlink stage takes to write it (root's alone, as above), held only while it is written.
-# Written whole, as tvlink stage does: beside it ($apt_new, above), flushed, renamed over it. One cut short by a power
-# cut would stop every apt command, this script's apt-get update included, before it got here. Also
-# removes 52tvlink.tmp, which an older tvlink stage could leave behind and apt names in every run's output, and the
-# list a power cut left beside it as tvlink stage wrote it.
-(umask 077 && : >>/run/tvlink-apt.lock) && chmod 600 /run/tvlink-apt.lock
-{
-  flock 6
-  hold=$(sed -n '/^\/\/ tvlink stage:/,$p' "$apt_conf" 2>/dev/null) || hold=
-  {
-    cat <<'EOF'
+# bootloader (rpi-eeprom): a flash at the nightly reboot is not needed for signage; update it by hand. Each file written
+# whole: beside it, flushed, renamed over it. 52tvlink cut short by a power cut would stop every apt command, this
+# script's apt-get update included, before it got here.
+for f in "${drop_ins[@]}"; do
+  mkdir -p "${f%/*}"
+  printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'" >"$f.tvlink-new"
+  sync "$f.tvlink-new"
+  mv -f "$f.tvlink-new" "$f"
+done
+# Some earlier builds held new upgrades back on units with UPDATE_DAY: tvlink stage, a hold list at the end of 52tvlink,
+# and the files removed below. A stage of theirs may be running: its lock waited for, one that takes it later finds
+# the drop-ins above, as a canary's, and writes no list back.
+[ ! -e /run/tvlink-apt.lock ] || flock /run/tvlink-apt.lock rm -f /run/tvlink-apt.lock
+cat >"$apt_new" <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 Unattended-Upgrade::Origins-Pattern { "origin=Raspberry Pi Foundation"; "origin=cloudflared"; };
 Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };
 EOF
-    [ -z "$hold" ] || printf '%s\n' "$hold"
-  } >"$apt_new"
-  sync "$apt_new"
-  mv -f "$apt_new" "$apt_conf"
-  rm -f /etc/apt/apt.conf.d/53tvlink-stage "$apt_conf.tmp" "$apt_conf.dpkg-tvstage"
-} 6>>/run/tvlink-apt.lock
+sync "$apt_new"
+mv -f "$apt_new" "$apt_conf"
+rm -f /etc/apt/apt.conf.d/53tvlink-stage{,.tmp} "$apt_conf".{tmp,tvlink-new,dpkg-tvstage} \
+  /var/lib/tvlink/apt-seen{,.tmp}
 
 # The browser runs as kiosk: never an admin account. Its seat (cage, via logind) needs only render, and it may not
 # use polkit actions (power off, network settings) or cron.
@@ -185,39 +183,13 @@ install -d "$BOOT/tvlink" # local content, see SOURCE
 settings=$(TVLINK_CONF="$CONF" ./tvlink show)
 
 # Upgrades install at 02:30 so the 03:30 reboot loads them. Canary units (UPDATE_DAY blank) every day; the rest only
-# on UPDATE_DAY, and only upgrades they have seen for 3 days (tvlink stage), so canaries run each first and there is
-# time to hold a bad package (apt-mark hold). No mid-day catch-up after a cut.
+# on UPDATE_DAY, days later, leaving time to hold a bad package (apt-mark hold). They then install whatever is newest
+# that night: the canaries warn, they don't pin the versions the rest get. No mid-day catch-up after a cut.
 UPDATE_DAY=$(sed -n 's/^UPDATE_DAY=//p' <<<"$settings")
 mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d /etc/systemd/system.conf.d /etc/NetworkManager/conf.d \
   /etc/chromium/policies/managed /etc/systemd/journald.conf.d
 printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\nPersistent=false\n' \
   "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
-# Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
-# With UPDATE_DAY, tvlink stage notes the upgrades on offer after each list update, and holds the new ones back before
-# each upgrade run; a failure there leaves the last hold list. tvlink stage tells a canary by this drop-in (without the
-# stage line), not by the conf: written before the canary step below takes the hold list's lock, so a stage that waited
-# for it sees the unit is a canary and writes no list back. Each written whole, beside it (a name systemd skips),
-# flushed and renamed over it: a stage reading it at any hour, or the unit after a power cut, finds the old one or the
-# new one, never one cut short without its stage line (which stage would read as a canary's, and clear the list).
-for u in "${drop_ins[0]}:ExecStartPost" "${drop_ins[1]}:ExecStartPre"; do
-  f=${u%:*}
-  mkdir -p "${f%/*}"
-  {
-    printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'"
-    [ -z "$UPDATE_DAY" ] || echo "${u#*:}=-/usr/local/bin/tvlink stage"
-  } >"$f.tvlink-new"
-  sync "$f.tvlink-new"
-  mv -f "$f.tvlink-new" "$f"
-done
-if [ -z "$UPDATE_DAY" ]; then # a canary: nothing waits
-  {
-    flock 6
-    sed '/^\/\/ tvlink stage:/,$d' "$apt_conf" >"$apt_new"
-    sync "$apt_new"
-    mv -f "$apt_new" "$apt_conf"
-    rm -f /var/lib/tvlink/apt-seen
-  } 6>>/run/tvlink-apt.lock
-fi
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf
 # The journal in RAM, as Pi OS keeps it (plain Debian keeps it on the card, a line at a time), 32 MB at most. Applies

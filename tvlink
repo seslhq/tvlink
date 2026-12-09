@@ -5,7 +5,7 @@
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
-#        set --stdin, wake; install.sh boot and tunnel repo; apt's units stage)
+#        set --stdin, wake; install.sh boot and tunnel repo)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 # No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
@@ -22,18 +22,13 @@ WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOK
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
 TUNNEL=/etc/tvlink/tunnel-token
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
-APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin; the staged updates' hold list (the CLI test widens it)
+APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin (the CLI test widens it)
 # Cloudflare's source and pin are written beside them under this suffix, as install.sh writes apt's settings: a name
 # apt skips without a notice. file.tmp, left by a failure or a power cut, would be named in every apt run's output.
 APT_NEW=.dpkg-tvlink
-# The hold list (stage) under one of its own, also skipped: install.sh's exit removes 52tvlink$APT_NEW without the
-# hold list's lock, so a stage writing under that name meanwhile would lose its list.
-APT_STAGE_NEW=.dpkg-tvstage
 # Cloudflare's package signing key, by fingerprint: of what pkg.cloudflare.com serves, only this key is kept. Rolled
 # 2025-10-30 ("CloudFlare Software Packaging 2025"); at the next roll, add the new one and update the units.
 CF_KEYS=${TVLINK_CF_KEYS:-CC94B39C77AE7342A68B89628A682D308D4E5E73}
-STAGE=${TVLINK_STAGE:-/var/lib/tvlink/apt-seen} # staged updates: each upgrade on offer, and when this unit saw it
-STAGE_DAYS=3 # days a unit with UPDATE_DAY waits after first seeing an upgrade; 14 at most for a package
 UPGRADED=${TVLINK_UPGRADED:-/var/lib/apt/periodic/upgrade-stamp} # apt.systemd.daily: unattended-upgrades last ran
 IR=/var/lib/tvlink/ir # learned IR codes, on and off: root only
 SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
@@ -49,9 +44,6 @@ LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy 
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
 NET_RUN=${TVLINK_RUN:-/run} # tvlink net: Wi-Fi profiles in RAM and what it loaded (the CLI test widens it)
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
-APT_LOCK=${TVLINK_APT_LOCK:-/run/tvlink-apt.lock} # the staged updates' hold list: stage; install.sh takes it too
-# install.sh's drop-in for the upgrade run: runs tvlink stage only on a unit it set up with UPDATE_DAY (stage)
-APT_UNIT=${TVLINK_APT_UNIT:-/etc/systemd/system/apt-daily-upgrade.service.d/tvlink.conf}
 LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
 MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overlay_on
@@ -796,7 +788,7 @@ cloudflared_repo() {
 }
 
 # cloudflared, from Cloudflare's repo: only when a token is first set, so a unit without a tunnel never gets the repo or
-# the package. Updates then come with the staged updates (install.sh). With cloudflared already in, a source that
+# the package. Updates then come with the unit's other updates (install.sh). With cloudflared already in, a source that
 # can't be refreshed only warns: a token change never waits on Cloudflare's repo.
 cloudflared_install() {
   if command -v cloudflared >/dev/null; then
@@ -808,67 +800,10 @@ cloudflared_install() {
     DEBIAN_FRONTEND=noninteractive apt-get -q -y -o DPkg::Lock::Timeout=120 install cloudflared >/dev/null 9>&-
 }
 
-# Staged updates, on units with UPDATE_DAY (install.sh runs this after apt-daily's list update and before each
-# unattended upgrade): an upgrade this unit first saw under STAGE_DAYS days ago waits, so canary units (UPDATE_DAY
-# blank) run it for a night and a reboot first, and there is time to hold a bad one. A package with upgrades on offer
-# for 14 days goes ahead (Chromium can release faster than that). Each upgrade on offer, with the day (since 1970) this
-# unit first saw that version and any upgrade of the package, in $STAGE; the waiting ones in unattended-upgrades'
-# blacklist, which it reads as it starts: a block at the end of install.sh's 52tvlink, which every install.sh, an older
-# one too, writes whole, so going back to a version without staged updates holds nothing back. Both files under a lock
-# of their own, which install.sh takes around its writes of them: not write_lock's, which would make the reboot gate,
-# tvlink update and reboot see an install (apt-daily runs this at any hour). Waited for without a limit: a stage that
-# gave up before an upgrade run would leave a new upgrade off the hold list, and the run would install it. A canary is
-# what install.sh applied, not the conf (a hand edit waits for install.sh; a conf missing or unreadable, say the boot
-# partition not mounted, holds on): its apt-daily-upgrade drop-in, read under the lock, without this command. install.sh
-# writes that before it clears the list under the lock, so an install that made the unit a canary since this started
-# (its units then never run this again) is seen, and no list is written back to hold those upgrades until the next one.
-# Only a whole canary drop-in (its header and ExecCondition, no stage) makes a canary; none, one that can't be read, or
-# one cut short (empty after a power cut, say): staged, as before, the list and the days seen kept.
-stage() {
-  local hold=$APT/apt.conf.d/52tvlink today offer unit
-  local new=$hold$APT_STAGE_NEW
-  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink stage"
-  offer=$(LC_ALL=C apt-get -q -s -o Debug::NoLocking=1 dist-upgrade) || die "Can't list the upgrades on offer"
-  { lockfile "$APT_LOCK" && exec 6>>"$APT_LOCK" && flock 6; } 2>/dev/null || die "Can't lock $APT_LOCK"
-  unit=$(cat "$APT_UNIT" 2>/dev/null) || unit=
-  # A canary, nothing waits, as install.sh leaves it: its whole drop-in, without stage
-  if grep -qx '\[Service\]' <<<"$unit" && grep -q '^ExecCondition=' <<<"$unit" && [[ $unit != *'tvlink stage'* ]]; then
-    if [ -e "$hold" ]; then
-      if ! sed '/^\/\/ tvlink stage:/,$d' "$hold" >"$new" || ! settle "$hold" "$new"; then
-        rm -f "$new"
-        die "Can't write $hold"
-      fi
-    fi
-    rm -f "$STAGE" || die "Can't remove $STAGE"
-    echo "install.sh made this unit a canary (UPDATE_DAY blank): nothing waits"
-    return 0
-  fi
-  today=$(($(date +%s) / 86400))
-  # Inst name [old version] (new version origin...): a new package has no old version
-  awk -v t="$today" -v f="$STAGE" 'BEGIN {while ((getline l <f) > 0) {split(l, a, " "); v[a[1]] = a[2]
-      seen[a[1]] = a[3]; since[a[1]] = a[4]}}
-    $1 == "Inst" {p = $2; sub(/:.*/, "", p); n = ($3 ~ /^\[/) ? $4 : $3; sub(/^\(/, "", n)
-      print p, n, (v[p] == n ? seen[p] : t), (p in since ? since[p] : t)}' <<<"$offer" >"$STAGE.tmp" ||
-    die "Can't write $STAGE"
-  settle "$STAGE" || die "Can't write $STAGE"
-  mkdir -p "${hold%/*}" || exit 1
-  if ! { sed '/^\/\/ tvlink stage:/,$d' "$hold" 2>/dev/null
-    echo "// tvlink stage: upgrades this unit first saw under $STAGE_DAYS days ago (tvlink doctor, docs/operations.md)"
-    echo 'Unattended-Upgrade::Package-Blacklist {'
-    awk -v t="$today" -v d="$STAGE_DAYS" 't - $3 < d && t - $4 < 14 {print $1}' "$STAGE" |
-      sed 's/[.+]/\\&/g; s/.*/  "&$";/'
-    echo '};'
-  } >"$new" || ! settle "$hold" "$new"; then
-    rm -f "$new"
-    die "Can't write $hold"
-  fi
-}
-
-# When unattended-upgrades last ran, and how many upgrades wait for staging. Past 14 days, security fixes are not
-# reaching the unit: under the read-only root none run.
+# When unattended-upgrades last ran. Past 14 days, security fixes are not reaching the unit: under the read-only root
+# none run.
 updates() {
-  local days held
-  held=$(sed -n '/^\/\/ tvlink stage:/,$p' "$APT/apt.conf.d/52tvlink" 2>/dev/null | grep -c '\$";$')
+  local days
   if [ -e "$UPGRADED" ]; then
     days=$((($(date +%s) - $(date -r "$UPGRADED" +%s)) / 86400))
     printf 'Updates: last run %s' "$([ "$days" = 0 ] && echo today || echo "$days days ago")"
@@ -876,7 +811,6 @@ updates() {
     printf 'Updates: none run yet'
     days=0
   fi
-  [ "${held:-0}" = 0 ] || printf ', %s waiting for staging' "$held"
   if ((days > 14)); then
     printf ': security fixes are not reaching this unit'
     ! overlay_on || printf ' (the read-only root is on: turn it off for a night of updates)'
@@ -1367,7 +1301,6 @@ case $1 in
     else
       tunnel_state
     fi ;;
-  stage) stage ;;
   ir) shift; ir "$@" ;;
   usb) usb "${2:-}" "${3:-}" ;;
   content) content_cmd "${2:-}" "${3:-}" ;;

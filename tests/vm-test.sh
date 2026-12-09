@@ -180,6 +180,14 @@ for s in "$@"; do [[ " $all " == *" $s "* ]] || { echo "No section $s. Sections:
 echo "== Install and self-tests"
 command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
 ./install.sh >/var/log/tvlink-test-install.log 2>&1 || { tail -20 /var/log/tvlink-test-install.log; exit 1; }
+# Updates on the timer alone: no hold list in apt's settings, no tvlink stage in its units (or left by an earlier build)
+check "apt: the bootloader the only package held back" test "$(grep Blacklist /etc/apt/apt.conf.d/52tvlink)" = \
+  'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
+check "... apt's units without tvlink stage" \
+  no grep -q stage /etc/systemd/system/apt-daily{,-upgrade}.service.d/tvlink.conf
+check "... nothing left of an earlier build's hold list" no test -e /etc/apt/apt.conf.d/53tvlink-stage -o \
+  -e /etc/apt/apt.conf.d/53tvlink-stage.tmp -o \
+  -e /var/lib/tvlink/apt-seen -o -e /run/tvlink-apt.lock
 check "tvlink-power test" hush python3 tvlink-power test
 check "tvlink-agent test" hush python3 tvlink-agent test
 check "tvlink-console test" hush python3 tvlink-console test
