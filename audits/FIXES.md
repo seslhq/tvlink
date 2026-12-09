@@ -36,6 +36,10 @@ Two cross-group regressions were found and fixed later. The root-only CEC lock (
 takes the CEC lock. 06-06's drop-in fixed sudo on systemd before 254, but `tvlink` still passed systemd-run's
 `--expand-environment=no`, new in 254: there it now doubles each `$` instead. tests/cli-test.sh covers both.
 
+A later cross-group review found staged updates' hold list (`53tvlink-stage`) outliving a reinstall of a commit from
+before them, which never rewrote or ran it, so its packages stayed held. The list is now a block at the end of
+install.sh's `52tvlink`, which every install.sh writes whole; `tvlink stage` takes the install lock to rewrite it.
+
 ## Findings
 
 | ID | Severity | Title | Status | Resolution |

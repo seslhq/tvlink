@@ -202,12 +202,13 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   runs. Not a versioned folder and a symlink: the programs
   call each other by path, and a rename per file gives the same guarantee for far less.
 - **Staged updates.** unattended-upgrades for Debian security and the whole Raspberry Pi repo at 02:30 (not
-  `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly, the rest
-  weekly on `UPDATE_DAY` and only with upgrades they first saw 3 days before (`tvlink stage`, from apt's own units,
-  writing unattended-upgrades' blacklist), so the canaries run each one first and a bad package can be held before it
-  reaches everyone. The age is counted per unit from its own list updates, not from a snapshot or an approved version
-  list, which would need a server; a package waiting 14 days goes ahead, so a fast release cycle (Chromium) can't
-  starve a unit. Nothing upgrades under the read-only root, so `tvlink doctor` says when updates last ran.
+  `rpi-eeprom`: a bootloader flash at a nightly reboot is not needed for signage): canary units nightly, the rest weekly
+  on `UPDATE_DAY` and only with upgrades they first saw 3 days before (`tvlink stage`, from apt's own units, writing
+  unattended-upgrades' blacklist at the end of install.sh's apt settings, which any install.sh rewrites), so the
+  canaries run each one first and a bad package can be held before it reaches everyone. The age is counted per unit from
+  its own list updates, not from a snapshot or an approved version list, which would need a server; a package waiting 14
+  days goes ahead, so a fast release cycle (Chromium) can't starve a unit. Nothing upgrades under the read-only root, so
+  `tvlink doctor` says when updates last ran.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
   off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on

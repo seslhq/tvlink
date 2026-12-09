@@ -62,9 +62,10 @@ cage and the rest, not only security fixes), and on units with a tunnel, cloudfl
   Monday: installed from Thursday), so canary units run each one for at least a night and a reboot first. A package
   whose upgrades have waited 14 days goes ahead with its newest version (Chromium can release faster than every 3
   days). `tvlink stage` keeps the list, run by apt's own units after each list update and before each upgrade run;
-  `/etc/apt/apt.conf.d/53tvlink-stage` holds what waits, and `tvlink doctor` counts it (`Updates: last run 2 days
-  ago, 4 waiting for staging`). Watch the canaries in that window, and hold a bad package on each unit with
-  `sudo apt-mark hold <package>` (there is no fleet-wide hold).
+  what waits is a block at the end of `/etc/apt/apt.conf.d/52tvlink`, and `tvlink doctor` counts it (`Updates: last
+  run 2 days ago, 4 waiting for staging`). Every install.sh writes that file whole, so installing a version from
+  before staged updates holds nothing back. Watch the canaries in that window, and hold a bad package on each unit
+  with `sudo apt-mark hold <package>` (there is no fleet-wide hold).
 - **Not the bootloader.** `rpi-eeprom` is left out, so a bootloader is never flashed at the nightly reboot; update it
   by hand when a release note asks: `sudo apt install rpi-eeprom && sudo rpi-eeprom-update -a`, then reboot.
 - **cloudflared only from Cloudflare.** Its repo is pinned to that one package
@@ -113,7 +114,8 @@ Either way the install is safe to cut short:
   leaves the old file or the new one, never an empty one.
 - **The previous version kept.** install.sh first copies the installed files to `/var/lib/tvlink/prev`. If anything
   after that fails, or the console does not come up and stay up, it puts them back and restarts the services on the
-  old version. To go back after an install that worked, install the earlier commit the same way.
+  old version. To go back after an install that worked, install the earlier commit the same way (one from before
+  staged updates also drops their hold list: the unit then installs whatever is on offer on its `UPDATE_DAY`).
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
   whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 0.1.0+66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.
