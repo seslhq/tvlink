@@ -40,10 +40,11 @@ probed again with GET) and `tvlink reboot` held back while `tvlink-update` runs,
 `..`, an empty or dotted part refused) and a commit installed through it, `tvlink doctor` counting a file name with a
 comma once, staged updates (`tvlink stage`: a new upgrade held under its escaped name, one seen 3 days ago let through,
 a package waiting 14 days let through whatever its version, gone ones forgotten, the list a block after install.sh's own
-apt settings), `tvlink doctor`'s update age and its warning past 14 days (naming the read-only root), `tvlink tunnel
-repo` (only the pinned key kept from a file of two, the source signed by it, the repo pinned to cloudflared, only its
-lists updated; a key not pinned refused, the trusted one kept), `tvlink usb unmount` finding its stick under another,
-`tvlink edid` refused under the read-only root and `tvlink overlay on` while the console has no password, and, where
+apt settings, cleared on a canary, also on a unit made a canary while stage listed the upgrades), `tvlink doctor`'s
+update age and its warning past 14 days (naming the read-only root), `tvlink tunnel repo` (only the pinned key kept from
+a file of two, the source signed by it, the repo pinned to cloudflared, only its lists updated; a key not pinned
+refused, the trusted one kept), `tvlink usb unmount` finding its stick under another, `tvlink edid` refused under the
+read-only root and `tvlink overlay on` while the console has no password, and, where
 `flock` exists (Linux), two sticks mounted at once ending with one mounted and the lock not passed to `mount` (an exFAT
 stick's FUSE daemon would keep it), two `tvlink set`s at once both saved, a set rereading the settings once it holds the
 lock (the IR pins as they are then, a key commented out back to its default), and the install lock holding back the

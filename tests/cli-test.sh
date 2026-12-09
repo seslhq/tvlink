@@ -199,9 +199,11 @@ mkdir -p "$t/abin" "$t/apt"
 printf '#!/bin/sh\necho "$*" >>"%s/apt.args"\n[ ! -e "%s/apt.slow" ] || sleep 2\ncat "%s/offer" 2>/dev/null\n' \
   "$t" "$t" "$t" >"$t/abin/apt-get"
 chmod 755 "$t/abin/apt-get"
+# A unit with UPDATE_DAY: its own conf, so a canary can be made of it
+echo UPDATE_DAY=Wed >"$t/apt.conf"
 apt() {
   PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_STAGE=$t/seen TVLINK_UPGRADED=$t/stamp TVLINK_APT_LOCK=$t/apt.lock \
-    "$PWD/tvlink" "$@" 2>&1
+    TVLINK_CONF=$t/apt.conf "$PWD/tvlink" "$@" 2>&1
 }
 hold=$t/apt/apt.conf.d/52tvlink
 mkdir -p "${hold%/*}" && printf '%s\n' 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };' >"$hold"
@@ -225,6 +227,13 @@ check "... the list a block at the end of install.sh's apt settings, written aga
   'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; }; 1 };'
 check "... its first day kept while a newer version came" grep -qx "libstdc++6 14.3 $today $((today - 20))" "$t/seen"
 check "... one no longer on offer forgotten" no grep -q '^gone ' "$t/seen"
+cp "$hold" "$t/hold.was" && cp "$t/seen" "$t/seen.was"
+echo 'UPDATE_DAY=Funday' >"$t/apt.conf"
+out=$(apt stage); check "stage on a canary (UPDATE_DAY blank, or not a day): its hold list cleared" \
+  test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
+check "... what it saw forgotten" no test -e "$t/seen"
+check "... and said" says 'a canary, nothing waits'
+echo UPDATE_DAY=Wed >"$t/apt.conf" && mv "$t/hold.was" "$hold" && mv "$t/seen.was" "$t/seen"
 python3 -c 'import os, sys, time; open(sys.argv[1], "w").close(); t = time.time() - 20 * 86400; os.utime(sys.argv[1],
   (t, t))' "$t/stamp"
 out=$(apt doctor); check "doctor: when updates last ran, and what waits" \
@@ -244,6 +253,18 @@ if [ ! -e "$t/bin/flock" ]; then
   check "... not for the install lock" kill -0 "$install"
   check "... its lock root's alone" test "$(stat -c %a "$t/apt.lock")" = 600
   wait
+  # An install that makes the unit a canary while stage lists the offer: install.sh's canary step, under the lock
+  touch "$t/apt.slow"
+  apt stage >/dev/null &
+  sleep 0.5
+  : >"$t/apt.conf"
+  { flock 6 && sed -i '/^\/\/ tvlink stage:/,$d' "$hold" && rm -f "$t/seen"; } 6>>"$t/apt.lock"
+  wait
+  rm "$t/apt.slow"
+  check "stage: a unit made a canary while it ran writes no hold list back" \
+    test "$(cat "$hold")" = 'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
+  check "... nor what it saw" no test -e "$t/seen"
+  echo UPDATE_DAY=Wed >"$t/apt.conf"
 fi
 # A key file: two keys (old format, each with a user ID); the first one pinned, by its v4 fingerprint
 python3 -c 'import sys
