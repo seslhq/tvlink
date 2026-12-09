@@ -11,8 +11,8 @@ changes listed there (Apple silicon only: if you can't, say so in the pull reque
 no deletion, for maintainers too. Keep it so when changing the repository's settings, and check it after moving or
 forking the repository.
 
-Style: bash and Python 3, no new dependencies; lines up to 120 columns; short comments; tests are each program's
-assert-based `test` command and tests/cli-test.sh.
+Style: bash and Python 3, no new dependencies; lines up to 120 columns (Markdown tables aside); short comments; tests
+are each program's assert-based `test` command and tests/cli-test.sh.
 
 Contributions are under the repo's licence (Apache-2.0, section 5); there is no CLA. Redact page keys, IP addresses
 and Wi-Fi names in anything you post.

@@ -390,8 +390,8 @@ def save(changes):
     for k, v in changes.items():
         if not re.fullmatch(r"[A-Z][A-Z0-9_]*", k) or not isinstance(v, str):
             return False, f"Unknown setting: {k}", None
-        if re.search(r"[\r\n]", v):
-            return False, f"Value for {k} can't contain a newline", k
+        if re.search(r"[\x00-\x1f\x7f]", v):  # as tvlink set: bash's read would drop a NUL, saving another value
+            return False, f"Value for {k} can't contain a newline, tab or other control character", k
     ok, out, err = tvlink("set", "--stdin", stdin="".join(f"{k}={v}\n" for k, v in changes.items()),
                           timeout=save_timeout(changes))
     if ok:
@@ -1617,7 +1617,7 @@ class Handler(BaseHTTPRequestHandler):
             f'<form method="post" action="/tokens" class="row">{csrf}<button class="danger" '
             f'name="revoke" value="{e(t["name"])}">Revoke {e(t["name"])}</button></form></details></td></tr>'
             for t in self.tokens.list()) or '<tr><td colspan="3">None yet</td></tr>'
-        body = (f'<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
+        body = ('<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
                 'can do anything the console can.</p>'
                 + (f'<p class="hint">Tokens made or revoked now: {e(RO_NOTE)}</p>' if overlay_on() else "") +
                 '<p><a class="button" href="/tokens/new">New Token</a></p>'
@@ -1983,7 +1983,8 @@ def test():
     assert set(METHODS) == {"cec", "ir", "signal", "none"}  # as tvlink's POWER_METHOD choices
     assert save({"bad key": "1"})[0] is False and save({"A": 1})[0] is False and save({}) == (True, "Nothing changed",
                                                                                                 None)
-    assert save({"A": "1\nTUNNEL_TOKEN=x"}) == (False, "Value for A can't contain a newline", "A")  # one key a line
+    for bad in ("1\nTUNNEL_TOKEN=x", "1\r", "a\x00b", "a\tb", "\x7f"):  # one key a line; a NUL not dropped
+        assert save({"A": bad}) == (False, "Value for A can't contain a newline, tab or other control character", "A")
     # past tvlink set's worst case: its lock, then with a first tunnel token apt's lists, dpkg's lock and the download
     assert save_timeout({"TUNNEL_TOKEN": "x"}) > 300 + 120 + 120 + 120 and save_timeout({"A": "1"}) > 300
     with tempfile.TemporaryDirectory() as tmp:
@@ -2081,6 +2082,7 @@ printf '%s\\n' "$*"
             assert save({"BOARD_URL": "http://x"}) == (True, "Saved. Note: plain http", None)  # tvlink set's notes
         finally:
             SUDO = real
+    test_api()
     test_fleet()
     print("ok")
 
@@ -2094,6 +2096,7 @@ def test_server(tmp):
     stored = hash_password("long enough pw", 1000)
     write_file(os.path.join(tmp, "password"), stored + "\n")
     checked, real, tunnel = [], check_password, [None]
+    host_ro, overlay_on = overlay_on, lambda: False  # the host's root may be overlayfs (CI's container is)
 
     def slow(*args):  # as slow as PBKDF2 on a Pi, more or less, so guesses overlap
         checked.append(1)
@@ -2182,10 +2185,139 @@ def test_server(tmp):
         assert call("GET", "/login", port=small.server_port)[0] == 200
         [sock.close() for sock in idle]
     finally:
-        check_password = real
+        check_password, overlay_on = real, host_ro
         for x in (srv, small):
             x.shutdown()
             x.server_close()
+
+
+def test_api():
+    """The API: a token or a logged-in session, with the session's CSRF header for changes, never an anonymous one;
+    the body checks; claim gating and its limit; the forms' CSRF token; and every call made as root on the sudoers
+    list (tvlink-console.sudoers, beside this file)."""
+    import tempfile
+    global STATE, RUN, SUDO, CLI, overlay_on
+    was = STATE, RUN, SUDO, CLI, overlay_on, CLAIM["until"]
+    with tempfile.TemporaryDirectory() as tmp:
+        STATE, RUN, log = tmp, tmp, os.path.join(tmp, "calls")
+        SUDO, CLI = os.path.join(tmp, "sudo"), os.path.join(tmp, "tvlink")
+        overlay_on, CLAIM["until"] = (lambda: False), None  # the host's root may be overlayfs (CI's container is)
+        # Stand-ins: sudo notes what it would run as root, tvlink what runs as the console's own user
+        write_file(SUDO, f'#!/bin/sh\ncat >/dev/null\nprintf "root %s\\n" "$*" >>"{log}"\n', 0o755)
+        write_file(CLI, f'#!/bin/sh\nprintf "user %s\\n" "$*" >>"{log}"\n', 0o755)
+
+        def calls():
+            """The root calls since the last look, as sudo would run them."""
+            lines = (read_file(log) or "").splitlines()
+            write_file(log, "")
+            return [line[5:].replace(f"-n {CLI} ", "tvlink ") for line in lines if line.startswith("root ")]
+
+        Api = type("Api", (Handler,), {"log_message": lambda *args: None, "sessions": Sessions(), "limiter": Limiter(),
+                                       "tokens": Tokens(os.path.join(tmp, "tokens.json")),
+                                       "tunnel_uid": staticmethod(lambda: None)})
+        srv = Server(("127.0.0.1", 0), Api)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+        def call(method, path, body=None, **headers):
+            """(status, body, headers) for a request with these headers (names with _ for -)."""
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=30)
+            c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
+            r = c.getresponse()
+            return r.status, r.read().decode(), r.headers
+
+        cookie = lambda h: next(c.split(";")[0] for c in h.get_all("Set-Cookie") if c.startswith("tvlink="))
+        csrf_of = lambda page: re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        form = "application/x-www-form-urlencoded"
+        act = lambda name="reload", **h: call("POST", "/api/action", json.dumps({"action": name}), **h)[0]
+        gh = "https://github.com/seslhq/tvlink/archive/" + "c" * 40 + ".tar.gz"
+        try:
+            # Unclaimed: the pages lead to /claim; the API takes a token (docs/console.md), nothing else
+            token = Api.tokens.create("ci")
+            bearer = {"Authorization": f"Bearer {token}"}
+            assert call("GET", "/api/status")[0] == 401 and act() == 401 and calls() == []
+            code, _, h = call("GET", "/settings")
+            assert code == 303 and h["Location"] == "/claim"
+            assert call("GET", "/api/tokens", **bearer)[0] == 200
+            # The claim: its form's CSRF token; the limit holds even for the right code; then a logged-in session
+            code, page, h = call("GET", "/claim")
+            anon, csrf, right = cookie(h), csrf_of(page), claim_code()
+            post = lambda c, t=csrf: call("POST", "/claim", urllib.parse.urlencode(
+                {"csrf": t, "code": c, "password": "long enough pw", "repeat": "long enough pw"}), Cookie=anon,
+                Content_Type=form)
+            assert "The form expired" in post(right, "x")[1] and not claimed()
+            for _ in range(TRIES):
+                assert "Wrong claim code" in post("AAA-AAA" if right != "AAA-AAA" else "BBB-BBB")[1]
+            assert "Too many tries" in post(right)[1] and not claimed()
+            Api.limiter = Limiter()
+            code, _, h = post(right)
+            assert code == 303 and h["Location"] == "/" and claimed()
+            session = cookie(h)
+            write_file(os.path.join(STATE, "password"), hash_password("long enough pw", 1000) + "\n")  # faster
+            code, _, h = call("GET", "/claim")
+            assert code == 303 and h["Location"] == "/login"
+            # A session: reads without a CSRF header; a change only with the right one
+            code, _, h = call("GET", "/api/tokens", Cookie=session)
+            assert code == 200 and len(h["X-CSRF-Token"]) > 30
+            hx = h["X-CSRF-Token"]
+            assert act(Cookie=session) == 403 and act(Cookie=session, X_CSRF_Token=hx + "x") == 403
+            assert call("DELETE", "/api/tokens/ci", Cookie=session)[0] == 403 and Api.tokens.check(token) == "ci"
+            assert calls() == [] and act(Cookie=session, X_CSRF_Token=hx) == 200 and calls() == ["tvlink reload"]
+            # An anonymous session, even with its own form token, is no one; a wrong token, even beside a session
+            code, page, h = call("GET", "/login")
+            anon = cookie(h)
+            assert call("GET", "/api/tokens", Cookie=anon)[0] == 401
+            assert act(Cookie=anon, X_CSRF_Token=csrf_of(page)) == 401 and calls() == []
+            assert call("GET", "/api/tokens", Cookie=session, Authorization="Bearer nope")[0] == 401
+            # Tokens: exactly as issued, in the Bearer scheme; no CSRF header needed
+            for bad in (f"Bearer {token}x", "Basic x", f"bearer {token}", token):
+                assert call("GET", "/api/tokens", Authorization=bad)[0] == 401, bad
+            assert act("identify", **bearer) == 200 and calls() == ["tvlink identify"]
+            assert act("rm", **bearer) == 400 and calls() == []
+            for body in ("[]", '"x"', "{", "\xff"):
+                assert call("POST", "/api/action", body, **bearer)[0] == 400, body
+            with socket.create_connection(("127.0.0.1", srv.server_port), timeout=5) as sock:
+                sock.sendall(b"POST /api/action HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 70000\r\n\r\n")
+                assert sock.recv(64).startswith(b"HTTP/1.0 400 ")
+            # The update checksum as tools print it, upper case and spaces, reaches tvlink in lower case
+            body = json.dumps({"url": f" {gh} ", "sha256": " " + "AB" * 32})
+            code, _, _ = call("POST", "/api/update", body, **bearer)
+            assert code == 200 and calls() == [f"tvlink update {gh} {'ab' * 32}"]
+            # A token made with a session (the password again), then revoked: refused from then on
+            code, page, _ = call("POST", "/api/tokens", json.dumps({"name": "phone", "password": "long enough pw"}),
+                                 Cookie=session, X_CSRF_Token=hx)
+            phone = {"Authorization": f"Bearer {json.loads(page)['token']}"}
+            assert code == 200 and call("GET", "/api/tokens", **phone)[0] == 200
+            assert call("DELETE", "/api/tokens/phone", Cookie=session, X_CSRF_Token=hx)[0] == 200
+            assert call("GET", "/api/tokens", **phone)[0] == 401
+            # The pages' forms: without the session's token refused, nothing run
+            assert call("POST", "/actions", "action=reboot", Cookie=session, Content_Type=form)[0] == 403
+            assert call("POST", "/actions", f"csrf={hx}x&action=reboot", Cookie=session, Content_Type=form)[0] == 403
+            assert calls() == []
+            code, _, h = call("POST", "/actions", f"csrf={hx}&action=identify", Cookie=session, Content_Type=form)
+            assert code == 303 and calls() == ["tvlink identify"]
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        # Every call the console makes as root is on the sudoers list: exactly, or a prefix for an entry ending in *
+        status()
+        logs()
+        save({"IDLE_MIN": "5"})
+        for name in ACTIONS:
+            action(name)
+        for args in (("on",), ("off", "4h"), ("on", "", "07:00"), ("clear",)):
+            override(*args)
+        overlay("on")
+        overlay("off")
+        update(gh, "ab" * 32)
+        made = calls()
+        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1, made
+        sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink-console.sudoers")
+        if os.path.exists(sudoers):  # beside us in the repo, not once installed
+            alias = re.search(r"^Cmnd_Alias TVLINK_CONSOLE = (.*)$", read_file(sudoers).replace("\\\n", " "), re.M)
+            allowed = [" ".join(a.split()).replace(was[3] + " ", "tvlink ", 1) for a in alias[1].split(",")]
+            for cmd in made:
+                assert any(cmd == a or a.endswith(" *") and cmd.startswith(a[:-1]) for a in allowed), cmd
+    STATE, RUN, SUDO, CLI, overlay_on, CLAIM["until"] = was
 
 
 def test_fleet():

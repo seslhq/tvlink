@@ -31,6 +31,8 @@ while [ $# -gt 1 ]; do [ "$1" != -o ] || exec cp "$TL_FILE" "$2"; shift; done\n'
 chmod 755 "$t"/bin/*
 export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
 export TL_FILE='' TL_FAIL=''
+# The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
+printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
 tl() { "$PWD/tvlink" "$@" 2>&1; }
 setting() { grep -qxF "$1" <<<"$(tl show)"; }
 
@@ -96,6 +98,30 @@ check "a control character mid value: the value dropped" setting WIFI1_SSID=
 check "... a default kept" setting TV_ON=06:00
 check "... no key added" setting POWER_METHOD=cec
 check "... the rest read" setting IDLE_MIN=9
+cp "$t/conf.was" "$TVLINK_CONF"
+# set --stdin, the console's way: one KEY=value a line, all checked before any is written
+out=$(printf '\nIDLE_MIN=6\n\nWIFI2_SSID=a=b' | tl set --stdin); check "stdin: blank lines skipped, no last newline" \
+  setting IDLE_MIN=6
+check "... a value with = kept" setting WIFI2_SSID=a=b
+cp "$TVLINK_CONF" "$t/conf.stdin"
+same() { cmp -s "$TVLINK_CONF" "$t/conf.stdin"; }
+out=$(printf 'IDLE_MIN=11\nIDLE_MIN=x\n' | tl set --stdin); check "... a bad second line: refused" \
+  says 'IDLE_MIN is a whole number'
+check "... the first not written either" same
+out=$(tl set --stdin IDLE_MIN=1 </dev/null); check "... with an argument too: usage" says 'Usage: tvlink set --stdin'
+out=$(tl set $'WIFI1_SSID=a\nTUNNEL_TOKEN=x'); check "a newline then a key, as an argument: refused" \
+  says "can't contain a newline"
+out=$(printf 'WIFI1_SSID=a\nTUNNEL_TOKEN=x\n' | tl set --stdin); check "... on stdin, a bad token: refused" \
+  says "TUNNEL_TOKEN is the tunnel's token"
+check "... the conf byte for byte as it was" same
+out=$(tl set "WIFI1_SSID=$(printf 'x%.0s' {1..33})"); check "an SSID of 33 bytes refused" says 'at most 32 bytes'
+out=$(tl set "WIFI1_SSID=$(printf '\342\202\254%.0s' {1..12})"); check "... of 12 characters, 36 bytes" \
+  says 'at most 32 bytes'
+out=$(tl set "WIFI1_SSID=$(printf 'x%.0s' {1..32})"); check "... of 32 taken" says '^WIFI1_SSID=x'
+out=$(printf 'WIFI1_PSK=1234567\n' | tl set --stdin); check "a password of 7 refused" says 'WIFI1_PSK is 8 to 63'
+out=$(printf 'WIFI1_PSK=%s\n' "$(printf 'g%.0s' {1..64})" | tl set --stdin); check "... 64 that aren't hex too" \
+  says 'WIFI1_PSK is 8 to 63'
+out=$(tl set IR_TX_PIN=23 IR_RX_PIN=23); check "IR_TX_PIN and IR_RX_PIN the same: refused" says "can't be the same"
 cp "$t/conf.was" "$TVLINK_CONF"
 
 echo "== Boot files"
@@ -274,10 +300,25 @@ out=$(tl update https://example.com/x.tar.gz "$sum"); check "update: another sou
 out=$(tl update "$gh/main.tar.gz" "$sum"); check "... a branch refused" says 'Not a commit of tvlink'
 out=$(tl update "$gh/$c1.tar.gz?x" "$sum"); check "... anything after the commit refused" says 'Not a commit of tvlink'
 out=$(tl update "$c1" nope); check "... a bad checksum refused" says 'Usage'
+rm -f "$t/curl.args"
+out=$(tl update "$c1" "${sum^^}"); check "... upper case too (the console lowers it)" says 'Usage'
+out=$(tl update "${gh/https/http}/$c1.tar.gz" "$sum"); check "... http refused" says 'Not a commit of'
+out=$(tl update "$c1" "${sum:1}"); check "... 63 digits refused" says 'Usage'
+check "... none of them downloads" test ! -e "$t/curl.args"
+left() { find /var/tmp -maxdepth 1 -name 'tvlink-update.*' 2>/dev/null | sort; }
+before=$(left)
+out=$(tl update "$c1" "$sum"); check "... a failed download says so" says 'Download failed'
 out=$(TL_FILE=$t/a.tar.gz tl update "$c1" "$(printf %064d 0)"); check "... a wrong checksum installs nothing" \
   says 'Checksum does not match'
 check "... https all the way" grep -qx -- --proto-redir "$t/curl.args"
 out=$(TL_FILE=$t/a.tar.gz tl update "$c2" "$sum"); check "... another commit's archive refused" says 'not dddd'
+command rm "$t/src/install.sh" && touch "$t/src/readme"
+python3 -I -c 'import sys, tarfile
+t = tarfile.open(sys.argv[1], "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": sys.argv[3]})
+t.add(sys.argv[2], "tvlink-x"); t.close()' "$t/none.tar.gz" "$t/src" "$c1"
+out=$(TL_FILE=$t/none.tar.gz tl update "$c1" "$(sha256sum "$t/none.tar.gz" | cut -d' ' -f1)")
+check "... an archive without install.sh refused" says 'No install.sh'
+check "... a failure leaves no working folder" test "$(left)" = "$before"
 rm -f "$t/run.args"
 out=$(TL_FILE=$t/a.tar.gz tl update "$gh/$c1.tar.gz" "$sum"); check "... a commit installs" says "Installing $c1"
 check "... from the archive's own URL" grep -qx "$gh/$c1.tar.gz" "$t/curl.args"
@@ -327,6 +368,14 @@ check "... skipped while it gives 5xx with the network up" no board 503 503
 check "... and while it does not answer" no board 000
 check "... due with no route: the fault may be ours" board 000 000 ''
 check "... HEAD refused with 501, GET answers: the board is up" board 501 200
+printf '100 0\n' >"$t/uptime"
+check "... never in the first hour after boot" no board 200
+printf '700000 0\n' >"$t/uptime"
+check "... a week up: due whatever the board" board 000
+printf '7200 0\n' >"$t/uptime"
+tl set SOURCE=folder >/dev/null
+check "... SOURCE=folder: due, the board not asked" board 000
+tl set SOURCE=auto >/dev/null
 tl set BOARD_URL= >/dev/null
 # The console's calls (sudo from tvlink-console): in a unit named for the call, stopped if the console gives up (sudo
 # passes its TERM on), not left running as root
@@ -370,6 +419,25 @@ for r in 'a/../b' 'a//b' 'a/.b' 'a/' 'a/-b' 'a b'; do
   out=$(get --force "$r"); check "... $r refused" says 'Not a commit'
 done
 out=$(TL_FILE=$t/a.tar.gz get --force "$c1"); check "... a commit installs, with its commit" says "^installed $c1$"
+
+echo "== Units and sudoers"
+if command -v systemd-analyze >/dev/null && command -v visudo >/dev/null; then
+  check "the sudoers file parses" visudo -cqf tvlink-console.sudoers
+  # The units as installed, their programs here (cloudflared stood in): any warning fails, as a unit would on a Pi
+  mkdir -p "$t/units/bin"
+  cp tvlink tvlink-console tvlink-content tvlink-hotspot tvlink-power "$t/units/bin/"
+  ln -s /bin/true "$t/units/bin/cloudflared"
+  for u in *.service *.timer; do
+    sed "s#/usr/local/bin/#$t/units/bin/#g; s#/usr/bin/cloudflared#$t/units/bin/cloudflared#g" "$u" >"$t/units/$u"
+  done
+  out=$(systemd-analyze verify --man=no "$t"/units/*.service "$t"/units/*.timer 2>&1)
+  check "the units verify with no warnings" test -z "$out"
+  [ -z "$out" ] || echo "$out"
+elif [ -n "${CI:-}" ]; then
+  check "systemd-analyze and visudo installed, as CI needs" false
+else
+  echo "skipped: no systemd-analyze or visudo here"
+fi
 
 if ((fails)); then echo "$fails failed"; exit 1; fi
 echo "All passed"
