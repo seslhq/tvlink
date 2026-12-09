@@ -367,7 +367,8 @@ class Power:
                 nxt = now + 30
             elif send:
                 self.send(send, now)
-        elif action:
+        elif action:  # on-time starts or ends: a recheck still due is not for this period, nor its silence
+            self.silent = False
             self.send(action, now)
         elif self.retry and now >= self.retry[1]:
             self.send(self.retry[0], now)
@@ -565,6 +566,13 @@ def test():
     sent = sim("always", "cec", hours=1, answers=lambda t, p: next(calls, "on"))[0]
     assert sent == [(0, "on"), (960, "wake")], sent
     assert sim("always", "cec", hours=2, answers=lambda t, p: "unknown")[0] == [(0, "on")]
+    # ... on-time ends (or an override turns it off) before the recheck: the next on-time's first miss is rechecked,
+    # not woken at once
+    for mode, every, hours, miss, held in (("schedule", 300, 28, (68100, 97500), lambda t: None),
+                                           ("always", 30, 1, (600, 1500), lambda t: 630 <= t < 1200 and ("off", 1e12))):
+        sent = sim(mode, "cec", hours=hours, every=every, override=held,
+                   answers=lambda t, p: "unknown" if t in miss else "standby" if p == "off" else "on")[0]
+        assert "wake" not in [a for _, a in sent] and sent[-1][1] == "on", (mode, sent)
     # Manual modes after a power cut: wake every 30 s until it reports on, or a wake got through and it does not
     # report standby; 10 min at most (IR never says woken); the window closed in STARTED once done
     for seen, wakes in ((["on"], 0), (["standby", "on"], 1), (["unknown", "unknown", "unknown"], 1),
