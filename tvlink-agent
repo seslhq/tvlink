@@ -543,7 +543,10 @@ def run(argv, conf, splash=SPLASH, memo=None):
         browser.stop()
         return 1
     last_ok, next_push, next_health, shown = None, 0.0, time.monotonic() + HEALTH, None
-    hung, misses, href, page_status, next_mode = False, 0, "", 0, 0.0  # mode now: the signal off, if it is
+    hung, misses, page_status, next_mode = False, 0, 0, 0.0  # mode now: the signal off, if it is
+    # What is on screen: the splash Chromium was started with, maybe told to wait (a restart while a page kept failing).
+    # It loaded before attach, so no Page.frameNavigated tells: a new link or a reload must end that wait too.
+    href = next((a for a in argv if a.startswith(SPLASH)), "")
     board, wanted, next_switch, switch_err, live_at, next_shot = None, None, 0.0, None, 0.0, 0.0  # BOARD_URL shown
     crashed, good_since = False, None  # a crash stays pending until a recovery runs; since when the page checks fine
     while True:
@@ -656,11 +659,12 @@ def run(argv, conf, splash=SPLASH, memo=None):
             wait = backoff(memo["streak"])
             # not href: the board link carries its key
             print(f"Recovering the page ({why})" + (f", the splash for {wait} s first" if wait else ""), flush=True)
+            href = held(splash, wait)  # known before its Page.frameNavigated comes: a wait it may end at once
             try:
-                browser.send("Page.navigate", {"url": held(splash, wait)}, session)
+                browser.send("Page.navigate", {"url": href}, session)
             except (queue.Empty, RuntimeError):
-                pass
-            next_push, next_health, hung, misses, href, page_status = 0.0, now + 5, False, 0, "", 0
+                href = ""
+            next_push, next_health, hung, misses, page_status = 0.0, now + 5, False, 0, 0
             crashed = False
         if now >= next_push and not hung:
             next_push = now + PUSH
@@ -734,8 +738,8 @@ def test_run():
     class Fake:
         def __init__(self, argv):
             self.sent, self.ran, self.stopped = [], [], False  # sent: (time, method, url or target, session)
-            self.events = Events(sc["events"] + [(0, {"method": "Page.frameNavigated", "params": {"frame": {
-                "url": board}}})])
+            self.events = Events(sc["events"] + ([(0, {"method": "Page.frameNavigated", "params": {"frame": {
+                "url": board}}})] if sc.get("navigated", True) else []))  # Chromium's own first page: none comes
             made.append(self)
 
         def attach(self):
@@ -770,7 +774,7 @@ def test_run():
         clock[0] = 0.0
         memo, out = sc.get("memo", {"recoveries": [], "streak": 0}), io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = run(["chromium"], {}, SPLASH, memo)
+            rc = run(["chromium", *sc.get("argv", ())], {}, SPLASH, memo)
         b = made.pop()
         return rc, b, out.getvalue(), memo, [t for t, m, url, _ in b.sent if m == "Page.navigate" and url == SPLASH]
 
@@ -831,6 +835,19 @@ def test_run():
         assert navs == [5] and not any(m == "Page.reload" for _, m, _, _ in b.sent), b.sent
         _, b, _, _, navs = drive(memo={"recoveries": [], "streak": 7, "url": board}, requests={5: "reload"}, end=20)
         assert navs == [] and (5, "Page.reload", None, "s1") in b.sent, b.sent
+        # Chromium restarted onto the splash told to wait: its first page sends no Page.frameNavigated, yet a reload
+        # request and a new BOARD_URL end the wait, before the first health check
+        restarted = lambda: {"memo": {"recoveries": [], "streak": 8, "url": board}, "argv": [held(SPLASH, backoff(8))],
+                             "navigated": False, "page": lambda now: (held(SPLASH, backoff(8)), 0), "end": 20}
+        _, b, _, _, navs = drive(**restarted(), requests={5: "reload"})
+        assert navs == [5] and not any(m == "Page.reload" for _, m, _, _ in b.sent), b.sent
+        _, b, out, memo, navs = drive(**restarted(), status=lambda now: other if now >= 10 else board)
+        assert navs == [10] and memo == {"recoveries": [], "streak": 0, "url": other}, (navs, memo)
+        assert out.count("Page switch: the splash hands over to the new page") == 1, out
+        # ... and so does a new BOARD_URL right after a recovery, before the splash's Page.frameNavigated comes
+        _, b, out, memo, navs = drive(memo={"recoveries": [], "streak": 6, "url": board}, events=[crash(10)],
+                                      status=lambda now: other if now >= 12 else board, end=20)
+        assert navs == [12] and memo["streak"] == 0 and "hands over to the new page" in out, (b.sent, memo, out)
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
