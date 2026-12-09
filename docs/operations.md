@@ -65,8 +65,10 @@ cage and the rest, not only security fixes), and on units with a tunnel, cloudfl
   is a block at the end of `/etc/apt/apt.conf.d/52tvlink`, and `tvlink doctor` counts it (`Updates: last run 2 days ago,
   4 waiting for staging`). Every install.sh writes that file whole, so installing a version from before staged updates
   holds nothing back. On a canary (`UPDATE_DAY` blank) `tvlink stage` clears the list instead, also when an install made
-  the unit a canary while it ran. Watch the canaries in that window, and hold a bad package on each unit with
-  `sudo apt-mark hold <package>` (there is no fleet-wide hold).
+  the unit a canary while it ran. Canary is what install.sh last applied, not the conf as it is now: an edit to
+  `UPDATE_DAY` waits for install.sh, and a conf that is missing or can't be read (the boot partition not mounted) keeps
+  the list. Watch the canaries in that window, and hold a bad package on each unit with `sudo apt-mark hold <package>`
+  (there is no fleet-wide hold).
 - **Not the bootloader.** `rpi-eeprom` is left out, so a bootloader is never flashed at the nightly reboot; update it
   by hand when a release note asks: `sudo apt install rpi-eeprom && sudo rpi-eeprom-update -a`, then reboot.
 - **cloudflared only from Cloudflare.** Its repo is pinned to that one package

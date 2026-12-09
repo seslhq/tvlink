@@ -181,7 +181,9 @@ printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\n
   "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 # Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
 # With UPDATE_DAY, tvlink stage notes the upgrades on offer after each list update, and holds the new ones back before
-# each upgrade run; a failure there leaves the last hold list.
+# each upgrade run; a failure there leaves the last hold list. tvlink stage tells a canary by this drop-in (without the
+# stage line), not by the conf: written before the canary step below takes the hold list's lock, so a stage that waited
+# for it sees the unit is a canary and writes no list back.
 for u in apt-daily:ExecStartPost apt-daily-upgrade:ExecStartPre; do
   mkdir -p "/etc/systemd/system/${u%:*}.service.d"
   {
