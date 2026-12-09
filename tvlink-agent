@@ -172,6 +172,12 @@ class Content(http.server.SimpleHTTPRequestHandler):
             f.close()
             raise
 
+    def guess_type(self, path):
+        """Text types say UTF-8: without a charset Chromium reads a page with no <meta charset> as windows-1252."""
+        ctype = super().guess_type(path)
+        text = ctype.startswith("text/") or ctype in ("image/svg+xml", "application/javascript", "application/json")
+        return ctype + "; charset=utf-8" if text else ctype
+
     def copyfile(self, source, outputfile):
         if self.left is None:
             return super().copyfile(source, outputfile)
@@ -1123,6 +1129,8 @@ def test():
         status, body, headers = ask(root + "/v.mp4", Range="bytes=1000-1009")
         assert (status, body, headers["Content-Range"]) == (206, bytes(range(232, 242)), "bytes 1000-1009/1024")
         assert headers["Accept-Ranges"] == "bytes" and headers["Content-Type"] == "video/mp4"
+        assert ask(root + "/index.html")[2]["Content-Type"] == "text/html; charset=utf-8"  # else windows-1252
+        assert ask(root + "/sub/a%20b.svg")[2]["Content-Type"] == "image/svg+xml; charset=utf-8"
         assert ask(root + "/v.mp4", Range="bytes=1020-")[:2] == (206, bytes(range(252, 256)))
         assert ask(root + "/v.mp4", Range="bytes=-2")[:2] == (206, b"\xfe\xff")
         assert ask(root + "/v.mp4", Range="bytes=0-9999")[0] == 206

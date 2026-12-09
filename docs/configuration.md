@@ -197,7 +197,8 @@ a few seconds.
 - Files play in name order, so prefix numbers: `01-welcome.png`, `02-safety.mp4`.
 - An `index.html` there is shown as a web page. The agent serves it, and the files beside it, from
   `http://127.0.0.1` (a free port), never from `file://`, so its scripts can't read the unit's files: link to files
-  beside it by relative links, not `file://` ones.
+  beside it by relative links, not `file://` ones. Text files (HTML, CSS, scripts, SVG) are sent as UTF-8, which
+  overrides a `<meta charset>`: save them as UTF-8.
 - Keep the folder under 200 MB: kernel updates share that partition.
 
 With `SOURCE=auto` the folder covers outages: on a cold boot without network it plays until the page answers. Once
