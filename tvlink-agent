@@ -367,15 +367,20 @@ def recover(recoveries, now, crashed, hung, href, code):
 
 
 def backoff(streak):
-    """Seconds the splash waits before it hands over, after the streak-th recovery in a row: none for the first 4 (the
-    4th restarts Chromium), then 1 min, doubling, up to 30 min. The probe and Chromium can disagree (a CA only curl
-    trusts, a server whose GET fails): without this the TV would flip between splash and error for good."""
+    """Seconds the splash waits before it hands over, after the board's streak-th recovery in a row: none for the first
+    4 (the 4th restarts Chromium), then 1 min, doubling, up to 30 min. The probe and Chromium can disagree (a CA only
+    curl trusts, a server whose GET fails): without this the TV would flip between splash and error for good."""
     return 0 if streak <= 4 else min(60 << min(streak - 5, 5), 1800)
 
 
 def held(splash, wait):
     """The splash's URL, told to wait seconds before it hands over."""
     return f"{splash}{'&' if '?' in splash else '?'}wait={wait}" if wait else splash
+
+
+def left(memo, now):
+    """Seconds left of the splash's wait, as the last recovery of the board set it (memo["hold"], monotonic)."""
+    return max(0, round(memo.get("hold", 0) - now))
 
 
 def waiting(href):
@@ -538,11 +543,12 @@ def main(argv):
         print(f"Can't read the settings ({e}): using the defaults", flush=True)
         conf = {}
     splash = f"{SPLASH}?content={serve()}"  # the splash, with where its local pages come from
-    # Recoveries, how many in a row and the BOARD_URL they were for (from the first status): kept across Chromium
-    # restarts
+    # Recoveries, how many of the board in a row, the BOARD_URL they were for (from the first status) and until when the
+    # splash waits: kept across Chromium restarts
     memo = {"recoveries": [], "streak": 0}
-    # A new Chromium, same agent and cage: BROWSER_RESTART, or a page that keeps failing (the splash then may wait)
-    while (rc := run([held(splash, backoff(memo["streak"])) if a == SPLASH else a for a in argv], conf, splash,
+    # A new Chromium, same agent and cage: BROWSER_RESTART, or a page that keeps failing (the splash then may wait out
+    # what is left of its back-off)
+    while (rc := run([held(splash, left(memo, time.monotonic())) if a == SPLASH else a for a in argv], conf, splash,
                      memo)) == "restart":
         pass
     return rc
@@ -593,6 +599,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
                 elif method == "Page.frameNavigated" and "parentId" not in frame:  # new page: check it, badge it
                     next_push, next_health, href, page_status = 0.0, 0.0, frame.get("url", ""), 0
                     live_at, crashed = time.monotonic(), False  # a crashed tab loads nothing: this one lives
+                    hung, misses = False, 0  # none of the last page's missed checks (or its local frame's)
                     if not href.startswith("file:"):  # the splash handed over: to the link it was given
                         board = read_status()[0].get("url")
                 else:
@@ -605,6 +612,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
         request = take_request()
         try:
             if request == "reload" and waiting(href):  # the splash holding back: try the board now, not wait again
+                memo.pop("hold", None)
                 browser.send("Page.navigate", {"url": splash}, session)
             elif request == "reload":
                 browser.send("Page.reload", {"ignoreCache": True}, session)
@@ -629,6 +637,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
         want = status.get("url")
         if "url" in status and memo.setdefault("url", want) != want:  # a new BOARD_URL: the streak was the old one's
             memo["url"], memo["streak"], good_since = want, 0, None
+            memo.pop("hold", None)
             if want and waiting(href):  # the splash holding back for the old link: it hands over to this one now
                 print("Page switch: the splash hands over to the new page", flush=True)
                 try:
@@ -678,7 +687,10 @@ def run(argv, conf, splash=SPLASH, memo=None):
             hung = misses >= 2
         memo["recoveries"], do = recover(memo["recoveries"], now, crashed, hung, href, page_status)
         if do:
-            memo["streak"], good_since = memo["streak"] + 1, None
+            good_since = None
+        if do and not href.startswith(SPLASH):  # the board failing; the splash or its local page says nothing of it
+            memo["streak"] += 1
+            memo["hold"] = now + backoff(memo["streak"])
         if do == "restart":  # the splash first, as at start; a new count, the streak goes on
             print("Page keeps failing: restarting the browser", flush=True)
             memo["recoveries"] = []
@@ -686,7 +698,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
             return "restart"
         if do:
             why = "crashed" if crashed else "frozen" if hung else f"HTTP {page_status}" if page_status else "error page"
-            wait = backoff(memo["streak"])
+            wait = left(memo, now)  # the board's new back-off; for the splash's own failure, what was left of it
             # not href: the board link carries its key
             print(f"Recovering the page ({why})" + (f", the splash for {wait} s first" if wait else ""), flush=True)
             href = held(splash, wait)  # known before its Page.frameNavigated comes: a wait it may end at once
@@ -824,7 +836,7 @@ def test_run():
         crash = lambda t: (t, {"method": "Inspector.targetCrashed", "sessionId": "s1"})
         rc, b, out, memo, navs = drive(events=[crash(t) for t in (10, 71, 132, 193)])
         assert rc == "restart" and b.stopped and navs == [10, 71, 132], (rc, navs)
-        assert memo == {"recoveries": [], "streak": 4, "url": board}, memo
+        assert memo == {"recoveries": [], "streak": 4, "url": board, "hold": 193}, memo  # the 4th: no wait yet
         assert out.count("Recovering the page (crashed)") == 3, out
         # Frozen: two health checks in a row with no answer, not one
         rc, b, out, _, navs = drive(page=lambda now: None if 40 <= now < 100 else (board, 200), end=200)
@@ -910,6 +922,32 @@ def test_run():
         _, b, _, _, navs = drive(events=[on(2, "f1"), (40, {"method": "Inspector.targetCrashed", "sessionId": "f1"})],
                                  frames={"f1": lambda now: None}, end=200)
         assert navs == [] and not any(s == "f1" and m == "Runtime.evaluate" for _, m, _, s in b.sent), b.sent
+        # ... but its failures are not the board's: a local page that keeps crashing still restarts the browser, yet
+        # adds nothing to the board's streak, so the splash never waits for it and hands over once the board answers
+        fc = lambda t, f: (t, {"method": "Inspector.targetCrashed", "sessionId": f})
+        crashes = [nav(0, SPLASH), on(2, "f1"), fc(40, "f1"), on(42, "f2"), fc(110, "f2"), on(112, "f3"), fc(180, "f3"),
+                   on(182, "f4"), fc(250, "f4")]
+        live = {f: lambda now: True for f in ("f1", "f2", "f3", "f4")}
+        rc, b, out, memo, navs = drive(**{**local(), "end": 300}, memo={"recoveries": [], "streak": 4, "url": board},
+                                       events=crashes, frames=live)
+        assert rc == "restart" and navs == [40, 110, 180] and out.count("Recovering the page (crashed)") == 3, out
+        assert memo["streak"] == 4 and left(memo, 250) == 0 and "wait=" not in "".join(map(str, b.sent)), (memo, b.sent)
+        # A splash already waiting out a board that kept failing keeps what was left of that wait, neither more (the
+        # local page restarting it for good) nor less (the board early)
+        long = held(SPLASH, backoff(7))
+        _, b, out, memo, _ = drive(navigated=False, page=lambda now: (long, 0), end=100,
+                                   frames={"f1": lambda now: True},
+                                   memo={"recoveries": [], "streak": 7, "url": board, "hold": 200},
+                                   events=[nav(0, long), on(2, "f1"), fc(40, "f1")])
+        assert [(t, u) for t, m, u, _ in b.sent if m == "Page.navigate"] == [(40, held(SPLASH, 160))], b.sent
+        assert memo["streak"] == 7 and memo["hold"] == 200 and "the splash for 160 s first" in out, (memo, out)
+        # A missed check of the local frame stays with the splash: the board it hands over to starts afresh, its
+        # first check while still loading no second miss
+        handover = lambda now: (SPLASH, 0) if now < 35 else None if now < 46 else (board, 200)
+        _, b, out, memo, navs = drive(navigated=False, events=[nav(0, SPLASH), on(2, "f1"), nav(35, board)],
+                                      page=handover, frames={"f1": lambda now: None if 30 <= now < 31 else True},
+                                      end=120)
+        assert navs == [] and "Recovering" not in out and memo["streak"] == 0, (navs, out)
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)
