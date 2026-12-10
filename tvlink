@@ -416,6 +416,14 @@ browser() {
   # tvlink-agent repeats it every 30 s: a TV that drops hotplug in standby comes back at its own mode. The outputs stay
   # on for now even with the signal off: Chromium makes no page without one. The agent's first pass turns them off.
   SIGNAL=/dev/null set_mode
+  # A TV in standby or off at start (no HDMI_FORCE_HOTPLUG) leaves no output, and Chromium does not start without one:
+  # wait for it here, not in a restart every 35 s at full CPU. None in the VM: no HDMI connectors there.
+  local hdmi=($DRM/status) said=
+  while [ -e "${hdmi[0]}" ] && ! grep -qx connected "${hdmi[@]}"; do
+    [ -n "$said" ] || echo "No TV on HDMI (off or in standby): waiting for one before starting the browser"
+    said=1
+    sleep 5
+  done
   # Profile, crash reports and Mesa's shader cache in RAM (HOME is the service's runtime dir, emptied every start). No
   # component downloads (Widevine, models, lists): some 90 MB at every start, which fills /run (10% of RAM) and
   # breaks the network.
