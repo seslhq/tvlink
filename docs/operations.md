@@ -90,9 +90,6 @@ cage and the rest, not only security fixes), and on units with a tunnel, cloudfl
 - **cloudflared only from Cloudflare.** Its repo is pinned to that one package
   (`/etc/apt/preferences.d/tvlink-cloudflared`), so it can't replace libc, sudo or anything else; its key is checked
   against the fingerprint tvlink ships.
-- **Stopped updates show.** `tvlink doctor` (and the console's Status page) says when unattended-upgrades last ran,
-  and past 14 days that security fixes are not reaching the unit: under the read-only root none run, so turn it off
-  for a night now and then ([below](#read-only-root-optional)).
 
 There are no releases: `main` is always the version to install, and it changes only through pull requests that pass
 CI ([CONTRIBUTING](../CONTRIBUTING.md); a maintainer can still merge what CI passed). To update tvlink
