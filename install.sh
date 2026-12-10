@@ -212,6 +212,8 @@ printf '{"URLBlocklist": ["devtools://*", "view-source:*", "chrome://*"], "Allow
 grep -q '^disable_splash=1' "$BOOT/config.txt" || printf '\n[all]\ndisable_splash=1\n' >>"$BOOT/config.txt"
 # cmdline.txt (HDMI mode, hotplug, EDID, a quiet boot) and config.txt (IR overlays) from the settings: tvlink boot.
 TVLINK_CONF="$CONF" ./tvlink boot
+# NTP_SERVER, for timesyncd (also at each boot, by tvlink-boot, after a hand edit)
+TVLINK_CONF="$CONF" ./tvlink ntp
 # Captured EDIDs (tvlink edid capture) go into the initramfs too, for a display driver loaded from it.
 mkdir -p /etc/initramfs-tools/hooks
 cat >/etc/initramfs-tools/hooks/tvlink-edid <<'EOF'

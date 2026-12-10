@@ -66,6 +66,10 @@ LAST_GOOD=0
 # Restart the browser daily at HH:MM, eg 04:00 (not in the first hour after boot). Blank: never.
 BROWSER_RESTART=
 
+# Time servers, by name or address, separated by spaces, where the network blocks public NTP (ask the site's IT).
+# A wrong clock breaks HTTPS and the tunnel. Blank: Debian defaults.
+NTP_SERVER=
+
 # Wi-Fi, added at each boot (Ethernet needs nothing). Quote names and passwords with spaces or #; a blank password
 # means an open network. WIFI2 is a second network, eg the next one when the site changes its Wi-Fi. This card's FAT
 # partition has no permissions: anyone with the card, and every account on the unit, can read these passwords.
