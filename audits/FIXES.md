@@ -391,3 +391,23 @@ from then on runs the new tvlink, which has none. tests/cli-test.sh checks insta
 but rpi-eeprom (read with apt-config), that its drop-ins carry the read-only root's condition alone, and that the
 settings are written again in that order; tests/vm-test.sh checks the same after a real install, and that nothing of
 the gate is left.
+
+## VM run
+
+The first run of tests/vm.sh (Lima 2.3, Debian 13 arm64, real systemd, NetworkManager, cage and Chromium) after the
+gate's removal: 316 checks passed and 4 failed. Then by hand as root in the VM: `journalctl -b` held no EACCES, EPERM,
+read-only file system, permission or seccomp errors from any unit; `systemd-analyze security` matched audit 06 (5.4 to
+6.2 for the root units and the console, 1.5 to 1.9 for content, fleet and tunnel); the console in a browser (claim,
+a wrong password refused, login, a bad setting refused with its key, a setting saved, the update page refusing a wrong
+password and a wrong checksum, the login limit after 5 failed tries). Each problem below was fixed in its own commit.
+
+| Problem | Status | Commit |
+|---|---|---|
+| `tvlink-content test` failed: its syncs ran in `/tmp`, a tmpfs of half the RAM on Debian 13 and Pi OS (484 MB on 1 GB), under the 512 MB kept spare | fixed (the test) | eecbeb1 |
+| A screenshot asked for while a page loads (eg just after a reload) got no answer in 10 s or `Not attached to an active page`; the agent dropped it, so `tvlink screenshot` waited 30 s and failed | fixed | 77167ac |
+| `API token: last screenshot` answered 404: the failed screenshot above had removed the last one | duplicate | 77167ac |
+| vm-test's tunnel check counted `TUNNEL` in tvlink.conf, whose comments from tvlink.conf.example name it | fixed (the test) | 3ebe0a2 |
+| shellcheck 0.10, as in CI's Debian 13, failed at HEAD: SC2015 in tvlink and install.sh, SC2120 and SC2119 in cli-test.sh | fixed | 42ff073 |
+| `tvlink doctor`'s Wi-Fi line listed `lo`: NetworkManager 1.52 lists loopback as an active connection | fixed | eb7e794 |
+| The console's Update page showed `sha256sum`'s `<temp file>: FAILED` for a wrong checksum, not tvlink's message: it shows stdout first | fixed | d21fec9 |
+| Each command the console runs that fails (eg a refused setting) logs `tvlink-console-N.service: Failed` at warning level | not a bug (expected refusals) | none |
