@@ -105,6 +105,7 @@ Consumer TVs are built for a few hours a day, so pick the least on-time that sui
   arrival. With a PIR, people sitting still for `IDLE_MIN` count as gone; use an mmWave sensor where people sit.
 - `schedule` and `motion` need different `TV_ON` and `TV_OFF` (blank: always on); otherwise the Pi uses `always` and
   logs why. An unknown mode or a time that is not `HH:MM` falls back to its default (`schedule`, `06:00`, `22:00`).
+  Times may be typed `2200`, `600` or `6:00`: they are saved as `22:00` and `06:00`.
 
 ### Overrides
 
