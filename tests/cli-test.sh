@@ -552,6 +552,11 @@ rm -f "$t/up"
 printf 'old\n' >"$t/tunnel/token"
 out=$(printf 'TUNNEL_TOKEN=%s\n' "$token" | TVLINK_TUNNEL=$t/tunnel/token flap set --stdin)
 check "... the old one not connected either: the new one kept" test "$(cat "$t/tunnel/token")" = "$token"
+mkdir "$t/ntp"
+out=$(TVLINK_NTP=$t/ntp/tvlink.conf tl set 'NTP_SERVER=ntp.example.com 192.0.2.123')
+check "NTP_SERVER: timesyncd's drop-in" test "$(cat "$t/ntp/tvlink.conf")" = $'[Time]\nNTP=ntp.example.com 192.0.2.123'
+out=$(TVLINK_NTP=$t/ntp/tvlink.conf tl set NTP_SERVER=); check "... blank removes it" test ! -e "$t/ntp/tvlink.conf"
+out=$(tl set 'NTP_SERVER=a;b'); check "... not a name: refused" says 'NTP_SERVER is time servers'
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"
