@@ -438,3 +438,33 @@ Fixed on main, one commit per change, checked by tests/cli-test.sh, the self-tes
 Asked for alongside: confirmations in a dialog over the page and title-case placeholders (4c53ff1), Check for Updates
 against main on the Update page (46ef3d9), Wired or Wi-Fi in the splash footer (1fc7c30), and less cage start-up
 noise in the kiosk log (70b244e).
+
+## Audit 21: lean
+
+Fixed on main, one commit per change, each commit checked alone (shellcheck, pyflakes, self-tests, cli-test), then the
+full VM suite.
+
+| ID | Status | Resolution | Commit |
+|---|---|---|---|
+| 21-01 | fixed | testing.md says what runs where and points at the scripts | 8f11ff3 |
+| 21-02 | fixed | Module docstrings: usage plus a pointer to the docs | 4647760 |
+| 21-03 | fixed | read_conf tested in tvlink-power; CI diffs the other copies against it | d0f47dc |
+| 21-04 | fixed | VM checks the CLI and self-tests already cover removed | c3ee408 |
+| 21-05 | fixed | cli-test runs on Linux only: no stat or flock fallbacks | 8e471f8 |
+| 21-06 | fixed | One run() tail for the console's tvlink calls | 76c7c4b |
+| 21-07 | fixed | loopback() for from_tunnel, plain and Server.client | 069616f |
+| 21-08 | fixed | One route for GET, POST and DELETE | 28d09ca |
+| 21-09 | fixed | Store base for Tokens and Units | f9a6235 |
+| 21-10 | fixed | body() and a dead reset removed | 6b044f1 |
+| 21-11 | fixed | The check gate's rules live in tvlink-reboot.service only | c44cb3d |
+| 21-12 | fixed | Defaults every caller overrides removed | 52e1ef6 |
+| 21-13 | fixed | anon() one line, docstring corrected | 1fb2744 |
+| 21-14 | fixed | uptime() reads with read_file | 33feb70 |
+| 21-15 | fixed | An unknown command prints the header's usage | 120af52 |
+| 21-16 | fixed | The update-age warning said once in operations.md | 4bc3402 |
+| 21-17 | fixed | cloudflare.md points at console.md for trusted headers | a61571c |
+| 21-18 | fixed | setting() looks up schema values | fce24b6 |
+| 21-19 | fixed | signal() writes with atomic | 123ddda |
+| 21-20 | fixed | The splash's unused status override removed | 9bc1746 |
+| 21-21 | fixed | The failed-sync fact said once in design.md | d9536e1 |
+| 21-22 | fixed | keys() fallback, the timer's Unit=, TVLINK_KIOSK_REBOOT and the HEAD guard dropped; LOGS a dict; a.button trimmed | 3d721b3, 669daea, 35cffb5, 45d014b, 77950d6, 732e948 |
