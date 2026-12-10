@@ -25,7 +25,9 @@
   #claim { font-size: 1.5vw; margin-top: 4vh; }
   #claim b { color: var(--paper); font-weight: 600; margin: 0 1.5em 0 .3em; }
   footer { position: absolute; left: 10vw; right: 10vw; bottom: 10vh; display: grid;
-    grid-template-columns: 1fr auto 1fr; font-size: 1.5vw; color: var(--muted); transition: transform 2s; }
+    grid-template-columns: 1fr auto 1fr; font-size: 1.5vw; color: var(--muted); transition: transform 2s;
+    white-space: nowrap; }
+  footer > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* one line each, a long name cut short */
   footer :last-child { text-align: right; }
   #show { position: fixed; inset: 0; background: #000; }
   #show[hidden] { display: block; visibility: hidden; } /* a page in the frame still loads at full size */
@@ -61,7 +63,8 @@
   <p id="detail"></p>
   <p id="claim" hidden>Console:<b id="claim-url"></b>Code:<b id="claim-code"></b></p>
 </main>
-<footer id="foot"><span id="device"></span><span id="clock"></span><span>github.com/seslhq/tvlink</span></footer>
+<footer id="foot"><span id="device"></span><span id="clock"></span>
+  <span id="about">github.com/seslhq/tvlink</span></footer>
 <div id="show" hidden></div>
 <img id="last" hidden alt="">
 <div id="mark" hidden><i></i><span id="mark-text"></span></div>
@@ -110,7 +113,8 @@
     $("claim").hidden = !s.claim;
     $("claim-url").textContent = `http://${s.name}.local`;
     $("claim-code").textContent = s.claim || "";
-    $("device").textContent = [s.name, s.ip || "No IP", s.version && `v${s.version}`].filter(Boolean).join(" · ");
+    $("device").textContent = [s.name, s.ip || "No IP"].filter(Boolean).join(" · ");
+    $("about").textContent = [s.version && `v${s.version}`, "github.com/seslhq/tvlink"].filter(Boolean).join(" · ");
   }
 
   // Local content: images for secs (or name.30s.jpg) and videos to the end, by file name; an index.html is shown as
