@@ -30,7 +30,7 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/curl.args"\n[ -n "$TL_FILE" ] || ex
 while [ $# -gt 1 ]; do [ "$1" != -o ] || exec cp "$TL_FILE" "$2"; shift; done\n' "$t" >"$t/bin/curl"
 chmod 755 "$t"/bin/*
 export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
-export TL_FILE='' TL_FAIL=''
+export TL_FILE='' TL_FAIL='' TVLINK_TUNNEL=$t/none # no tunnel, whatever this host has
 # The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
 printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
 tl() { "$PWD/tvlink" "$@" 2>&1; }
@@ -438,6 +438,11 @@ check "... never in the first hour after boot" no board 200
 printf '700000 0\n' >"$t/uptime"
 check "... a week up: due whatever the board" board 000
 printf '7200 0\n' >"$t/uptime"
+printf 'token\n' >"$t/token"
+export TVLINK_TUNNEL=$t/token
+check "... a tunnel not connected: due, the fault may be ours" board 000
+check "... a tunnel connected: skipped, the board is down" no board 503 503
+export TVLINK_TUNNEL=$t/none
 tl set SOURCE=folder >/dev/null
 check "... SOURCE=folder: due, the board not asked" board 000
 tl set SOURCE=auto >/dev/null
