@@ -1459,11 +1459,7 @@ restart() { # [try] unit
 }
 
 case $1 in
-  check) # Nightly reboot gate: never in the first hour after boot (eg a timer fired by a clock jump), nor during an
-    # upgrade or install. While a configured board is unreachable with the unit's own network up, skip for up to a
-    # week, so an outage keeps the last good board on screen. With no route, the setup hotspot up, or a tunnel that is
-    # not connected, reboot: the fault may be ours (wedged Wi-Fi, NetworkManager, a network that has lost its way out,
-    # a wrong clock) and a reboot may clear it. Cloudflare is up far more often than any one board.
+  check) # nightly reboot gate: see tvlink-reboot.service
     read -r up _ <"${TVLINK_UPTIME:-/proc/uptime}"
     ((${up%.*} > 3600)) || exit 1
     [ "$(systemctl is-active apt-daily-upgrade.service 2>/dev/null)" != activating ] || exit 1 # upgrade running
