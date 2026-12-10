@@ -1,0 +1,26 @@
+# tvlink watch (tvlink-watch.timer, every 5 min): restarts a console or tunnel that runs but has stopped answering, and
+# reboots once a day at most for a kiosk that keeps failing to start.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+[Unit]
+Description=tvlink watch: console, tunnel and kiosk
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tvlink watch
+# Root for systemctl, in a sandbox: it writes only its counts in /run, the reboot marks, and asks over loopback.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run -/var/lib/tvlink -/boot/firmware
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native

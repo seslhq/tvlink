@@ -15,6 +15,7 @@ BOOT=/boot/firmware
 CONF=$BOOT/tvlink.conf
 PREV=/var/lib/tvlink/prev           # the installed files this install replaces, put back if it fails
 RESULT=/var/lib/tvlink/last-install # how the last install went, for tvlink doctor
+REL=/var/lib/tvlink/release         # this release's files once it works, and release.prev the one before (rollback)
 # One install, tvlink set or boot file writer at a time: tvlink's lock, held until exit (the nightly reboot and tvlink
 # reboot wait for it), and already held for the tvlink commands below. apt and its daemons don't get it (9>&-).
 # Root's alone (0600): flock works on a read-only fd, so any user who could open it could hold it.
@@ -32,7 +33,7 @@ for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-h
 done
 for f in tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
   tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
-  tvlink-lastgood.timer tvlink-hotspot.service; do
+  tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.service tvlink-watch.timer; do
   put+=(644 "$f" "/etc/systemd/system/$f")
 done
 targets=() added=() placed=0
@@ -83,6 +84,8 @@ finish() {
 install -d -m 755 /var/lib/tvlink
 trap finish EXIT
 
+# A power cut during an earlier apt run leaves dpkg half done, and every apt-get install fails until it is finished.
+dpkg --configure -a 9>&- || echo "Warning: dpkg --configure -a failed: the install below may too" >&2
 # DPkg::Lock::Timeout doesn't cover the package lists' lock, which apt-daily holds at first boot: retry for 5 min.
 # Every source but Cloudflare's (units with a tunnel), which is refreshed below and only warns: an outage or a new key
 # there never stops an install. The lists of the sources left out are kept.
@@ -105,6 +108,7 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
   echo "Warning: Cloudflare's apt source not refreshed: cloudflared keeps the version it has" >&2
 
 # Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
+# Nor while they are paused (tvlink updates pause), eg while a canary shows a bad one.
 # Daily updates: Debian's security ones, all of the Raspberry Pi repo's (Chromium, the kernel, firmware, cage), and
 # Cloudflare's cloudflared on units with a tunnel (tvlink set TUNNEL_TOKEN adds it, pinned to that package). Not the
 # bootloader (rpi-eeprom): a flash at the nightly reboot is not needed for signage; update it by hand. Each file written
@@ -112,7 +116,8 @@ apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromi
 # script's apt-get update included, before it got here.
 for f in "${drop_ins[@]}"; do
   mkdir -p "${f%/*}"
-  printf '[Service]\nExecCondition=/bin/sh -c %s\n' "'! grep -q \" / overlay \" /proc/mounts'" >"$f.tvlink-new"
+  printf '[Service]\nExecCondition=/bin/sh -c %s\n' \
+    "'! grep -q \" / overlay \" /proc/mounts && [ ! -e /var/lib/tvlink/updates-paused ]'" >"$f.tvlink-new"
   sync "$f.tvlink-new"
   mv -f "$f.tvlink-new" "$f"
 done
@@ -255,16 +260,44 @@ for ((i = 0; i < 60; i++)); do
 done
 apt_settings
 systemctl enable tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.timer tvlink-console.service \
-  tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service
+  tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.timer
+# What ran before, so the checks below ask the new version only for that (a first install starts the kiosk at boot)
+kiosk_was=$(systemctl is-active tvlink.service || true) tunnel_was=$(./tvlink tunnel)
 restart
-# The console is the way back in: it must come up and stay up (the same process 5 s on), else the old version goes back.
-console_pid() { systemctl show -p MainPID --value tvlink-console.service; }
+systemctl start tvlink-watch.timer
+# The console is the way back in, and the kiosk the point: each must come up and stay up (the same process 17 s on;
+# Restart= hides a crash loop from is-active), and a tunnel that was connected must connect again within 60 s. Else
+# the old version goes back.
+pid() { systemctl show -p MainPID --value "$1"; }
 sleep 3
-pid=$(console_pid)
-sleep 5
-if [ "${pid:-0}" = 0 ] || [ "$(console_pid)" != "$pid" ]; then
+console=$(pid tvlink-console.service) kiosk=$(pid tvlink.service)
+sleep 17
+if [ "${console:-0}" = 0 ] || [ "$(pid tvlink-console.service)" != "$console" ]; then
   echo "tvlink-console does not stay up: journalctl -u tvlink-console" >&2
   exit 1
 fi
+if [ "$kiosk_was" = active ] && { [ "${kiosk:-0}" = 0 ] || [ "$(pid tvlink.service)" != "$kiosk" ]; }; then
+  echo "The kiosk (tvlink.service) does not stay up: journalctl -t tvlink" >&2
+  exit 1
+fi
+for ((i = 0; i < 30; i++)); do
+  if [ "$tunnel_was" != connected ] || [ "$(./tvlink tunnel)" = connected ]; then break; fi
+  sleep 2
+done
+if [ "$tunnel_was" = connected ] && [ "$(./tvlink tunnel)" != connected ]; then
+  echo "The tunnel does not connect again: journalctl -u tvlink-tunnel" >&2
+  exit 1
+fi
+
+# This release, kept for tvlink rollback: the files install.sh installs from, its version and commit. The one it
+# replaces becomes release.prev. A failure here only warns: the install itself worked.
+srcs=()
+for ((i = 1; i < ${#put[@]}; i += 3)); do srcs+=("${put[i]}"); done
+{
+  rm -rf "$REL.new" && mkdir -p "$REL.new" && cp -p "${srcs[@]}" install.sh tvlink.conf.example "$REL.new/" &&
+    version >"$REL.new/version" &&
+    echo "${TVLINK_COMMIT:-}" >"$REL.new/commit" && sync &&
+    rm -rf "$REL.prev" && { [ ! -d "$REL" ] || mv "$REL" "$REL.prev"; } && mv "$REL.new" "$REL" && sync
+} || echo "Warning: this release is not kept for tvlink rollback" >&2
 
 echo "Installed tvlink $(version).${first:+ First install: set BOARD_URL if needed, then reboot.}"

@@ -13,6 +13,9 @@ RemainAfterExit=yes
 ExecStart=/usr/local/bin/tvlink net
 # Never holds up the boot for long; the splash needs no network.
 TimeoutStartSec=20
+# A failed run (eg NetworkManager not ready) tries again, so the conf's networks are not lost until the next boot.
+Restart=on-failure
+RestartSec=30
 # Root for NetworkManager and iw, in a sandbox: it writes only the profiles and what it loaded, in /run.
 NoNewPrivileges=yes
 ProtectSystem=strict
