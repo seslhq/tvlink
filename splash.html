@@ -42,7 +42,7 @@
   #hotspot { position: fixed; top: 5vh; left: 50%; transform: translateX(-50%); padding: .6em 1.2em;
     border-radius: .6em; white-space: nowrap; font: 400 1.5vw/1.3 system-ui, "DejaVu Sans", sans-serif;
     color: var(--ink); background: var(--paper); }
-  #hotspot b { font-weight: 600; } #hotspot[hidden] { display: none; }
+  #hotspot b { font-weight: 600; }
 </style>
 </head>
 <body>
@@ -72,10 +72,10 @@
   <b id="hs-url"></b></div>
 <script>
   const $ = id => document.getElementById(id);
-  // ?status= points at another file for previews off the Pi. ?content= is the agent's server for local pages: an
-  // index.html from file:// could read any file the kiosk can, this one's status.js too.
+  // ?content= is the agent's server for local pages: an index.html from file:// could read any file the kiosk can,
+  // this one's status.js too.
   const query = new URLSearchParams(location.search);
-  const SRC = query.get("status") || "/run/tvlink/status.js";
+  const SRC = "/run/tvlink/status.js";
   const WEB = /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(query.get("content")) ? query.get("content") : "";
   // ?wait= seconds: the agent's back-off after a page that keeps failing in the browser though the probe says it
   // answers. Until then the splash does not hand over; on a new BOARD_URL or a reload request the agent loads it
