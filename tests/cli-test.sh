@@ -510,6 +510,48 @@ check "... never on a command line" no grep -q secret "$t/net.log"
 check "... then waits for a connection, so network-online means one" grep -qx 'nm-online -q -t 15' "$t/net.log"
 : >"$t/net.log"
 out=$(net); check "... unchanged: left alone, no wait" no grep -qE 'load|nm-online' "$t/net.log"
+# A change that cuts the way in goes back. ip gives a route, and curl says the tunnel is connected (cloudflared's
+# ready check), only while $t/up is there: each removes it unless TL_KEEP is set. Anything else curl fails.
+mkdir "$t/flap"
+# shellcheck disable=SC2016 # the stubs' own $
+printf '#!/bin/sh
+[ -e "%s/up" ] || exit 0
+[ -n "$TL_KEEP" ] || rm -f "%s/up"
+echo "default via 192.0.2.1 dev wlan0"
+' \
+  "$t" "$t" >"$t/flap/ip"
+# shellcheck disable=SC2016
+printf '#!/bin/sh
+case "$*" in *20241/ready*) ;; *) exit 22 ;; esac
+[ -e "%s/up" ] || exit 7
+[ -n "$TL_KEEP" ] || rm -f "%s/up"
+' "$t" "$t" >"$t/flap/curl"
+: >"$t/flap/cloudflared"
+chmod 755 "$t"/flap/*
+flap() { PATH=$t/flap:$PATH TVLINK_WAIT=2 TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
+tl set WIFI1_SSID=Office >/dev/null
+touch "$t/up"
+out=$(flap set WIFI1_SSID=Typo); check "Wi-Fi changed, the unit unreachable after: the old network back" \
+  setting WIFI1_SSID=Office
+check "... says so" says 'old Wi-Fi settings are back'
+touch "$t/up"
+out=$(TL_KEEP=1 flap set WIFI1_SSID=New); check "... reachable after: kept" setting WIFI1_SSID=New
+rm -f "$t/up"
+out=$(flap set WIFI1_SSID=Other); check "... unreachable before (eg the setup hotspot): kept" setting WIFI1_SSID=Other
+token=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(printf '%032d' 0)" |
+  base64 | tr -d '\n')
+mkdir "$t/tunnel" && printf 'old\n' >"$t/tunnel/token"
+touch "$t/up"
+out=$(printf 'TUNNEL_TOKEN=%s\n' "$token" | TVLINK_TUNNEL=$t/tunnel/token flap set --stdin)
+check "a new tunnel token that doesn't connect: the old one back" test "$(cat "$t/tunnel/token")" = old
+check "... says so" says 'old token is back'
+touch "$t/up"
+out=$(printf 'TUNNEL_TOKEN=%s\n' "$token" | TL_KEEP=1 TVLINK_TUNNEL=$t/tunnel/token flap set --stdin)
+check "... one that connects: kept" test "$(cat "$t/tunnel/token")" = "$token"
+rm -f "$t/up"
+printf 'old\n' >"$t/tunnel/token"
+out=$(printf 'TUNNEL_TOKEN=%s\n' "$token" | TVLINK_TUNNEL=$t/tunnel/token flap set --stdin)
+check "... the old one not connected either: the new one kept" test "$(cat "$t/tunnel/token")" = "$token"
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"
