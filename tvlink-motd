@@ -1,0 +1,10 @@
+#!/bin/sh
+# What an SSH login shows: where the console is. /etc/update-motd.d/50-tvlink, run by pam_motd at each login.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+ip=$(hostname -I 2>/dev/null | cut -d' ' -f1)
+echo
+echo "tvlink $(sed -n 's/^VERSION=//p' /usr/local/bin/tvlink). Console: http://$(hostname).local/${ip:+ or http://$ip/}"
+[ ! -s /run/tvlink-console/claim ] || echo "Not claimed yet: the TV shows the code that sets the console's password."
+echo "Health: tvlink doctor. Logs: tvlink logs kiosk|power|net|tunnel|console|update|recovery"
+echo

@@ -9,7 +9,7 @@ plus a 120-column check (Markdown tables aside), a no-em-dash check and pyflakes
 push and pull request. Dependabot proposes updates to the pinned GitHub Actions weekly.
 
 ```bash
-shellcheck tvlink install.sh get.sh tests/*.sh
+shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
 tests/cli-test.sh
 python3 tvlink-power test
 python3 tvlink-agent test
