@@ -97,10 +97,8 @@ class Content(http.server.SimpleHTTPRequestHandler):
     content folders only, links resolved first; no folder listings. Only for Host 127.0.0.1:<port>, else 421, so a web
     page can't rebind a name of its own to it. One byte range a request (206), so videos can seek. Never cached: a
     file replaced by one with an older time must show. Nothing logged but errors, a line each."""
-    roots = CONTENT
 
     def __init__(self, *args, **kwargs):
-        self.left = None  # bytes still to send of a range; None: all
         super().__init__(*args, directory="/", **kwargs)
 
     def translate_path(self, path):
@@ -115,7 +113,7 @@ class Content(http.server.SimpleHTTPRequestHandler):
 
     def send_head(self):
         """The file opened at its start or the range's, headers sent; None after an error. Never 304."""
-        self.left = None
+        self.left = None  # bytes still to send of a range; None: all
         if self.headers.get("Host") != f"127.0.0.1:{self.server.server_port}":
             self.send_error(421)  # DNS rebinding: another name pointed at 127.0.0.1
             return None
@@ -538,10 +536,9 @@ def main(argv):
     return rc
 
 
-def run(argv, conf, splash=SPLASH, memo=None):
+def run(argv, conf, splash, memo):
     corner = conf.get("OVERLAY_CORNER") or "bottom-right"
     keep, restart_at = conf.get("LAST_GOOD") == "1", next_restart(conf.get("BROWSER_RESTART"), time.time())
-    memo = {"recoveries": [], "streak": 0} if memo is None else memo
     browser = Browser(argv)
     try:
         session, target = browser.attach()
