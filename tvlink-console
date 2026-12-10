@@ -491,11 +491,9 @@ def screen():
 
 def uptime():
     try:
-        with open("/proc/uptime") as f:
-            secs = int(float(f.read().split()[0]))
-    except (OSError, ValueError, IndexError):
+        return int(float((read_file("/proc/uptime") or "").split()[0]))
+    except (ValueError, IndexError):
         return 0
-    return secs
 
 
 def duration(secs):
