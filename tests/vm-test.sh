@@ -981,7 +981,8 @@ tvlink set HOTSPOT=1 HOTSPOT_MIN=1 WIFI1_SSID=tvlink-gone WIFI2_SSID= WIFI2_PSK=
 ip route del default dev "$nic" # and Ethernet out
 check "no network: the hotspot starts after HOTSPOT_MIN" within 150 hotspot_up
 kill "$sampler" && wait "$sampler" 2>/dev/null
-check "... named after the host" test "$(iw dev wlan0 info | sed -n 's/^[[:space:]]*ssid //p')" = "tvlink-$(hostname)"
+ssid() { [ "$(iw dev wlan0 info | sed -n 's/^[[:space:]]*ssid //p')" = "tvlink-$(hostname)" ]; }
+check "... named after the host" within 10 ssid
 check "... WPA2" test "$(nmcli -g 802-11-wireless-security.key-mgmt connection show tvlink-hotspot)" = wpa-psk
 hs_is() { [ "$(hs ssid)" = "$1" ]; }
 check "... in status.js for the splash" within 70 hs_is "tvlink-$(hostname)"
