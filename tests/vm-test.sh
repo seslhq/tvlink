@@ -895,6 +895,8 @@ out=$(tvlink hold v4l-utils); check "hold a package" grep -qx v4l-utils <(apt-ma
 out=$(tvlink unhold v4l-utils); check "... release it" no grep -qx v4l-utils <(apt-mark showhold)
 out=$(tvlink hold 'x;y' 2>&1); check "... not a name: refused" says 'Not a package name'
 for p in update recovery console; do check "Logs: $p" hush tvlink logs "$p"; done
+check "Logs: net, with the connection now" grep -qx 'Now: Wired (eth0)' <(tvlink logs net)
+check "Logs: kiosk, less cage's start-up lines" no grep -q ' \[INFO\] ' <(tvlink logs kiosk)
 for u in tvlink tvlink-power tvlink-net tvlink-console; do
   check "... $u running" within 10 systemctl -q is-active "$u"
 done

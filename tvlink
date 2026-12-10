@@ -298,11 +298,13 @@ keys() {
 STATUS=/run/tvlink/status.js
 CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
 put_status() { # state [http code] [files json] [source]
-  local claim='' last=0 hs=null ssid psk at
+  local claim='' last=0 hs=null ssid psk at link
   read -r claim 2>/dev/null <"$CLAIM"
   { read -r ssid && read -r psk && read -r at; } 2>/dev/null <"$HOTSPOT_STATE" &&
     hs="{\"ssid\":$(js "$ssid"),\"password\":$(js "$psk"),\"url\":$(js "$at")}"
   [ "$LAST_GOOD" != 1 ] || last=$(stat -c %Y "$LAST" 2>/dev/null) || last=0
+  link=$(awk '$2 == "00000000" {print $1; exit}' /proc/net/route 2>/dev/null) # as the badge says it
+  case $link in wl*) link=Wi-Fi ;; ?*) link=Wired ;; esac
   printf 'tvlink({"state":"%s","code":"%s","host":%s,"url":%s,"name":"%s","ip":"%s","version":"%s",' \
     "$1" "${2:-}" "$(js "$(board_host)")" "$(js "$BOARD_URL")" "$(hostname)" \
     "$(hostname -I 2>/dev/null | cut -d' ' -f1)" "$VERSION" >"$STATUS.tmp" &&
@@ -1121,14 +1123,30 @@ logs() {
     # a screenful at each start
     kiosk) args=(-t tvlink) keep=(grep -Ev ' \[INFO\] |X[Ww]ayland') ;;
     power) args=(-u tvlink-power) ;;
-    net) args=(-u tvlink-net -u tvlink-hotspot) ;;
+    # Wi-Fi and Ethernet: tvlink's own, and NetworkManager's joins, drops and the connection in use
+    net) args=(-u tvlink-net -u tvlink-hotspot -u NetworkManager) keep=(grep -E
+      '^\S+ \S+ (tvlink[a-z-]*|systemd)\[|default for IPv4|Connected to wireless|carrier: link|activated -> ') ;;
     tunnel) args=(-u tvlink-tunnel) ;;
     console) args=(-u tvlink-console) ;;
     update) args=(-u tvlink-update -u apt-daily -u apt-daily-upgrade) ;; # installs, and the nightly OS upgrades
     recovery) args=(-u tvlink-watch -u tvlink-reboot -u tvlink-boot) ;;
     *) die "Usage: tvlink logs kiosk|power|net|tunnel|console|update|recovery" ;;
   esac
-  journalctl -q --no-pager -n 200 -o short-iso "${args[@]}"
+  journalctl -q --no-pager -n 3000 -o short-iso "${args[@]}" | "${keep[@]}" | tail -n 200
+  [ "$1" != net ] || echo "Now: $(connections | grep . || echo none)"
+}
+
+# The connections up now, eg Wired (eth0), Wi-Fi Office (wlan0)
+connections() {
+  local type dev name out=()
+  while IFS=: read -r type dev name; do
+    case $type in
+      *ethernet) out+=("Wired ($dev)") ;;
+      *wireless) out+=("Wi-Fi $(nmcli -g 802-11-wireless.ssid connection show "$name" 2>/dev/null) ($dev)") ;;
+    esac
+  done < <(nmcli -t -f TYPE,DEVICE,NAME connection show --active 2>/dev/null)
+  name=$(printf '%s, ' "${out[@]}")
+  echo "${name%, }"
 }
 
 # OS upgrades paused (install.sh's apt drop-ins skip them while $PAUSED is there), eg while a canary shows a bad one,
