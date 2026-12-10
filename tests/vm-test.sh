@@ -854,7 +854,7 @@ out=$(get bare); check "an archive without install.sh refused" says 'No install.
 out=$(get abc1234); check "a commit installs" says "^Installed tvlink $version-get+abc1234"
 check "... that commit's tvlink, stamped" grep -qx "VERSION=$version-get+abc1234" <(tvlink show)
 check "... its temp folder gone" no leftover
-out=$(get); check "rerun with main: an update" says "^Installed tvlink ${version}[.] "
+out=$(get); check "rerun with main: an update, not a first install" says "^Installed tvlink ${version}[.]$"
 check "... main's tvlink" grep -qx "VERSION=$version" <(tvlink show)
 for u in tvlink tvlink-power tvlink-net tvlink-console; do
   check "... $u running" within 10 systemctl -q is-active "$u"

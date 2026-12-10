@@ -158,7 +158,9 @@ visudo -cqf tvlink-console.sudoers || { echo "tvlink-console.sudoers does not pa
 
 # The installed version first, whole, so a failure below can put it back (none on a first install).
 rm -rf "$PREV.new"
+first=1
 if [ -e /usr/local/bin/tvlink ]; then
+  first=
   install -d -m 700 "$PREV.new"
   for f in "${targets[@]}"; do [ ! -e "$f" ] || cp -a --parents "$f" "$PREV.new"; done
   sync
@@ -263,4 +265,4 @@ if [ "${pid:-0}" = 0 ] || [ "$(console_pid)" != "$pid" ]; then
   exit 1
 fi
 
-echo "Installed tvlink $(version). First install: set BOARD_URL if needed, then reboot."
+echo "Installed tvlink $(version).${first:+ First install: set BOARD_URL if needed, then reboot.}"
