@@ -411,3 +411,30 @@ password and a wrong checksum, the login limit after 5 failed tries). Each probl
 | `tvlink doctor`'s Wi-Fi line listed `lo`: NetworkManager 1.52 lists loopback as an active connection | fixed | eb7e794 |
 | The console's Update page showed `sha256sum`'s `<temp file>: FAILED` for a wrong checksum, not tvlink's message: it shows stdout first | fixed | d21fec9 |
 | Each command the console runs that fails (eg a refused setting) logs `tvlink-console-N.service: Failed` at warning level | not a bug (expected refusals) | none |
+
+## Audit 20: recovering an unresponsive unit
+
+Fixed on main, one commit per change, checked by tests/cli-test.sh, the self-tests and the VM sections they touch.
+
+| ID | Status | Resolution | Commit |
+|---|---|---|---|
+| 20-01 | fixed | `tvlink check` lets the nightly reboot run while a configured tunnel is not connected | f5ac198 |
+| 20-02 | fixed | A tunnel token or Wi-Fi change that leaves a reachable unit unreachable for 2 min is put back | 7587129 |
+| 20-03 | fixed | install.sh also checks the kiosk and the tunnel come back; the release before is kept; `tvlink rollback` and the Update page's Roll Back | 9597410, 46ef3d9 |
+| 20-04 | fixed | tvlink-watch reboots once a day at most for a kiosk that keeps failing; `tvlink updates pause`, `hold` and `unhold`, also from the console | 9597410, 46ef3d9 |
+| 20-05 | fixed | tvlink-watch restarts a console or tunnel that runs but stopped answering, after two checks 5 min apart | 9597410 |
+| 20-06 | fixed | Logs for the tunnel, console, installs and OS updates, and recovery; the network log names the connection in use | 9597410, 46ef3d9, 70b244e |
+| 20-07 | documented | Keep an API token per unit as break-glass where no shell reaches it (operations.md) | 6fe977c |
+| 20-08 | fixed | `NTP_SERVER`, applied by `tvlink set` and at each boot | 9a58c6a |
+| 20-09 | documented | Cloudflare's tunnel health notifications (cloudflare.md, fleet.md) | 6fe977c |
+| 20-10 | documented | `HOTSPOT=1` advised for Wi-Fi units with nobody technical on site | 6fe977c |
+| 20-11 | fixed | tvlink-boot applies the conf's boot settings and NTP at each start; Fixing a unit from its card (operations.md) | 9597410, 6fe977c |
+| 20-12 | accepted | No A/B boot: kernel and firmware come through apt, the canaries catch a bad one, and updates can be paused or held (design.md) | 6fe977c |
+| 20-13 | fixed | tvlink-net retries on failure | 9597410 |
+| 20-14 | fixed | install.sh runs `dpkg --configure -a` first | 9597410 |
+| 20-15 | partly fixed | OOMScoreAdjust=-500 for the console and tunnel; `BROWSER_RESTART` stays blank by default, as the nightly reboot gives a fresh browser | 9597410 |
+| 20-16 | fixed | design.md says Pi OS supplies the zram swap | 6fe977c |
+
+Asked for alongside: confirmations in a dialog over the page and title-case placeholders (4c53ff1), Check for Updates
+against main on the Update page (46ef3d9), Wired or Wi-Fi in the splash footer (1fc7c30), and less cage start-up
+noise in the kiosk log (70b244e).
