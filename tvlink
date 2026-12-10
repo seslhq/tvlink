@@ -1,7 +1,7 @@
 #!/bin/bash
 # tvlink: show the splash until the board answers, run it full screen, turn the TV on and off.
 # Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|rollback|set KEY=value...
-#        tvlink updates [pause|resume], tvlink hold|unhold PACKAGE...
+#        tvlink update main [COMMIT], tvlink updates [pause|resume], tvlink hold|unhold PACKAGE...
 #        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off, tvlink edid capture|clear
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status
@@ -26,6 +26,7 @@ TUNNEL=${TVLINK_TUNNEL:-/etc/tvlink/tunnel-token} # (the CLI test widens it)
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
 # s a new tunnel token or Wi-Fi network has to reconnect the unit, else the old one goes back (the CLI test shortens it)
 WAIT=${TVLINK_WAIT:-120}
+MAIN_API=https://api.github.com/repos/seslhq/tvlink/commits/main # GitHub's API: where main is (tvlink update main)
 RELEASE=/var/lib/tvlink/release # the installed release's files (install.sh), and release.prev the one before
 PAUSED=/var/lib/tvlink/updates-paused # tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
 KIOSK_REBOOT=${TVLINK_KIOSK_REBOOT:-/var/lib/tvlink/kiosk-reboot} # when tvlink watch last rebooted for the kiosk
@@ -1068,22 +1069,35 @@ screenshot() {
 # went.
 update() {
   local url=${1:-} sum=${2:-} archive=${TVLINK_ARCHIVE:-https://github.com/seslhq/tvlink/archive} ref dir commit
-  local usage="Usage: sudo tvlink update COMMIT|$archive/COMMIT.tar.gz SHA256"
+  local usage="Usage: sudo tvlink update COMMIT|$archive/COMMIT.tar.gz SHA256, or sudo tvlink update main [COMMIT]"
+  local main=''
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink update COMMIT SHA256"
   ! overlay_on || die "The read-only root is on, so an update would be gone at the next reboot: turn it off" \
     "(sudo tvlink overlay off), reboot, update, then turn it on and reboot"
   [[ $archive =~ ^https://[^[:space:]]+[^/]$ ]] || die "TVLINK_ARCHIVE must be an https link"
+  # main: the commit main is at now, with no checksum to compare, so trusted as get.sh is (GitHub over HTTPS). COMMIT:
+  # the one a check found (the console's Update page), refused if main has moved on since.
+  if [ "$url" = main ]; then
+    [ -z "${TVLINK_ARCHIVE:-}" ] || die "update main asks GitHub only: give a mirror's commit and its SHA256"
+    [[ -z $sum || $sum =~ ^[0-9a-f]{7,40}$ ]] || die "$usage"
+    main=$(curl -fsS --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API") ||
+      die "Can't ask GitHub where main is"
+    [[ $main =~ ^[0-9a-f]{40}$ ]] || die "GitHub did not say where main is"
+    [[ -z $sum || $main == "$sum"* ]] || die "main has moved on to ${main:0:7} since the check: check again"
+    url=$main sum=''
+  fi
   [[ $url =~ ^[0-9a-f]{7,40}$ ]] && url=$archive/$url.tar.gz # a commit alone
   ref=${url#"$archive/"} && ref=${ref%.tar.gz}
   [[ $url == "$archive/$ref.tar.gz" && $ref =~ ^[0-9a-f]{7,40}$ ]] ||
     die "Not a commit of tvlink: $url (only $archive/COMMIT.tar.gz)"
-  [[ $sum =~ ^[0-9a-f]{64}$ ]] || die "$usage"
+  [[ -n $main || $sum =~ ^[0-9a-f]{64}$ ]] || die "$usage"
   ! installing || die "An install or settings change is running: try again when it is done"
   dir=$(mktemp -d /var/tmp/tvlink-update.XXXXXX) || die "Can't make a working folder"
   # shellcheck disable=SC2064 # expand now: dir is local and may be gone when the trap runs
   trap "rm -rf '$dir'" EXIT # gone on any failure; the install unit removes it after a run
   curl -fsSL --proto =https --proto-redir =https -m 300 -o "$dir/release.tar.gz" "$url" || die "Download failed: $url"
-  echo "$sum  $dir/release.tar.gz" | sha256sum -c --status || die "Checksum does not match: nothing installed"
+  [ -n "$main" ] || echo "$sum  $dir/release.tar.gz" | sha256sum -c --status ||
+    die "Checksum does not match: nothing installed"
   # The commit, from the pax header GitHub's archives carry: the one asked for (a mirror's may have none)
   commit=$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", ""))' \
     "$dir/release.tar.gz" 2>/dev/null) || commit=''

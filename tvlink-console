@@ -50,6 +50,9 @@ STATE = f"/var/lib/tvlink-{_mode}"  # password, tokens or units: ours only
 RUN = f"/run/tvlink-{_mode}"  # the claim code, read by the splash on a unit
 STATUS = "/run/tvlink/status.js"
 HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
+PAUSED = "/var/lib/tvlink/updates-paused"  # tvlink updates pause: OS upgrades wait
+KEPT = "/var/lib/tvlink/release.prev/version"  # the release tvlink rollback puts back
+MAIN_API = "https://api.github.com/repos/seslhq/tvlink/commits/main"  # where main is: the Update page's check
 PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
@@ -65,7 +68,7 @@ MAX_CONNS, MAX_PER_CLIENT, READ_SECS = 64, 16, 30  # connections at once, from o
 TUNNEL_USER = "tvlink-tunnel"  # cloudflared's (tvlink-tunnel.service): only its requests name the visitor
 HOSTS = os.environ.get("TVLINK_CONSOLE_HOSTS", "").replace(",", " ").split()  # more names it answers to
 ACTIONS = ("reload", "identify", "screenshot", "on", "off", "reboot")
-LOGS = ("kiosk", "power", "net")
+LOGS = ("kiosk", "power", "net", "tunnel", "console", "update", "recovery")
 # POWER_METHOD: its name, and what TV On and TV Off do with it
 METHODS = {"cec": ("HDMI-CEC", "Wakes the TV over HDMI-CEC and switches it to the Pi.", "Puts the TV in standby."),
            "ir": ("Infrared", "Sends the TV's power on code by infrared.",
@@ -522,6 +525,7 @@ def status(brief=False):
             "tv": tv or "unknown", "method": power_method(sch), "tunnel": tunnel or "unknown", "uptime": uptime(),
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
             "overlay": ro or "unknown", "hotspot": hotspot(),
+            "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None}
 
 
@@ -609,10 +613,52 @@ def update(url, sha256):
     return ok, out or err or "Failed"
 
 
+def check_main():
+    """main on GitHub against the installed commit: {main, date, subject, installed, current}, or {error}."""
+    installed = (schema().get("version") or "").partition("+")[2]
+    req = urllib.request.Request(MAIN_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "tvlink"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            d = json.load(r)
+        main, c = d["sha"], d["commit"]
+        found = {"main": main, "date": c["committer"]["date"][:10], "subject": c["message"].splitlines()[0]}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as err:
+        return {"error": f"Can't ask GitHub where main is: {err}"}
+    if not re.fullmatch(r"[0-9a-f]{40}", str(main)):
+        return {"error": "GitHub did not say where main is"}
+    return {**found, "installed": installed, "current": bool(installed) and main.startswith(installed)}
+
+
+def update_main(commit):
+    """(ok, message) of tvlink update main COMMIT: the commit a check found, refused if main has moved on since."""
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False, "main is the commit a check found: 40 hex digits"
+    ok, out, err = tvlink("update", "main", commit, timeout=330)
+    return ok, out or err or "Failed"
+
+
+def rollback():
+    """(ok, message) of tvlink rollback: the release installed before this one, put back."""
+    ok, out, err = tvlink("rollback", timeout=60)
+    return ok, out or err or "Failed"
+
+
+def updates(what, package=""):
+    """(ok, message): OS updates paused or resumed, or a package held at its version or released."""
+    if what in ("pause", "resume"):
+        ok, out, err = tvlink("updates", what, timeout=30)
+    elif what in ("hold", "unhold") and isinstance(package, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+        ok, out, err = tvlink(what, package, timeout=60)
+    else:
+        return False, "updates is pause or resume, or hold or unhold with a package name"
+    return ok, out or err or ("Done" if ok else "Failed")
+
+
 # What the pages show and do, for this unit; in fleet mode a Remote with the same calls, through the unit's API.
 LOCAL = types.SimpleNamespace(status=status, schema=schema, save=save, action=action, screen=screen, logs=logs,
                               networks=networks, update=update, override=override,
-                              overlay=overlay)
+                              overlay=overlay, rollback=rollback, updates=updates, check=check_main,
+                              update_main=update_main)
 
 
 # Fleet mode: units reached through their API
@@ -817,6 +863,19 @@ class Remote:
 
     def update(self, url, sha256):
         return self.done(*self.json("POST", "/api/update", {"url": url, "sha256": sha256}, timeout=360))
+
+    def rollback(self):
+        return self.done(*self.json("POST", "/api/rollback", {}, timeout=90))
+
+    def check(self):
+        code, r = self.json("GET", "/api/update", timeout=40)
+        return r if code == 200 and isinstance(r, dict) else {"error": text(r.get("error")) or "No answer"}
+
+    def update_main(self, commit):
+        return self.done(*self.json("POST", "/api/update", {"main": commit}, timeout=360))
+
+    def updates(self, what, package=""):
+        return self.done(*self.json("POST", "/api/updates", {"updates": what, "package": package}, timeout=90))
 
     def logs(self, which=LOGS):
         code, r = self.json("GET", "/api/logs")
@@ -1624,7 +1683,9 @@ class Handler(BaseHTTPRequestHandler):
                 f'<button name="override" value="off">Force Off</button>{clear}</div></form>')
 
     def logs_page(self, method, form):
-        names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Wi-Fi Networks"}
+        names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Wi-Fi Networks", "tunnel": "Tunnel",
+                 "console": "Console", "update": "Installs and OS Updates",
+                 "recovery": "Recovery (Watch, Nightly Reboot, Boot Files)"}
         body = "".join(f"<h2>{names[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
                        for w, text in self.unit.logs().items())
         self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
@@ -1634,29 +1695,76 @@ class Handler(BaseHTTPRequestHandler):
         session cookie alone is not enough: an error, or None."""
         return self.check(form.get("password", ""), f"session {self.sid}", True)
 
-    def password_field(self):
-        return ('<div class="field"><label for="password">Your Password</label><input type="password" id="password" '
-                'name="password" autocomplete="current-password" required><p class="hint">The one you log in with, '
-                'again: this reaches root on the unit.</p></div>')
+    @staticmethod
+    def password_field(i="password"):
+        return (f'<div class="field"><label for="{i}">Your Password</label><input type="password" id="{i}" '
+                f'name="password" autocomplete="current-password" required><p class="hint">The one you log in with, '
+                f'again: this reaches root on the unit.</p></div>')
 
     def update_page(self, method, form):
-        if method == "POST":
-            ok, msg = (False, err) if (err := self.again(form)) else self.unit.update(form.get("url", ""),
-                                                                                       form.get("sha256", ""))
+        found = None
+        if method == "POST" and "check" in form:
+            found = self.unit.check()
+        elif method == "POST" and "updates" in form:
+            ok, msg = self.unit.updates(form["updates"], form.get("package", "").strip())
+            return self.flash_back(self.base + "/update", msg, not ok)
+        elif method == "POST":
+            if err := self.again(form):
+                ok, msg = False, err
+            elif "rollback" in form:
+                ok, msg = self.unit.rollback()
+            elif "main" in form:
+                ok, msg = self.unit.update_main(form["main"])
+            else:
+                ok, msg = self.unit.update(form.get("url", ""), form.get("sha256", ""))
             return self.flash_back(self.base + "/update", msg, not ok)
         flash, bad = self.take_flash()
-        csrf = csrf_input(self.sess)
-        body = (f'<p>Installed: tvlink {e(self.unit.schema().get("version") or "")}. Install a commit of main by its '
-                f'archive URL (or the commit alone) and SHA-256; a wrong checksum installs nothing. It runs as root, '
-                f'and GitHub serves fork commits through the same URL: check the commit is on main. The console '
-                f'restarts once it is installed; the Status page then shows how it went.</p><form method="post" '
-                f'action="{self.base}/update" '
-                f'class="card">{csrf}<div class="field"><label for="url">Archive URL</label><input id="url" '
-                f'name="url" placeholder="https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz" '
-                f'required></div><div class="field"><label for="sha256">SHA-256</label><input id="sha256" '
-                f'name="sha256" autocomplete="off" pattern="[0-9a-fA-F]{{64}}" required><p class="hint">On your '
-                f'computer: <code>curl -sL URL | shasum -a 256</code></p></div>{self.password_field()}'
-                f'<button>Install</button></form>')
+        csrf, here = csrf_input(self.sess), self.base + "/update"
+        s = self.unit.status(brief=True)
+        kept, paused = s.get("rollback") or "", s.get("updates") == "paused"
+        body = (f'<p>Installed: tvlink {e(self.unit.schema().get("version") or "")}. An update runs as root; the '
+                f'console restarts once it is installed, and the Status page then shows how it went. If it fails, '
+                f'the version it replaced goes back by itself.</p>')
+        if not found:
+            latest = (f'<p>Asks GitHub where main is, and whether this unit has it.</p><form method="post" '
+                      f'action="{here}">{csrf}<button name="check" value="1">Check for Updates</button></form>')
+        elif found.get("error"):
+            latest = (f'<p class="error">{e(found["error"])}</p><form method="post" action="{here}">{csrf}'
+                      f'<button name="check" value="1">Check Again</button></form>')
+        elif found.get("current"):
+            latest = f'<p>Up to date: main is at {e(found["main"][:7])}.</p>'
+        else:
+            what = f'{e(found["main"][:7])}, {e(found["date"])}: {e(found["subject"])}'
+            latest = (f'<p>main is at {what}. This unit has {e(found["installed"] or "a copied folder")}.</p>'
+                      + self.confirm(f'Update to {e(found["main"][:7])}',
+                                     f'Install main ({what}) on this unit? It is trusted as the one-line installer '
+                                     f'is: as GitHub serves it over HTTPS.', here, "main", found["main"], "Update",
+                                     "", self.password_field("pw-main")))
+        body += f'<h2>Latest</h2><div class="card">{latest}</div><h2>Roll Back</h2><div class="card">' + (
+            f'<p>Puts back tvlink {e(kept)}, the release installed before this one, kept on the unit: no download. '
+            f'Rolling back again returns to this one.</p>'
+            + self.confirm(f"Roll Back to {e(kept)}", f"Put back tvlink {e(kept)}?", here, "rollback", "1",
+                           "Roll Back", extra=self.password_field("pw-rollback")) if kept else
+            '<p>No earlier release is kept on the unit yet: there is one from the next install on.</p>') + '</div>'
+        body += (f'<h2>OS Updates</h2><form method="post" action="{here}" class="card">{csrf}<p>Now: '
+                 f'{"Paused" if paused else "On"}. The unit installs Raspberry Pi OS and Debian updates at 02:30 '
+                 f'(on its update day, if it has one). Pause them while a bad one is about, eg on the canaries, and '
+                 f'hold a package at its version until a fixed one is out.</p><div class="row">'
+                 f'<button name="updates" value="{"resume" if paused else "pause"}">'
+                 f'{"Resume" if paused else "Pause"} Updates</button></div><div class="field"><label for="package">'
+                 f'Package</label><input id="package" name="package" placeholder="chromium" '
+                 f'pattern="[a-z0-9][a-z0-9+.\\-]+"><p class="hint">The Status page lists the packages held.</p>'
+                 f'</div><div class="row"><button name="updates" value="hold">Hold</button>'
+                 f'<button class="quiet" name="updates" value="unhold">Release</button></div></form>')
+        body += (f'<h2>Install a Commit</h2><p>A commit of main by its archive URL (or the commit alone) and '
+                 f'SHA-256, so every unit gets the same bytes; a wrong checksum installs nothing. GitHub serves fork '
+                 f'commits through the same URL: check the commit is on main.</p><form method="post" action="{here}" '
+                 f'class="card">{csrf}<div class="field"><label for="url">Archive URL</label><input id="url" '
+                 f'name="url" placeholder="https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz" '
+                 f'required></div><div class="field"><label for="sha256">SHA-256</label><input id="sha256" '
+                 f'name="sha256" autocomplete="off" pattern="[0-9a-fA-F]{{64}}" required><p class="hint">On your '
+                 f'computer: <code>curl -sL URL | shasum -a 256</code></p></div>{self.password_field()}'
+                 f'<button>Install</button></form>')
         self.reply(200, self.page("Update", body, "/update", flash, bad))
 
     def tokens_page(self, method, form):
@@ -1790,7 +1898,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 return self.json(400, {"error": "Body is a JSON object"})
         route = (method, path)
-        if who == "session" and route in (("POST", "/api/update"), ("POST", "/api/tokens")) and (
+        if who == "session" and route in (("POST", "/api/update"), ("POST", "/api/rollback"),
+                                          ("POST", "/api/tokens")) and (
                 err := self.again({"password": str(data.get("password", ""))})):  # a cookie alone is not enough
             return self.json(403, {"error": err})
         if route == ("GET", "/api/status"):
@@ -1825,9 +1934,18 @@ class Handler(BaseHTTPRequestHandler):
         if route == ("POST", "/api/overlay"):
             ok, msg = overlay(data.get("overlay"))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
+        if route == ("GET", "/api/update"):
+            return self.json(200, check_main())
         if route == ("POST", "/api/update"):
-            ok, msg = update(str(data.get("url", "")), str(data.get("sha256", "")))
+            ok, msg = (update_main(str(data["main"])) if "main" in data else
+                       update(str(data.get("url", "")), str(data.get("sha256", ""))))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
+        if route == ("POST", "/api/rollback"):
+            ok, msg = rollback()
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg})
+        if route == ("POST", "/api/updates"):
+            ok, msg = updates(str(data.get("updates", "")), str(data.get("package", "")))
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("GET", "/api/tokens"):
             return self.json(200, {"tokens": self.tokens.list()})
         if route == ("POST", "/api/tokens"):
@@ -2398,8 +2516,15 @@ def test_api():
         overlay("on")
         overlay("off")
         update(gh, "ab" * 32)
+        rollback()
+        update_main("ab" * 20)
+        assert update_main("main") == (False, "main is the commit a check found: 40 hex digits")
+        for args in (("pause",), ("resume",), ("hold", "chromium"), ("unhold", "chromium")):
+            updates(*args)
+        assert updates("hold", "-x") == updates("stop") == (
+            False, "updates is pause or resume, or hold or unhold with a package name")
         made = calls()
-        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1, made
+        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1 + 1 + 1 + 4, made
         sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink-console.sudoers")
         if os.path.exists(sudoers):  # beside us in the repo, not once installed
             alias = re.search(r"^Cmnd_Alias TVLINK_CONSOLE = (.*)$", read_file(sudoers).replace("\\\n", " "), re.M)
