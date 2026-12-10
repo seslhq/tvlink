@@ -501,9 +501,13 @@ def duration(secs):
     return f"{d} d {h} h" if d else f"{h} h {m} min" if h else f"{m} min"
 
 
+def setting(sch, key):
+    """A key's value from a schema, as tvlink resolved it, or None."""
+    return next((k.get("value") for k in sch.get("keys", []) if k.get("key") == key), None)
+
+
 def power_method(sch):
-    """POWER_METHOD from a schema, as tvlink resolved it."""
-    return next((k.get("value") for k in sch.get("keys", []) if k.get("key") == "POWER_METHOD"), None) or "cec"
+    return setting(sch, "POWER_METHOD") or "cec"
 
 
 def has_hours(sch):
@@ -1572,8 +1576,8 @@ class Handler(BaseHTTPRequestHandler):
                 intro += (f'<section><p>The setup hotspot is on: network <strong>{e(hs.get("ssid", ""))}</strong>, '
                           f'password <strong class="secret">{e(hs.get("password", ""))}</strong>, console '
                           f'{e(hs.get("url", ""))}. Saving a network stops it while the unit tries to join; if it '
-                          f"can't, the hotspot comes back within {e(self.hotspot_min(sch))} minutes with a new "
-                          f"password on the TV.</p></section>")
+                          f"can't, the hotspot comes back within {e(setting(sch, 'HOTSPOT_MIN') or '5')} minutes with "
+                          f"a new password on the TV.</p></section>")
         else:
             intro = "<p>Saved to tvlink.conf on the SD card; the parts that use a setting restart by themselves.</p>"
         if sch.get("error"):
@@ -1581,10 +1585,6 @@ class Handler(BaseHTTPRequestHandler):
         form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra)
         self.reply(400 if bad and method == "POST" else 200,
                    self.page(title, intro + form_html + body, path, flash, bad))
-
-    @staticmethod
-    def hotspot_min(sch):
-        return next((k.get("value") for k in sch.get("keys", []) if k.get("key") == "HOTSPOT_MIN"), "") or "5"
 
     def wifi_page(self, method, form):
         self.settings_page(method, form, wifi=True)
