@@ -260,20 +260,6 @@ def test_main():
 def test():
     import tempfile
     global STATE
-    with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
-        cli = os.path.join(tmp, "tvlink")
-        with open(cli, "w") as f:
-            f.write('#!/bin/sh\n[ "$1" = show ] && cat "$0.out"\n')
-        os.chmod(cli, 0o755)
-        with open(f"{cli}.out", "w", encoding="utf-8", newline="") as f:
-            f.write("A=1\nB=x\x1cC=2\u2028D=3\x85\rG=4\nE=\nF=a=b\n")
-        assert read_conf(cli) == {"A": "1", "B": "x\x1cC=2\u2028D=3\x85\rG=4", "F": "a=b"}  # one key a line
-        os.remove(f"{cli}.out")
-        try:
-            read_conf(cli)
-            raise AssertionError("tvlink show failed, yet read_conf answered")
-        except OSError:
-            pass
     assert decide(False, False, 299, 0, False, 300) is None and decide(False, False, 300, 0, False, 300) == "start"
     assert decide(True, True, 0, 5, True, 300) == "stop" and decide(False, True, 0, 0, False, 300) is None
     assert decide(True, False, 900, RETRY, False, 300) == "retry" and decide(True, False, 900, RETRY - 1, False, 300) \

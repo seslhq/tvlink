@@ -37,3 +37,9 @@ jobs:
       - run: python3 tvlink-console test
       - run: python3 tvlink-content test
       - run: python3 tvlink-hotspot test
+      - name: read_conf the same in every program (tvlink-power's self-test covers it)
+        shell: bash
+        run: |
+          for f in tvlink-agent tvlink-content tvlink-hotspot; do
+            diff <(sed -n '/^def read_conf/,/^$/p' tvlink-power) <(sed -n '/^def read_conf/,/^$/p' "$f") || exit 1
+          done
