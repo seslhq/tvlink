@@ -4,30 +4,7 @@
 """TV power: always on, on-hours, plus motion wake, manual, or manual plus motion wake, by any POWER_METHOD.
 Usage: tvlink-power [test] | tvlink-power override [on|off [DURATION|until HH:MM]|clear] (as tvlink override)
 
-POWER_MODE in tvlink.conf:
-  always    on 24/7
-  schedule  on from TV_ON to TV_OFF; standby at TV_OFF
-  motion    as schedule, and outside those hours a sensor on MOTION_PIN wakes it; standby after IDLE_MIN without motion
-  manual    people use the TV remote; the Pi only wakes the TV after a power cut (a boot that was not planned: the
-            nightly reboot, tvlink reboot and the console's Reboot are; sudo reboot is not)
-  manual+motion  as manual, and the sensor wakes the TV when someone arrives after IDLE_MIN with nobody seen; the
-            Pi never sends standby, so a TV switched off while people are still in the room stays off (with a PIR,
-            people sitting still for IDLE_MIN count as gone: use an mmWave sensor where people sit)
-On-time starts with `tvlink on` (wakes a TV that is not on, claims its input). Every 5 min after that the TV is woken
-again if it reports standby, or if it answered before and then misses two checks 30 s apart (some TVs drop hotplug in
-standby): `tvlink wake`, which leaves the input alone, as the TV may be on and just silent. So in on-time any standby
-is undone, even one from the remote. A TV that never answers is only woken when on-time starts. Standby is sent when
-on-time ends and at any start in off-hours; after a power cut it is re-sent for 10 min while the TV may still be
-coming on. An on or off that fails (an error, or no CEC answer) is sent again after 30 s, 2, 5 and 15 min, then
-hourly. Until the clock can be trusted (NTP synced, or the RTC holds a sane date) the TV stays on.
-
-POWER_METHOD: how `tvlink on|off` reaches the TV. cec answers status queries. ir never does (status unknown), so it is
-handled as a TV that never answers: codes at the boundaries and after a power cut, never a re-wake loop. signal
-reports what was last sent (on or off; off counts as standby). none: this exits.
-
-An override (tvlink override) forces the TV on or off over any mode until an instant it stores, so a restart, a
-reboot or a clock change keeps it; it is set and honoured only once the clock can be trusted. While it lasts the TV is
-handled as in on-time (on) or off-hours (off); when it ends the mode takes over again, and manual modes send nothing.
+Modes, re-wakes, retries, power cuts and overrides: docs/configuration.md#power-modes and #power-methods.
 """
 import fcntl
 import glob

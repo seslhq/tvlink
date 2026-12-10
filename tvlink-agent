@@ -3,31 +3,9 @@
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 """Keeps the screen honest. Usage: tvlink-agent CHROMIUM [ARGS...] | tvlink-agent test
 
-Started by `tvlink browser` inside cage, as the kiosk user. It runs Chromium with the DevTools protocol on a pipe
-(no network port), then:
-- marks the board with a small corner badge (OVERLAY_CORNER): live with the network type and the time the board last
-  answered; Offline, Cached (the server failed, the page shows old content), Board not found or Clock not set when not
-  live. The state comes from the status loop in tvlink (/run/tvlink/status.js), so there is one prober. The badge
-  goes to /run/tvlink/badge.json too ({} while the splash shows), for the console's status and the fleet.
-- recovers a crashed or frozen tab (or the splash's local page, which runs in a renderer of its own), a Chromium error
-  page or a 5xx page by going back to the splash, which hands over again once the board answers; at most once a
-  minute. After 3 recoveries in 10 min Chromium restarts (cage and the agent stay). From the 5th in a row the splash
-  waits before it hands over again: 1 min, then twice as long each time, up to 30 min, until the page has stayed up
-  for 10 min or BOARD_URL changes. A new link or a reload request ends a wait at once.
-After start and every 30 s it runs `tvlink mode`, which sets the HDMI mode again if the TV came back at its own
-(hotplug in standby), and turns the outputs off or on as root last asked (POWER_METHOD=signal). It also takes
-requests from the tvlink CLI in /run/tvlink/request-*, a file each, oldest first: identify (name and IP big on screen
-for up to 60 s, or until the page reloads; also the console's claim code while it has one), screenshot (JPEG to
-/run/tvlink/screen.jpg), reload, and display on|off (run `tvlink mode` now). While the signal is off it skips the
-health check: a dark screen is not a fault. It sends no CEC and needs no root. Also:
-- a new BOARD_URL (status.js says it answers, and the page shown came from another) loads in a background tab and swaps
-  in once it has loaded, so the screen goes from page to page with no splash; if it fails, the old page stays;
-- LAST_GOOD=1: a screenshot of the live page, badge hidden, every 10 min to /run/tvlink/last.jpg, which root keeps
-  hourly (tvlink lastgood) for the splash at a start with no network;
-- a local index.html comes to the splash's frame from its own server on 127.0.0.1 (a free port, given to the splash
-  as ?content=), never from file://: a page there could read any file the kiosk can, status.js included;
-- BROWSER_RESTART=HH:MM: Chromium restarts then (cage and the agent stay), not in the first hour after boot, and
-  while the signal is off only once it is back on.
+Started by `tvlink browser` inside cage, as the kiosk user: runs Chromium over a DevTools pipe, draws the badge,
+recovers crashed, frozen or error pages, swaps in a new BOARD_URL and takes tvlink's requests. No CEC, no root.
+How and why: docs/design.md (Parts, and Decisions: recovery, badge order, last good screen, browser restart).
 """
 import base64
 import fcntl
