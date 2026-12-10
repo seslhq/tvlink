@@ -166,7 +166,8 @@ check_conf() {
   # A bad hand edit falls back to the default instead of breaking the screen; tvlink set refuses these values too.
   local k d
   for k in $KEYS UPDATE_DAY CEC; do # a control character but tab (eg \r) mid value: other readers may split there
-    d=${!k} && [[ $k != TUNNEL_TOKEN && ${d//$'\t'/} == *[[:cntrl:]]* ]] || continue
+    d=${!k}
+    [[ $k != TUNNEL_TOKEN && ${d//$'\t'/} == *[[:cntrl:]]* ]] || continue
     echo "$k ignored: a control character" >&2
     if [ "$k" = POWER_METHOD ]; then POWER_METHOD=''; else d=DEF_$k && printf -v "$k" %s "${!d}"; fi # as read_conf
   done
