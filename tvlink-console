@@ -142,8 +142,8 @@ def write_file(path, text, mode=0o600, gid=-1):
         os.close(fd)
 
 
-class Tokens:
-    """API tokens by name, stored as SHA-256 only. The token itself is shown once, when made."""
+class Store:
+    """A JSON file of entries by name, with a lock for changes."""
 
     def __init__(self, path):
         self.path, self.lock = path, threading.Lock()
@@ -153,6 +153,10 @@ class Tokens:
             return json.loads(read_file(self.path) or "{}")
         except ValueError:
             return {}
+
+
+class Tokens(Store):
+    """API tokens by name, stored as SHA-256 only. The token itself is shown once, when made."""
 
     def list(self):
         return [{"name": n, "created": t.get("created", "")} for n, t in sorted(self.load().items())]
@@ -711,17 +715,8 @@ def unit_from_form(form):
     return u
 
 
-class Units:
+class Units(Store):
     """The fleet's units by name, with the tokens to reach them: one JSON file, readable by the fleet user only."""
-
-    def __init__(self, path):
-        self.path, self.lock = path, threading.Lock()
-
-    def load(self):
-        try:
-            return json.loads(read_file(self.path) or "{}")
-        except ValueError:
-            return {}
 
     def add(self, unit):
         with self.lock:
