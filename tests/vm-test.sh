@@ -433,6 +433,7 @@ token=$(field token)
 bearer() { curl -s -o "$c/body" -w '%{http_code}' -H "Authorization: Bearer $token" "$@"; }
 check "API token stored hashed only" quiet test -n "$token" -a \
   "$(grep -c "$token" /var/lib/tvlink-console/tokens.json)" = 0
+tvlink screenshot >/dev/null # the last one, for the API below: a kiosk restart above clears /run/tvlink
 since=$(date '+%F %T')
 check "API token: reload" test "$(bearer -d '{"action": "reload"}' http://127.0.0.1/api/action)" = 200
 check "... the page reloads" within 10 logged 'Request: reload'
