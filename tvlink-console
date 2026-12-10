@@ -855,7 +855,7 @@ def poll(units, wait=4.0):
     out = {}
     for name, job in jobs.items():
         if not job.done():
-            out[name] = None, "No answer yet"
+            out[name] = None, "No Answer Yet"
         elif job.exception():
             out[name] = None, str(job.exception())
         else:
@@ -1017,19 +1017,18 @@ label { display: block; font-weight: 600; margin-bottom: .25rem; }
 .field { margin-bottom: 1rem; }
 input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--muted);
   border-radius: .4rem; padding: .5rem .6rem; }
-input:focus, select:focus, button:focus-visible, summary:focus-visible { outline: 2px solid var(--paper);
+input:focus, select:focus, button:focus-visible { outline: 2px solid var(--paper);
   outline-offset: 1px; }
 .check { display: inline-flex; align-items: center; gap: .4rem; font-weight: 400; color: var(--muted);
   margin-top: .35rem; } .check input { width: auto; }
 [aria-invalid] { border-color: var(--bad); } .error { color: var(--bad); font-size: .85rem; margin: .25rem 0 0; }
-button, summary.button { font: inherit; font-weight: 600; color: var(--ink); background: var(--paper); border: 0;
+button, .button { font: inherit; font-weight: 600; color: var(--ink); background: var(--paper); border: 0;
   border-radius: .4rem; padding: .5rem 1rem; cursor: pointer; display: inline-block; }
-button.quiet, summary.quiet { color: var(--paper); background: transparent; border: 1px solid var(--line); }
-button.danger, summary.danger { background: var(--bad); color: var(--ink); }
-summary { list-style: none; } summary::-webkit-details-marker { display: none; }
-summary .open, details[open] summary .closed { display: none; } details[open] summary .open { display: inline; }
-details[open] summary { color: var(--paper); background: transparent; border: 1px solid var(--line); }
-details form { margin-top: .5rem; }
+button.quiet { color: var(--paper); background: transparent; border: 1px solid var(--line); }
+button.danger { background: var(--bad); color: var(--ink); }
+.dialog { color: var(--paper); background: var(--panel); border: 1px solid var(--line); border-radius: .6rem;
+  padding: 1.25rem; max-width: min(30rem, 90vw); } .dialog::backdrop { background: rgb(0 0 0 / .6); }
+.dialog p { margin-top: 0; }
 .actions { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
 .actions .card { display: flex; flex-direction: column; align-items: flex-start; }
 .actions .card p { margin: .25rem 0 .75rem; font-size: .9rem; flex: 1; }
@@ -1482,12 +1481,12 @@ class Handler(BaseHTTPRequestHandler):
         if s.get("badge"):  # a page on screen: as its badge says (eg Board not found, Clock not set)
             level, label = badge(s)
         shot = (f'<img src="{self.base}/screenshot.jpg?{s["screenshot"]}" alt="What the TV shows">' if s["screenshot"]
-                else '<div class="noshot">No screenshot yet</div>')
+                else '<div class="noshot">No Screenshot Yet</div>')
         taken = time.strftime("Taken %H:%M:%S", time.localtime(s["screenshot"])) if s["screenshot"] else ""
         tv = f'{s["tv"].capitalize()} ({METHODS.get(s.get("method"), METHODS["cec"])[0]})'  # eg Unknown (Infrared)
         rows = [("Screen", f'<span class="pill {level}">{e(label)}</span>'), ("Board", e(s["host"] or "None")),
                 ("TV", e(tv)), ("Override", e(cap(s.get("override", "")))),
-                ("Tunnel", e(s.get("tunnel", "").capitalize())), ("Read-Only Root", e(cap(s.get("overlay", "")))),
+                ("Tunnel", e(s.get("tunnel", "").title())), ("Read-Only Root", e(cap(s.get("overlay", "")))),
                 ("Setup Hotspot", e(f'On: {s["hotspot"]["ssid"]}' if isinstance(s.get("hotspot"), dict) else "Off")),
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
                 ("Name", e(s["name"])), ("IP", e(s["ip"] or "None")),
@@ -1523,7 +1522,7 @@ class Handler(BaseHTTPRequestHandler):
             nets = self.unit.networks()
             extra = '<datalist id="ssids">' + "".join(f'<option value="{e(n["ssid"])}">' for n in nets) + "</datalist>"
             rows = "".join(f'<tr><td>{e(n["ssid"])}</td><td>{e(str(n["signal"]))}%</td><td>{e(n["security"])}</td></tr>'
-                           for n in nets) or '<tr><td colspan="3">None seen</td></tr>'
+                           for n in nets) or '<tr><td colspan="3">None Seen</td></tr>'
             body = (f'<h2>Visible Networks</h2><section><table><thead><tr><th>Network</th><th>Signal</th>'
                     f'<th>Security</th></tr></thead><tbody>{rows}</tbody></table></section>')
             intro = ("<p>Up to two networks, besides the one set in Imager. Changes apply at once; a unit on Wi-Fi "
@@ -1575,18 +1574,26 @@ class Handler(BaseHTTPRequestHandler):
         body = '<div class="actions">' + "".join(
             f'<form method="post" action="{self.base}/actions" class="card">{csrf}<strong>{label}</strong><p>{hint}</p>'
             f'<button name="action" value="{a}">{label}</button></form>' for a, label, hint in cards)
-        body += (f'<div class="card"><strong>Reboot</strong><p>The TV shows the splash for about a minute.</p>'
-                 f'<details><summary class="button danger"><span class="closed">Reboot</span><span class="open">Cancel'
-                 f'</span></summary><form method="post" action="{self.base}/actions" class="row">{csrf}'
-                 f'<span>Reboot now?</span>'
-                 f'<button class="danger" name="action" value="reboot">Reboot Now</button></form></details></div>'
-                 f'</div>')
+        body += ('<div class="card"><strong>Reboot</strong><p>The TV shows the splash for about a minute.</p>'
+                 + self.confirm("Reboot", "Reboot now? The TV shows the splash for about a minute.",
+                                f"{self.base}/actions", "action", "reboot", "Reboot Now") + '</div></div>')
         s = self.unit.status(brief=True)
         body += self.override_form(sch, s.get("override", "unknown")) + self.overlay_form(s.get("overlay", "unknown"))
         self.reply(200, self.page("Actions", body, "/actions", flash, bad))
 
+    def confirm(self, label, question, action, name, value, button=None, cls="danger", extra=""):
+        """A button that asks first, in a dialog over the page (a popover: no script): its confirm button posts
+        name=value to action, with the CSRF token and any extra fields (eg the password again)."""
+        self.dialogs = getattr(self, "dialogs", 0) + 1
+        i = f"confirm{self.dialogs}"
+        return (f'<button type="button" class="{cls}" popovertarget="{i}">{label}</button><div id="{i}" popover '
+                f'class="dialog"><form method="post" action="{action}">{csrf_input(self.sess)}<p>{question}</p>'
+                f'{extra}<div class="row"><button type="button" class="quiet" popovertarget="{i}" '
+                f'popovertargetaction="hide">Cancel</button><button class="danger" name="{name}" value="{e(value)}">'
+                f'{button or label}</button></div></form></div>')
+
     def overlay_form(self, ro):
-        """The Read-Only Root section: on or off now and from the next boot, and the switch, confirmed on the page."""
+        """The Read-Only Root section: on or off now and from the next boot, and the switch, confirmed first."""
         nxt = overlay_next(ro)
         if not nxt or "raspi-config" in ro:
             return ""
@@ -1595,13 +1602,10 @@ class Handler(BaseHTTPRequestHandler):
                 "The root partition is then kept as it is at each boot, so a power cut can't damage it. Set the "
                 "unit up first: changes outside tvlink.conf (overrides, learned IR codes, a new password or API "
                 "tokens) then last only until the next reboot, content sync pauses, and updates wait until it is off.")
-        csrf = csrf_input(self.sess)
         return (f'<h2>Read-Only Root</h2><div class="card"><p>Now: {e(cap(ro))}. {what} Either way it takes a reboot.'
-                f'</p><details><summary class="button{" danger" if to == "on" else ""}"><span class="closed">Turn '
-                f'{to.capitalize()}</span><span class="open">Cancel</span></summary><form method="post" '
-                f'action="{self.base}/actions" class="row">{csrf}<span>Turn the read-only root {to} from the next '
-                f'boot?</span><button class="danger" name="overlay" value="{to}">Turn {to.capitalize()}</button></form>'
-                f'</details></div>')
+                f'</p>' + self.confirm(f"Turn {to.capitalize()}", f"Turn the read-only root {to} from the next boot?",
+                                       f"{self.base}/actions", "overlay", to, cls="danger" if to == "on" else "")
+                + '</div>')
 
     def override_form(self, sch, held):
         """The Override section: what is in force, and on or off for a while (a length, or until a time)."""
@@ -1621,7 +1625,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def logs_page(self, method, form):
         names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Wi-Fi Networks"}
-        body = "".join(f"<h2>{names[w]}</h2><pre>{e(text) or 'Nothing yet'}</pre>"
+        body = "".join(f"<h2>{names[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
                        for w, text in self.unit.logs().items())
         self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
 
@@ -1662,13 +1666,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.flash_back("/tokens", "No such token", True)
             return self.flash_back("/tokens", f"Revoked {name}" + (f". {RO_NOTE}" if overlay_on() else ""), False)
         flash, bad = self.take_flash()
-        csrf = csrf_input(self.sess)
         rows = "".join(
-            f'<tr><td>{e(t["name"])}</td><td>{e(t["created"])}</td><td><details><summary class="button quiet">'
-            f'<span class="closed">Revoke</span><span class="open">Cancel</span></summary>'
-            f'<form method="post" action="/tokens" class="row">{csrf}<button class="danger" '
-            f'name="revoke" value="{e(t["name"])}">Revoke {e(t["name"])}</button></form></details></td></tr>'
-            for t in self.tokens.list()) or '<tr><td colspan="3">None yet</td></tr>'
+            f'<tr><td>{e(t["name"])}</td><td>{e(t["created"])}</td><td>'
+            + self.confirm("Revoke", f"Revoke {e(t['name'])}? Whatever uses it can no longer reach the unit.",
+                           "/tokens", "revoke", t["name"], cls="quiet") + '</td></tr>'
+            for t in self.tokens.list()) or '<tr><td colspan="3">None Yet</td></tr>'
         body = ('<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
                 'can do anything the console can.</p>'
                 + (f'<p class="hint">Tokens made or revoked now: {e(RO_NOTE)}</p>' if overlay_on() else "") +
@@ -1728,14 +1730,12 @@ class Handler(BaseHTTPRequestHandler):
             ok = self.units.remove(name)
             return self.flash_back("/units", f"Removed {name}" if ok else "No such unit", not ok)
         flash, bad = self.take_flash()
-        csrf = csrf_input(self.sess)
         rows = "".join(
             f'<tr><td><a href="/u/{e(n)}/">{e(n)}</a></td><td>{e(u["url"])}</td>'
-            f'<td>{"Yes" if u.get("access_id") else "No"}</td><td><details><summary class="button quiet">'
-            f'<span class="closed">Remove</span><span class="open">Cancel</span></summary>'
-            f'<form method="post" action="/units" class="row">{csrf}<button class="danger" name="remove" '
-            f'value="{e(n)}">Remove {e(n)}</button></form></details></td></tr>'
-            for n, u in sorted(self.units.load().items())) or '<tr><td colspan="4">None yet</td></tr>'
+            f'<td>{"Yes" if u.get("access_id") else "No"}</td><td>'
+            + self.confirm("Remove", f"Remove {e(n)} from the fleet? The unit itself is not changed.", "/units",
+                           "remove", n, cls="quiet") + '</td></tr>'
+            for n, u in sorted(self.units.load().items())) or '<tr><td colspan="4">None Yet</td></tr>'
         body = (f'<p>The units this fleet console reaches, each through its own console\'s API.</p>'
                 f'<p><a class="button" href="/units/new">New Unit</a></p><section><table><thead><tr><th>Name</th>'
                 f'<th>URL</th><th>Access</th><th></th></tr></thead><tbody>{rows}</tbody></table></section>')
@@ -2568,7 +2568,7 @@ def test_fleet():
     t0 = time.monotonic()
     got = poll({"fast": at("fast"), "slow": at("slow"), "dead": dead}, wait=0.4)
     assert time.monotonic() - t0 < 0.9, time.monotonic() - t0
-    assert got["fast"][0]["tv"] == "on" and got["slow"] == (None, "No answer yet")
+    assert got["fast"][0]["tv"] == "on" and got["slow"] == (None, "No Answer Yet")
     assert got["dead"][0] is None and "No answer from dead" in got["dead"][1]
     BUSY["slow"].result(5)
     assert SEEN["slow"]["status"]["name"] == "slow" and poll({"slow": at("slow")}, wait=2)["slow"][0]
