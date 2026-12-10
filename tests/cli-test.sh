@@ -397,7 +397,7 @@ printf '7200 0\n' >"$t/uptime"
 gate() { TL_ACTIVE=${1:-} TVLINK_UPTIME=$t/uptime "$PWD/tvlink" check >/dev/null 2>&1; } # [is-active says]
 check "nightly reboot: due" gate
 check "... not while tvlink-update runs" no gate activating
-mv "$TVLINK_LOCK" "$t/lock.was" && gate
+mv "$TVLINK_LOCK" "$t/lock.was" && gate ''
 check "... checking makes no lock (it would be readable by all)" test ! -e "$TVLINK_LOCK"
 mv "$t/lock.was" "$TVLINK_LOCK"
 rm -f "$t/run.args"

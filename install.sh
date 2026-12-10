@@ -258,7 +258,9 @@ console_pid() { systemctl show -p MainPID --value tvlink-console.service; }
 sleep 3
 pid=$(console_pid)
 sleep 5
-[ "${pid:-0}" != 0 ] && [ "$(console_pid)" = "$pid" ] ||
-  { echo "tvlink-console does not stay up: journalctl -u tvlink-console" >&2; exit 1; }
+if [ "${pid:-0}" = 0 ] || [ "$(console_pid)" != "$pid" ]; then
+  echo "tvlink-console does not stay up: journalctl -u tvlink-console" >&2
+  exit 1
+fi
 
 echo "Installed tvlink $(version). First install: set BOARD_URL if needed, then reboot."
