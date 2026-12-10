@@ -398,6 +398,7 @@ check "... the code's file: the kiosk's group only" test "$(stat -c '%U %G %a' /
   "tvlink-console kiosk 640"
 check "... status.js too, in a folder others can't open" test "$(stat -c '%U %G %a' /run/tvlink/status.js \
   /run/tvlink | paste -sd' ' -)" = "kiosk kiosk 640 kiosk kiosk 750"
+check "... and the link, for the splash footer" grep -q '"link":"Wired"' /run/tvlink/status.js
 check "claim mode: pages lead to the claim page" test "$(web /settings)" = 303
 web /claim >/dev/null
 check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password=vm-test-password \
