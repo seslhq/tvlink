@@ -68,7 +68,8 @@ MAX_CONNS, MAX_PER_CLIENT, READ_SECS = 64, 16, 30  # connections at once, from o
 TUNNEL_USER = "tvlink-tunnel"  # cloudflared's (tvlink-tunnel.service): only its requests name the visitor
 HOSTS = os.environ.get("TVLINK_CONSOLE_HOSTS", "").replace(",", " ").split()  # more names it answers to
 ACTIONS = ("reload", "identify", "screenshot", "on", "off", "reboot")
-LOGS = ("kiosk", "power", "net", "tunnel", "console", "update", "recovery")
+LOGS = {"kiosk": "Kiosk", "power": "TV Power", "net": "Network", "tunnel": "Tunnel", "console": "Console",
+        "update": "Installs and OS Updates", "recovery": "Recovery (Watch, Nightly Reboot, Boot Files)"}
 # POWER_METHOD: its name, and what TV On and TV Off do with it
 METHODS = {"cec": ("HDMI-CEC", "Wakes the TV over HDMI-CEC and switches it to the Pi.", "Puts the TV in standby."),
            "ir": ("Infrared", "Sends the TV's power on code by infrared.",
@@ -1664,10 +1665,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<button name="override" value="off">Force Off</button>{clear}</div></form>')
 
     def logs_page(self, method, form):
-        names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Network", "tunnel": "Tunnel",
-                 "console": "Console", "update": "Installs and OS Updates",
-                 "recovery": "Recovery (Watch, Nightly Reboot, Boot Files)"}
-        body = "".join(f"<h2>{names[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
+        body = "".join(f"<h2>{LOGS[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
                        for w, text in self.unit.logs().items())
         self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
 
