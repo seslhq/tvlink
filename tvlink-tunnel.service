@@ -16,6 +16,8 @@ LoadCredential=token:/etc/tvlink/tunnel-token
 ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel --metrics 127.0.0.1:20241 run --token-file %d/token
 Restart=always
 RestartSec=10
+# The way in: the browser goes first when memory runs out
+OOMScoreAdjust=-500
 ProtectHome=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes

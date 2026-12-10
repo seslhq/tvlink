@@ -528,6 +528,15 @@ check "... in tvlink doctor" grep -qx 'Tunnel: not connected' <(tvlink doctor)
 web /api/status >/dev/null
 check "... on the console's Status" test "$(field tunnel)" = "not connected"
 check "... the token is in no log" quiet test "$(journalctl -q --since "$since" | grep -c -F "${fake:0:40}")" = 0
+w=$(mktemp -d)
+pid=$(systemctl show -p MainPID --value tvlink-tunnel)
+out=$(TVLINK_WATCH=$w tvlink watch); check "tvlink watch: a first miss waits" no says restarting
+out=$(TVLINK_WATCH=$w tvlink watch); check "... a second restarts the tunnel" says 'tunnel has not connected'
+check "... a new cloudflared" test "$(systemctl show -p MainPID --value tvlink-tunnel)" != "$pid"
+check "... the console answers: left alone" no says 'console has not answered'
+command rm -rf "$w"
+check "tvlink-watch.timer on" systemctl -q is-active tvlink-watch.timer
+check "Logs: the tunnel's" grep -q 'Register tunnel error' <(tvlink logs tunnel)
 out=$(tvlink set TUNNEL_TOKEN=); check "clearing it says so" says '^TUNNEL_TOKEN=$'
 check "... stops the tunnel" quiet test "$(systemctl is-active tvlink-tunnel)/$(systemctl is-enabled tvlink-tunnel \
   2>/dev/null)" = inactive/disabled
@@ -670,6 +679,16 @@ out=$(tvlink edid clear); check "EDID clear" says 'EDID cleared'
 check "... file gone" test ! -e /lib/firmware/edid/tvlink-HDMI-A-1.bin
 check "... cmdline.txt without it" quiet test "$(grep -c edid_firmware /boot/firmware/cmdline.txt)" = 0
 check "... initramfs without it" quiet test "$(initrd | grep -c tvlink-HDMI)" = 0
+# A conf edited on another computer: tvlink-boot applies it at the next boot
+conf=$(cat /boot/firmware/tvlink.conf)
+printf '\nHDMI_FORCE_HOTPLUG=1\nNTP_SERVER=ntp.example.com\n' >>/boot/firmware/tvlink.conf
+systemctl restart tvlink-boot
+check "tvlink-boot: a hand-edited HDMI_FORCE_HOTPLUG reaches cmdline.txt" test "$(arg vc4.force_hotplug=1)" = 1
+check "... and NTP_SERVER timesyncd" grep -qx 'NTP=ntp.example.com' /etc/systemd/timesyncd.conf.d/tvlink.conf
+printf '%s\n' "$conf" >/boot/firmware/tvlink.conf
+systemctl restart tvlink-boot
+check "... edited back: both gone" test "$(arg vc4.force_hotplug=1)" = 0 -a \
+  ! -e /etc/systemd/timesyncd.conf.d/tvlink.conf
 }
 
 t_content() {
@@ -856,6 +875,25 @@ check "... that commit's tvlink, stamped" grep -qx "VERSION=$version-get+abc1234
 check "... its temp folder gone" no leftover
 out=$(get); check "rerun with main: an update, not a first install" says "^Installed tvlink ${version}[.]$"
 check "... main's tvlink" grep -qx "VERSION=$version" <(tvlink show)
+check "... the commit's kept for a rollback" test "$(tvlink rollback show)" = "$version-get+abc1234"
+check "... in tvlink doctor" grep -qx "Rollback to: $version-get+abc1234" <(tvlink doctor)
+done_update() { [ "$(systemctl is-active tvlink-update)" != active ]; }
+out=$(tvlink rollback); check "rollback: starts" says "Putting back tvlink $version-get+abc1234"
+check "... done" within 180 done_update
+check "... the commit's tvlink back, stamped" grep -qx "VERSION=$version-get+abc1234" <(tvlink show)
+check "... and it went well" grep -q 'installed' <(head -1 /var/lib/tvlink/last-install)
+check "... main's kept now" test "$(tvlink rollback show)" = "$version"
+out=$(tvlink rollback); check "... again: main back" within 180 done_update
+check "... main's tvlink" grep -qx "VERSION=$version" <(tvlink show)
+out=$(tvlink updates pause); check "updates pause" test "$(tvlink updates)" = paused
+check "... apt's units skip upgrades while paused" grep -q updates-paused \
+  /etc/systemd/system/apt-daily-upgrade.service.d/tvlink.conf
+check "... in tvlink doctor" grep -q '^Updates paused since' <(tvlink doctor)
+out=$(tvlink updates resume); check "... resume" test "$(tvlink updates)" = on
+out=$(tvlink hold v4l-utils); check "hold a package" grep -qx v4l-utils <(apt-mark showhold)
+out=$(tvlink unhold v4l-utils); check "... release it" no grep -qx v4l-utils <(apt-mark showhold)
+out=$(tvlink hold 'x;y' 2>&1); check "... not a name: refused" says 'Not a package name'
+for p in update recovery console; do check "Logs: $p" hush tvlink logs "$p"; done
 for u in tvlink tvlink-power tvlink-net tvlink-console; do
   check "... $u running" within 10 systemctl -q is-active "$u"
 done

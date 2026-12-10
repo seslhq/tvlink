@@ -41,6 +41,8 @@ PrivateIPC=yes
 RemoveIPC=yes
 Restart=always
 RestartSec=5
+# The way in: the browser goes first when memory runs out
+OOMScoreAdjust=-500
 
 [Install]
 WantedBy=multi-user.target

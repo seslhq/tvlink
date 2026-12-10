@@ -1,11 +1,12 @@
 #!/bin/bash
 # tvlink: show the splash until the board answers, run it full screen, turn the TV on and off.
-# Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|set KEY=value...
+# Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|rollback|set KEY=value...
+#        tvlink updates [pause|resume], tvlink hold|unhold PACKAGE...
 #        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off, tvlink edid capture|clear
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
-#        set --stdin, wake; install.sh boot and tunnel repo)
+#        set --stdin, wake, watch, rollback show; install.sh and tvlink-boot boot, ntp and tunnel repo)
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 # No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
@@ -25,6 +26,9 @@ TUNNEL=${TVLINK_TUNNEL:-/etc/tvlink/tunnel-token} # (the CLI test widens it)
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
 # s a new tunnel token or Wi-Fi network has to reconnect the unit, else the old one goes back (the CLI test shortens it)
 WAIT=${TVLINK_WAIT:-120}
+RELEASE=/var/lib/tvlink/release # the installed release's files (install.sh), and release.prev the one before
+PAUSED=/var/lib/tvlink/updates-paused # tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
+KIOSK_REBOOT=${TVLINK_KIOSK_REBOOT:-/var/lib/tvlink/kiosk-reboot} # when tvlink watch last rebooted for the kiosk
 NTP=${TVLINK_NTP:-/etc/systemd/timesyncd.conf.d/tvlink.conf} # NTP_SERVER, for timesyncd (the CLI test widens it)
 APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin (the CLI test widens it)
 # Cloudflare's source and pin are written beside them under this suffix, as install.sh writes apt's settings: a name
@@ -681,6 +685,7 @@ doctor() {
     grep . || echo none)"
   [ -z "$CONTENT_URL" ] || echo "Synced content: $(content_cmd status)"
   echo "Services: $(systemctl is-active tvlink tvlink-power tvlink-net 2>/dev/null | paste -sd' ' -)," \
+    "kiosk restarts this boot $(systemctl show -p NRestarts --value tvlink 2>/dev/null)," \
     "next reboot $(systemctl show -p NextElapseUSecRealtime --value tvlink-reboot.timer 2>/dev/null)"
   echo "Clock synced: $(timedatectl show -p NTPSynchronized --value 2>/dev/null)," \
     "RTC $(date -d "@$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)" '+%F %T' 2>/dev/null)"
@@ -712,6 +717,7 @@ doctor() {
   echo "Watchdog: $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null), read-only root $(overlay status \
     2>/dev/null)"
   [ ! -s "$LAST_INSTALL" ] || echo "Last install: $(head -n 1 "$LAST_INSTALL")"
+  echo "Rollback to: $(rollback show)"
   updates
   echo "Versions: $(dpkg-query -W -f '${Package} ${Version}, ' cage chromium wlr-randr v4l-utils 2>/dev/null)"
 }
@@ -836,6 +842,7 @@ updates() {
     ! overlay_on || printf ' (the read-only root is on: turn it off for a night of updates)'
   fi
   echo
+  [ ! -e "$PAUSED" ] || echo "Updates paused since $(date -r "$PAUSED" '+%F %H:%M'): resume with tvlink updates resume"
   held=$(apt-mark showhold 2>/dev/null | paste -sd' ' -)
   [ -z "$held" ] || echo "Held back: $held$(! overlay_on || echo ' (one held since the read-only root went on goes at' \
     'the next reboot)')"
@@ -1099,9 +1106,62 @@ logs() {
     kiosk) args=(-t tvlink) ;; # the kiosk's lines come from its login session
     power) args=(-u tvlink-power) ;;
     net) args=(-u tvlink-net -u tvlink-hotspot) ;;
-    *) die "Usage: tvlink logs kiosk|power|net" ;;
+    tunnel) args=(-u tvlink-tunnel) ;;
+    console) args=(-u tvlink-console) ;;
+    update) args=(-u tvlink-update -u apt-daily -u apt-daily-upgrade) ;; # installs, and the nightly OS upgrades
+    recovery) args=(-u tvlink-watch -u tvlink-reboot -u tvlink-boot) ;;
+    *) die "Usage: tvlink logs kiosk|power|net|tunnel|console|update|recovery" ;;
   esac
   journalctl -q --no-pager -n 200 -o short-iso "${args[@]}"
+}
+
+# OS upgrades paused (install.sh's apt drop-ins skip them while $PAUSED is there), eg while a canary shows a bad one,
+# or on: the state, or pause or resume.
+updates_cmd() {
+  case ${1:-} in
+    '') if [ -e "$PAUSED" ]; then echo paused; else echo on; fi ;;
+    pause | resume)
+      [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink updates $1"
+      if [ "$1" = pause ]; then
+        touch "$PAUSED" && echo "OS updates paused: none run until they are resumed"
+      else
+        rm -f "$PAUSED" && echo "OS updates resumed: the next run is at 02:30 on the unit's update day"
+      fi
+      ! overlay_on || echo "The read-only root is on: this lasts until the next reboot" ;;
+    *) die "Usage: tvlink updates [pause|resume]" ;;
+  esac
+}
+
+# Hold packages at the version they have (apt-mark), eg a bad Chromium, or let them update again.
+hold() { # hold|unhold package...
+  local how=$1 p
+  shift
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink $how PACKAGE..."
+  [ $# -gt 0 ] || die "Usage: sudo tvlink $how PACKAGE..."
+  for p; do [[ $p =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || die "Not a package name: $p"; done
+  apt-mark "$how" "$@" 9>&- || exit 1
+  ! overlay_on || echo "The read-only root is on: this lasts until the next reboot"
+}
+
+# Put back the release installed before this one, which install.sh keeps in $RELEASE.prev: its install.sh, run as tvlink
+# update runs one. show: that release's version, or none.
+rollback() {
+  local dir
+  if [ "${1:-}" = show ]; then cat "$RELEASE.prev/version" 2>/dev/null || echo none; return 0; fi
+  [ -z "${1:-}" ] || die "Usage: sudo tvlink rollback [show]"
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink rollback"
+  ! overlay_on || die "The read-only root is on, so a rollback would be gone at the next reboot: turn it off" \
+    "(sudo tvlink overlay off) and reboot first"
+  [ -x "$RELEASE.prev/install.sh" ] ||
+    die "No earlier release kept (one installed before rollbacks were kept): use tvlink update COMMIT SHA256"
+  ! installing || die "An install or settings change is running: try again when it is done"
+  dir=$(mktemp -d /var/tmp/tvlink-update.XXXXXX) || die "Can't make a working folder"
+  cp -a "$RELEASE.prev/." "$dir/" || { rm -rf "$dir"; die "Can't copy the earlier release"; }
+  systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" -E DEBIAN_FRONTEND=noninteractive \
+    -E TVLINK_COMMIT="$(cat "$dir/commit" 2>/dev/null)" "$dir/install.sh" >/dev/null ||
+    { rm -rf "$dir"; die "Can't start the install (another update still running?)"; }
+  echo "Putting back tvlink $(cat "$dir/version" 2>/dev/null): the console restarts when it is done, and tvlink" \
+    "doctor (the Status page) says how it went. To follow it: journalctl -u tvlink-update -f"
 }
 
 # NTP_SERVER for timesyncd: its drop-in written, or removed when blank, and timesyncd restarted when that changes.
@@ -1113,6 +1173,45 @@ ntp() {
   if [ -z "$want" ]; then rm -f "$NTP"; else mkdir -p "${NTP%/*}" && atomic "$NTP" printf '%s\n' "$want"; fi
   systemctl try-restart systemd-timesyncd || echo "Can't restart systemd-timesyncd" >&2
   if [ -n "$NTP_SERVER" ]; then echo "NTP: $NTP_SERVER"; else echo "NTP: Debian's servers"; fi
+}
+
+# tvlink-watch.timer, every 5 min. A console or tunnel that runs but no longer answers is restarted after two misses in
+# a row (Restart= acts only when a process exits). A kiosk that keeps failing (10 restarts in 5 min, twice in a row, eg
+# a GPU fault) reboots the unit, once a day at most.
+watch() {
+  local d=${TVLINK_WATCH:-/run/tvlink-watch} n prev
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink watch"
+  mkdir -p "$d" || exit 1
+  # unit, then a check: a miss counted, the unit restarted at the second in a row; an answer clears the count
+  missed() {
+    local unit=$1 n
+    shift
+    if "$@"; then rm -f "$d/$unit"; return 1; fi
+    n=$(($(cat "$d/$unit" 2>/dev/null || echo 0) + 1))
+    ((n >= 2)) || { echo "$n" >"$d/$unit"; return 1; }
+    rm -f "$d/$unit"
+  }
+  console_up() { ! systemctl -q is-active tvlink-console || curl -s -m 10 -o /dev/null http://127.0.0.1/; }
+  tunnel_up() { [ ! -s "$TUNNEL" ] || ! systemctl -q is-active tvlink-tunnel || [ "$(tunnel_state)" = connected ]; }
+  if missed tvlink-console console_up; then
+    echo "The console has not answered for two checks: restarting it"
+    systemctl restart tvlink-console
+  fi
+  if missed tvlink-tunnel tunnel_up; then
+    echo "The tunnel has not connected for two checks: restarting it"
+    systemctl restart tvlink-tunnel
+  fi
+  n=$(systemctl show -p NRestarts --value tvlink 2>/dev/null) prev=$(cat "$d/restarts" 2>/dev/null)
+  echo "${n:-0}" >"$d/restarts"
+  [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] || return 0
+  missed kiosk test $((n - prev)) -lt 10 || return 0
+  if [ -n "$(find "$KIOSK_REBOOT" -mmin -1200 2>/dev/null)" ] || installing; then
+    echo "The kiosk keeps failing ($((n - prev)) restarts in 5 min): no second reboot today"
+    return 0
+  fi
+  echo "The kiosk keeps failing ($((n - prev)) restarts in 5 min): rebooting"
+  touch "$KIOSK_REBOOT" "$BOOT/.tvlink-planned-reboot"
+  systemctl reboot
 }
 
 # The unit console's claim code, shown on the splash until a password is set or for an hour from the console's start:
@@ -1353,7 +1452,11 @@ case $1 in
   set) shift; set_conf "$@" ;;
   keys) keys "${2:-}" ;;
   logs) logs "${2:-}" ;;
+  updates) updates_cmd "${2:-}" ;;
+  hold | unhold) hold "$@" ;;
+  rollback) rollback "${2:-}" ;;
   ntp) ntp ;;
+  watch) watch ;;
   console) console "${2:-}" "${3:-}" ;;
   tunnel) # tunnel repo: install.sh refreshes Cloudflare's source on a unit with a tunnel
     if [ "${2:-}" = repo ]; then
@@ -1380,7 +1483,8 @@ case $1 in
       "(journalctl -u tvlink-update -f)"
     touch "$BOOT/.tvlink-planned-reboot"
     systemd-run --quiet --collect --on-active=3 /bin/systemctl reboot && echo "Rebooting in 3 s" ;;
-  *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update COMMIT SHA256|\
+  *) die "Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update COMMIT SHA256|rollback|\
+updates [pause|resume]|hold|unhold PACKAGE...|\
 set KEY=value...|console claim|reset [--tokens]|ir learn|test on|off|edid capture|clear|content sync|status|\
 manifest DIR|override [on|off [DURATION|until HH:MM]|clear]|overlay on|off|status" ;;
 esac
