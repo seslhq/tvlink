@@ -274,7 +274,6 @@ keys() {
   printf '{"version":%s,"keys":[' "$(js "$VERSION")"
   for k in $KEYS; do
     spec=${SPEC#*$'\n'"$k|"} && spec=${spec%%$'\n'*}
-    [ "$spec" != "$SPEC" ] || spec="text|$k|"
     IFS='|' read -r t label hint <<<"$spec"
     v=${!k} d=DEF_$k cs=''
     if [[ $t == *' '* ]]; then
