@@ -29,7 +29,7 @@ WAIT=${TVLINK_WAIT:-120}
 MAIN_API=https://api.github.com/repos/seslhq/tvlink/commits/main # GitHub's API: where main is (tvlink update main)
 RELEASE=/var/lib/tvlink/release # the installed release's files (install.sh), and release.prev the one before
 PAUSED=/var/lib/tvlink/updates-paused # tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
-KIOSK_REBOOT=${TVLINK_KIOSK_REBOOT:-/var/lib/tvlink/kiosk-reboot} # when tvlink watch last rebooted for the kiosk
+KIOSK_REBOOT=/var/lib/tvlink/kiosk-reboot # when tvlink watch last rebooted for the kiosk
 NTP=${TVLINK_NTP:-/etc/systemd/timesyncd.conf.d/tvlink.conf} # NTP_SERVER, for timesyncd (the CLI test widens it)
 APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin (the CLI test widens it)
 # Cloudflare's source and pin are written beside them under this suffix, as install.sh writes apt's settings: a name
