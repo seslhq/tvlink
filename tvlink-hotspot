@@ -106,16 +106,16 @@ def kiosk_gid():
         return -1
 
 
-def save(name, psk, path=None, gid=None):
+def save(name, psk, gid=None):
     """Name, password and console address, one a line, for the splash, the agent and the console: root's, readable
     by the kiosk's group (gid; the console is in it), not by every local account. The TV shows them to people, not
     to programs. Beside, then renamed."""
-    path, gid = path or STATE, kiosk_gid() if gid is None else gid
-    with open(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+    gid = kiosk_gid() if gid is None else gid
+    with open(os.open(STATE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         os.fchown(f.fileno(), -1, gid)
         os.fchmod(f.fileno(), 0o600 if gid == -1 else 0o640)  # before any byte goes in
         f.write(f"{name}\n{psk}\nhttp://{ADDR}\n")
-    os.replace(path + ".tmp", path)
+    os.replace(STATE + ".tmp", STATE)
 
 
 def start(name, psk):
