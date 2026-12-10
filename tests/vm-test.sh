@@ -510,7 +510,8 @@ check "... cloudflared installed from Cloudflare's repo" grep -q pkg.cloudflare.
 check "... (so signed by the key tvlink pins), the repo pinned to it alone" \
   grep -q -- '-1 https://pkg.cloudflare.com/' <(apt-cache policy)
 check "... token file root only" test "$(stat -c '%U %a' /etc/tvlink/tunnel-token)" = "root 600"
-check "... not in tvlink.conf" quiet test "$(grep -c TUNNEL /boot/firmware/tvlink.conf)" = 0
+check "... not in tvlink.conf (its comments name it)" no grep -q -e '^TUNNEL_TOKEN=' -e "$fake" \
+  /boot/firmware/tvlink.conf
 check "... tvlink show says (set)" grep -qx 'TUNNEL_TOKEN=(set)' <(tvlink show)
 web /api/settings >/dev/null
 check "... the API says set, never the token" grep -qx 'True ' <(python3 -c 'import json, sys
