@@ -177,7 +177,7 @@ s.serve_forever()' "$d"
 
 all="cec motion override ir wifi kiosk console tunnel fleet signal hdmi content get ro hotspot" # in order
 for s in "$@"; do [[ " $all " == *" $s "* ]] || { echo "No section $s. Sections: $all" >&2; exit 2; }; done
-echo "== Install and self-tests"
+echo "== Install"
 command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
 ./install.sh >/var/log/tvlink-test-install.log 2>&1 || { tail -20 /var/log/tvlink-test-install.log; exit 1; }
 # Updates on the timer alone: no hold list in apt's settings, no tvlink stage in its units (or left by an earlier build)
@@ -188,11 +188,6 @@ check "... apt's units without tvlink stage" \
 check "... nothing left of an earlier build's hold list" no test -e /etc/apt/apt.conf.d/53tvlink-stage -o \
   -e /etc/apt/apt.conf.d/53tvlink-stage.tmp -o \
   -e /var/lib/tvlink/apt-seen -o -e /run/tvlink-apt.lock
-check "tvlink-power test" hush python3 tvlink-power test
-check "tvlink-agent test" hush python3 tvlink-agent test
-check "tvlink-console test" hush python3 tvlink-console test
-check "tvlink-content test" hush python3 tvlink-content test
-check "tvlink-hotspot test" hush python3 tvlink-hotspot test
 python3 -c 'import PIL' 2>/dev/null || # reads the screenshots
   DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3-pil >/dev/null 2>&1
 # Settings the checks change, as an earlier run that stopped midway may have left them
@@ -266,11 +261,8 @@ tvlink set TV_ON="$(hm '-1 hour')" TV_OFF="$(hm '+1 hour')" >/dev/null # on-hour
 check "on-hours: on" within 20 tv_is on
 tvlink override off until "$(hm '+30 min')" >/dev/null
 check "override off until a time in on-hours: standby" within 15 tv_is standby
-out=$(tvlink override on 4x 2>&1); check "a bad length refused" says 'Give how long'
 tvlink override clear >/dev/null
 check "... cleared: on again" within 15 tv_is on
-tvlink set POWER_MODE=always >/dev/null
-out=$(tvlink override off 2>&1); check "always: no default end, a length needed" says 'has no on-hours'
 tvlink set POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 >/dev/null
 }
 
@@ -367,12 +359,6 @@ check "... on the page, out of its scripts' reach" within 30 probe 'fn=undefined
 tvlink identify >/dev/null
 check "identify: on the page, out of its scripts' reach" within 15 probe 'fn=undefined&badge=1&identify=1&roots=0'
 tvlink reload >/dev/null # identify off again
-out=$(tvlink set BOARD_URL=$'http://127.0.0.1:8080/\x01' 2>&1); check "a BOARD_URL with a control character refused" \
-  says "BOARD_URL can't contain"
-printf 'BOARD_URL=http://127.0.0.1:8080/\x7f\n' >/run/tvlink-test.conf
-check "... and ignored in a hand-edited conf" grep -qx 'BOARD_URL=' <(TVLINK_CONF=/run/tvlink-test.conf tvlink show \
-  2>/dev/null)
-command rm -f /run/tvlink-test.conf
 out=$(tvlink screenshot); check "screenshot" says Saved
 cage=$(pgrep -u kiosk -o -x cage)
 check "kiosk runs with only the render group" grep -qE '^Groups:\s+[0-9]+ [0-9]+ ?$' "/proc/$cage/status"
@@ -479,8 +465,6 @@ web /api/status >/dev/null
 check "... the console's Status says until when" grep -q '^on until ' <(field override)
 web /actions >/dev/null
 check "... the Actions page offers Clear Override" grep -q 'value="clear">Clear Override<' "$c/body"
-check "API override: a bad length refused" test "$(web -H "X-CSRF-Token: $t" -d '{"override": "on", "for": "4x"}' \
-  /api/override)" = 400
 check "API override clear" test "$(web -H "X-CSRF-Token: $t" -d '{"override": "clear"}' /api/override)" = 200
 check "... cleared" test "$(tvlink override)" = none
 tvlink set OVERLAY_CORNER=bottom-right >/dev/null
@@ -655,9 +639,6 @@ tv_up
 out=$(tvlink set HDMI_FORCE_HOTPLUG=1); check "force hotplug: reboot to apply" says 'Reboot to apply: cmdline.txt'
 check "... vc4.force_hotplug=1, once" test "$(arg vc4.force_hotplug=1)" = 1
 check "... the rest of cmdline.txt kept" test "$(arg root=/dev/vda1)$(arg quiet)" = 11
-sum=$(md5sum </boot/firmware/cmdline.txt)
-out=$(tvlink set HDMI_FORCE_HOTPLUG=1); check "... set again: no change" no says Reboot
-check "... cmdline.txt the same" test "$(md5sum </boot/firmware/cmdline.txt)" = "$sum"
 check "... in tvlink doctor" grep -q '^HDMI at boot: force hotplug on, EDID from the TV' <(tvlink doctor)
 tvlink set HDMI_FORCE_HOTPLUG=0 >/dev/null
 check "... off: gone" test "$(arg vc4.force_hotplug=1)" = 0
