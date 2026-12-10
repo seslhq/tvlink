@@ -27,7 +27,8 @@ export TVLINK_LOCKED=1
 # Each file goes in beside its target (a name sudo, systemd and udev skip), is flushed, then renamed over it: a power
 # cut leaves the old file or the new one, never an empty one. Mode, file here, target; three at a time.
 put=(440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
-  644 90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules 644 splash.html /usr/share/tvlink/splash.html)
+  644 90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules 644 splash.html /usr/share/tvlink/splash.html
+  755 tvlink-motd /etc/update-motd.d/50-tvlink)
 for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot; do
   put+=(755 "$f" "/usr/local/bin/$f")
 done
@@ -173,8 +174,8 @@ fi
 rm -rf "$PREV"
 [ ! -d "$PREV.new" ] || mv "$PREV.new" "$PREV"
 # The new files beside their targets, then flushed, then renamed: the programs, the sudoers file, the units, the udev
-# rule for USB sticks (tvlink-usb@, USB_CONTENT) and the splash. /var/lib/tvlink (above) holds synced content and the
-# last good screen, which the kiosk reads.
+# rule for USB sticks (tvlink-usb@, USB_CONTENT), the splash and the SSH login lines. /var/lib/tvlink (above) holds
+# synced content and the last good screen, which the kiosk reads.
 for ((i = 0; i < ${#put[@]}; i += 3)); do
   mkdir -p "${put[i + 2]%/*}" && install -m "${put[i]}" "${put[i + 1]}" "${put[i + 2]}.tvlink-new"
 done

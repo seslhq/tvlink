@@ -393,6 +393,9 @@ splash_claim() { grep -q "\"claim\":\"$1\"" /run/tvlink/status.js; }
 tvlink console reset >/dev/null # back to claim mode, as on a new unit
 code=$(tvlink console claim | sed -n 's/.*Code: //p')
 check "claim code from tvlink console claim" grep -qE '^[A-Z0-9]{3}-[A-Z0-9]{3}$' <<<"$code"
+out=$(run-parts --lsbsysinit /etc/update-motd.d)
+check "an SSH login says where the console is" says "Console: http://$(hostname).local/"
+check "... and that it is not claimed yet" says 'Not claimed yet'
 check "claim code on the splash" within 70 splash_claim "$code"
 check "... the code's file: the kiosk's group only" test "$(stat -c '%U %G %a' /run/tvlink-console/claim)" = \
   "tvlink-console kiosk 640"

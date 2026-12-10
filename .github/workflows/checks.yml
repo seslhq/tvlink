@@ -27,7 +27,7 @@ jobs:
           grep -nE '.{121}' *.md docs/*.md .github/*/*.md | grep -vE '^[^:]+:[0-9]+:\|' && exit 1 || test $? = 1
       - name: No em dashes
         run: "grep -rnIP --exclude-dir=.git '\\x{2014}' . && exit 1 || test $? = 1"
-      - run: shellcheck tvlink install.sh get.sh tests/*.sh
+      - run: shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
       # Also visudo on the sudoers file and systemd-analyze verify on the units: their section fails without them
       - run: tests/cli-test.sh
       - name: Python static checks (unused names, undefined names)
