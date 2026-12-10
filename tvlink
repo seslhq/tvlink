@@ -1052,7 +1052,7 @@ update() {
   # shellcheck disable=SC2064 # expand now: dir is local and may be gone when the trap runs
   trap "rm -rf '$dir'" EXIT # gone on any failure; the install unit removes it after a run
   curl -fsSL --proto =https --proto-redir =https -m 300 -o "$dir/release.tar.gz" "$url" || die "Download failed: $url"
-  echo "$sum  $dir/release.tar.gz" | sha256sum -c --quiet || die "Checksum does not match: nothing installed"
+  echo "$sum  $dir/release.tar.gz" | sha256sum -c --status || die "Checksum does not match: nothing installed"
   # The commit, from the pax header GitHub's archives carry: the one asked for (a mirror's may have none)
   commit=$(python3 -I -c 'import sys, tarfile; print(tarfile.open(sys.argv[1]).pax_headers.get("comment", ""))' \
     "$dir/release.tar.gz" 2>/dev/null) || commit=''
