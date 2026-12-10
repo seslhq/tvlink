@@ -374,6 +374,7 @@ before=$(left)
 out=$(tl update "$c1" "$sum"); check "... a failed download says so" says 'Download failed'
 out=$(TL_FILE=$t/a.tar.gz tl update "$c1" "$(printf %064d 0)"); check "... a wrong checksum installs nothing" \
   says 'Checksum does not match'
+check "... saying only that (the console shows stdout first)" no says FAILED
 check "... https all the way" grep -qx -- --proto-redir "$t/curl.args"
 out=$(TL_FILE=$t/a.tar.gz tl update "$c2" "$sum"); check "... another commit's archive refused" says 'not dddd'
 command rm "$t/src/install.sh" && touch "$t/src/readme"
