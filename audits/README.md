@@ -87,3 +87,9 @@ None. No audit reported a critical or high finding that survived verification.
 - **Two USB volumes mounting at once stack on /run/tvlink-usb, and then neither can be unmounted** (audit 12).
   Location: `tvlink:641-660`, `tvlink-usb@.service:10-14`, `90-tvlink-usb.rules:5-6`, `tvlink:664-667`.
   Fix: take a `flock` across the check, mount and unmount steps in `usb()`, and compare each line of the `findmnt` output on unmount.
+
+## Later audits
+
+| # | Report | Title | Critical | High | Medium | Low | Info |
+|---|--------|-------|---------:|-----:|-------:|----:|-----:|
+| 20 | [20-unit-recovery.md](20-unit-recovery.md) | Recovering an unresponsive unit on a locked-down site | 0 | 4 | 7 | 4 | 1 |
