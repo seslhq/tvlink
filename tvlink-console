@@ -1236,8 +1236,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(data)
+        self.wfile.write(data)
 
     def json(self, code, obj):
         self.reply(code, json.dumps(obj, indent=1) + "\n", "application/json")
