@@ -10,7 +10,9 @@
 - Micro-HDMI to HDMI cable, in HDMI0 (the port next to the USB-C power socket).
 - Optional: the official rechargeable RTC battery, for `schedule` and `motion` and for sites without reliable
   internet (it keeps the clock across power cuts). Turn on charging for that rechargeable cell only:
-  `dtparam=rtc_bbat_vchg=3000000` in `/boot/firmware/config.txt`.
+  `dtparam=rtc_bbat_vchg=3000000` in `/boot/firmware/config.txt`. A third-party battery box with a CR2032 (not
+  rechargeable) also works: leave that line out, as charging a CR2032 can damage it. Check after a power cut with
+  `sudo hwclock -r` before the network is back.
 - Optional: a motion sensor, an IR LED and receiver (below). PoE needs a third-party Pi 5 PoE+ HAT that clears the
   Active Cooler.
 - A spare set (Pi, card, power supply, cable) for every handful of units.
