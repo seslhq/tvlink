@@ -1683,7 +1683,7 @@ class Handler(BaseHTTPRequestHandler):
                 f'<button name="override" value="off">Force Off</button>{clear}</div></form>')
 
     def logs_page(self, method, form):
-        names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Wi-Fi Networks", "tunnel": "Tunnel",
+        names = {"kiosk": "Kiosk", "power": "TV Power", "net": "Network", "tunnel": "Tunnel",
                  "console": "Console", "update": "Installs and OS Updates",
                  "recovery": "Recovery (Watch, Nightly Reboot, Boot Files)"}
         body = "".join(f"<h2>{names[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
