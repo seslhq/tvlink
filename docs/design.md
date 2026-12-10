@@ -233,8 +233,7 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
   off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on
   plain Debian, which keeps it on the card), the console logs only its server errors, not a line a request, and
-  boot-partition writes are rare and atomic. A failed content sync keeps the files it fetched and checked, so the
-  next try fetches only what failed, not the whole set again.
+  boot-partition writes are rare and atomic.
 - **The kiosk user is boxed in.** The browser runs as `kiosk`: the render group only, no polkit rights, no cron, a
   home owned by root that it can't write (so nothing it plants runs later: user units, Python's user site,
   autostart), a managed policy blocking DevTools, browser pages, file dialogs and downloads. Root hands it requests
