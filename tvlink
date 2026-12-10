@@ -686,7 +686,8 @@ doctor() {
   for dev in "$DEV"/cec*; do
     [ -e "$dev" ] && echo "CEC $dev: address $(cec-ctl -d "$dev" 2>/dev/null | awk '/Physical Address/ {print $NF}')"
   done
-  echo "Wi-Fi: $(nmcli -t -f NAME connection show --active 2>/dev/null | paste -sd' ' -)," \
+  echo "Wi-Fi: $(nmcli -t -f TYPE,NAME connection show --active 2>/dev/null | grep -v '^loopback:' | cut -d: -f2- |
+    paste -sd' ' -)," \
     "$(iw dev wlan0 get power_save 2>/dev/null)"
   [ "$HOTSPOT" = 0 ] ||
     echo "Setup hotspot: $([ -s "$HOTSPOT_STATE" ] && echo on || echo "off until $HOTSPOT_MIN min with no network")"
