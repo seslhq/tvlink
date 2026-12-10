@@ -99,7 +99,8 @@ Element.prototype.attachShadow = function (o) { const r = attach.call(this, o); 
 let said = "";
 setInterval(() => {
   const seen = `fn=${typeof window.__tvlinkOverlay}&badge=${+!!document.querySelector("tvlink-overlay")}` +
-    `&identify=${+!!document.querySelector("tvlink-identify")}&roots=${roots.length}`;
+    `&identify=${+!!document.querySelector("tvlink-identify")}&roots=${roots.length}` +
+    `&cursor=${getComputedStyle(document.body).cursor}`;
   if (seen !== said) fetch("/probe?" + (said = seen)).catch(() => {});
 }, 1000);
 </script>
@@ -354,10 +355,11 @@ board_up
 check "splash hands over to the board" within 60 logged 'Splash: ready'
 check "badge shows live" within 60 logged 'Badge: live'
 check "... and told to the console and fleet" within 30 grep -q '"level": "live"' /run/tvlink/badge.json
-probe() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1 "; }
-check "... on the page, out of its scripts' reach" within 30 probe 'fn=undefined&badge=1&identify=0&roots=0'
+probe() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1"; }
+check "... on the page, out of its scripts' reach" within 30 probe 'fn=undefined&badge=1&identify=0&roots=0&'
+check "... and no mouse cursor on it" probe 'fn=undefined&badge=1&identify=0&roots=0&cursor=none '
 tvlink identify >/dev/null
-check "identify: on the page, out of its scripts' reach" within 15 probe 'fn=undefined&badge=1&identify=1&roots=0'
+check "identify: on the page, out of its scripts' reach" within 15 probe 'fn=undefined&badge=1&identify=1&roots=0&'
 tvlink reload >/dev/null # identify off again
 out=$(tvlink screenshot); check "screenshot" says Saved
 cage=$(pgrep -u kiosk -o -x cage)

@@ -197,7 +197,7 @@ branch of it.
 - Undervoltage or heat: `vcgencmd get_throttled` should say `throttled=0x0`.
 - 4K output on a 4K TV: the TV refused `RESOLUTION`; check `journalctl -t tvlink -b | grep "Can't set"`.
 - `sudo tvlink doctor` shows the page's host, never its key; redact IP addresses and Wi-Fi names before posting it.
-- The mouse cursor shows only while a mouse is plugged in.
+- No mouse cursor on the TV, even with a mouse plugged in: the agent hides it on every page.
 
 ## On site
 
