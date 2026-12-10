@@ -577,6 +577,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
     # It loaded before attach, so no Page.frameNavigated tells: a new link or a reload must end that wait too.
     href = next((a for a in argv if a.startswith(SPLASH)), "")
     board, wanted, next_switch, switch_err, live_at, next_shot = None, None, 0.0, None, 0.0, 0.0  # BOARD_URL shown
+    shot_retry = 0.0  # a screenshot asked for mid-load gets none: tried again each tick until then
     crashed, good_since = False, None  # a crash stays pending until a recovery runs; since when the page checks fine
     # The page's frames in a renderer of their own (sessions): the splash's local page, from 127.0.0.1, is one. It can
     # crash or freeze while the splash still answers, so while the splash shows they count as the page.
@@ -615,7 +616,7 @@ def run(argv, conf, splash=SPLASH, memo=None):
             pass
         now = time.monotonic()
         status, written = read_status()
-        request = take_request()
+        request = take_request() or ("screenshot" if now < shot_retry else "")
         try:
             if request == "reload" and waiting(href):  # the splash holding back: try the board now, not wait again
                 memo.pop("hold", None)
@@ -623,8 +624,9 @@ def run(argv, conf, splash=SPLASH, memo=None):
             elif request == "reload":
                 browser.send("Page.reload", {"ignoreCache": True}, session)
             elif request == "screenshot":
-                shot = browser.send("Page.captureScreenshot", {"format": "jpeg", "quality": 70}, session)
+                shot = browser.send("Page.captureScreenshot", {"format": "jpeg", "quality": 70}, session, timeout=5)
                 save(SCREEN, base64.b64decode(shot["data"]))
+                shot_retry = 0.0
             elif request == "identify":
                 name = f"{status.get('name') or socket.gethostname()}\n{status.get('ip') or ''}".strip()
                 if status.get("claim"):  # the unit console has no password yet
@@ -635,7 +637,9 @@ def run(argv, conf, splash=SPLASH, memo=None):
             if request:
                 print(f"Request: {request}", flush=True)
         except (queue.Empty, RuntimeError, OSError, KeyError, ValueError) as e:
-            print(f"Request {request} failed: {e}", flush=True)
+            if request != "screenshot" or now >= shot_retry:  # the CLI waits 30 s: 20 s of tries, logged once
+                shot_retry = now + 20 if request == "screenshot" else shot_retry
+                print(f"Request {request} failed: {e or 'no answer'}", flush=True)
         if status.get("state") == "ready" and written:
             last_ok = time.strftime("%H:%M", time.localtime(written))
         if dark():  # the outputs are off on purpose: a page that does not answer then is no fault
@@ -796,7 +800,7 @@ def test_run():
         def send(self, method, params=None, session=None, timeout=10):
             params = params or {}
             self.sent.append((clock[0], method, params.get("url") or params.get("targetId"), session))
-            if method in sc.get("fail", ()):
+            if method in sc.get("fail", ()) or clock[0] < sc.get("busy", {}).get(method, 0):  # failing until then
                 raise RuntimeError(f"{method}: failed")
             if method == "Runtime.evaluate" and session in sc.get("frames", {}):  # True, None (no answer), gone
                 if (answer := sc["frames"][session](clock[0])) is None:
@@ -960,6 +964,14 @@ def test_run():
         assert "Request reload failed" in out and "Request: screenshot" in out
         assert [p for p, _ in saved if p != BADGE] == [SCREEN], saved
         assert any(m == "Page.captureScreenshot" for _, m, _, _ in b.sent) and any('"lobby"' in r for r in b.ran)
+        # A screenshot asked for mid-load (none yet): tried each tick until one comes, for 20 s at most
+        shots = lambda b: [t for t, m, *_ in b.sent if m == "Page.captureScreenshot"]
+        saved.clear()
+        _, b, out, _, _ = drive(requests={5: "screenshot"}, busy={"Page.captureScreenshot": 8}, end=40)
+        assert shots(b) == [5, 6, 7, 8] and [p for p, _ in saved if p != BADGE] == [SCREEN], (b.sent, saved)
+        assert out.count("Request screenshot failed") == 1, out
+        _, b, out, _, _ = drive(requests={5: "screenshot"}, busy={"Page.captureScreenshot": 999}, end=60)
+        assert shots(b) == list(range(5, 25)) and out.count("Request screenshot failed") == 1, (shots(b), out)
     finally:
         Browser, read_status, take_request, dark, network, clock_ok, save, CLI, time.monotonic = was
 
