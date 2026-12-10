@@ -565,10 +565,15 @@ def logs(which=LOGS):
     return dict(zip(which, POOL.map(lambda w: (lambda r: r[1] or r[2])(tvlink("logs", w)), which)))
 
 
+def run(*args, timeout):
+    """(ok, message) of a root tvlink call."""
+    ok, out, err = tvlink(*args, timeout=timeout)
+    return ok, out or err or ("Done" if ok else "Failed")
+
+
 def action(name):
     """(ok, message) of one of ACTIONS."""
-    ok, out, err = tvlink(name, timeout=60)
-    return ok, out or err or ("Done" if ok else "Failed")
+    return run(name, timeout=60)
 
 
 def override_args(power, length="", at=""):
@@ -589,16 +594,14 @@ def override(power, length="", at=""):
         args = override_args(power, length, at)
     except ValueError as err:
         return False, str(err)
-    ok, out, err = tvlink("override", *args, timeout=60)
-    return ok, out or err or "Failed"
+    return run("override", *args, timeout=60)
 
 
 def overlay(state):
     """(ok, message): the read-only root on or off from the next boot."""
     if state not in ("on", "off"):
         return False, "overlay is on or off"
-    ok, out, err = tvlink("overlay", state, timeout=300)  # the first time: raspi-config installs overlayroot
-    return ok, out or err or "Failed"
+    return run("overlay", state, timeout=300)  # the first time: raspi-config installs overlayroot
 
 
 def overlay_next(text):
@@ -609,8 +612,7 @@ def overlay_next(text):
 
 def update(url, sha256):
     """(ok, message) of tvlink update. The checksum in any case, as tools print it (tvlink takes lower case)."""
-    ok, out, err = tvlink("update", url.strip(), sha256.strip().lower(), timeout=330)
-    return ok, out or err or "Failed"
+    return run("update", url.strip(), sha256.strip().lower(), timeout=330)
 
 
 def check_main():
@@ -633,25 +635,21 @@ def update_main(commit):
     """(ok, message) of tvlink update main COMMIT: the commit a check found, refused if main has moved on since."""
     if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         return False, "main is the commit a check found: 40 hex digits"
-    ok, out, err = tvlink("update", "main", commit, timeout=330)
-    return ok, out or err or "Failed"
+    return run("update", "main", commit, timeout=330)
 
 
 def rollback():
     """(ok, message) of tvlink rollback: the release installed before this one, put back."""
-    ok, out, err = tvlink("rollback", timeout=60)
-    return ok, out or err or "Failed"
+    return run("rollback", timeout=60)
 
 
 def updates(what, package=""):
     """(ok, message): OS updates paused or resumed, or a package held at its version or released."""
     if what in ("pause", "resume"):
-        ok, out, err = tvlink("updates", what, timeout=30)
-    elif what in ("hold", "unhold") and isinstance(package, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
-        ok, out, err = tvlink(what, package, timeout=60)
-    else:
-        return False, "updates is pause or resume, or hold or unhold with a package name"
-    return ok, out or err or ("Done" if ok else "Failed")
+        return run("updates", what, timeout=30)
+    if what in ("hold", "unhold") and isinstance(package, str) and re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+        return run(what, package, timeout=60)
+    return False, "updates is pause or resume, or hold or unhold with a package name"
 
 
 # What the pages show and do, for this unit; in fleet mode a Remote with the same calls, through the unit's API.
