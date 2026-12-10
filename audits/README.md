@@ -93,3 +93,4 @@ None. No audit reported a critical or high finding that survived verification.
 | # | Report | Title | Critical | High | Medium | Low | Info |
 |---|--------|-------|---------:|-----:|-------:|----:|-----:|
 | 20 | [20-unit-recovery.md](20-unit-recovery.md) | Recovering an unresponsive unit on a locked-down site | 0 | 4 | 7 | 4 | 1 |
+| 21 | [21-lean.md](21-lean.md) | Lean: what can be deleted or made smaller | 0 | 3 | 1 | 18 | 0 |
