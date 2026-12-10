@@ -1106,8 +1106,7 @@ table { width: 100%; border-collapse: collapse; } th, td { text-align: left; pad
   border-bottom: 1px solid var(--line); } th { color: var(--muted); font-weight: 400; } td { overflow-wrap: anywhere; }
 main:has(> .narrow) { max-width: 26rem; margin-top: 2rem; }
 .secret { font-family: ui-monospace, monospace; }
-a.button { color: var(--ink); background: var(--paper); border-radius: .4rem; padding: .5rem 1rem; font-weight: 600;
-  text-decoration: none; display: inline-block; }
+a.button { text-decoration: none; }
 header .unit a { color: inherit; text-decoration: none; }
 .units { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 .units .card { display: flex; flex-direction: column; gap: .5rem; text-decoration: none; }
