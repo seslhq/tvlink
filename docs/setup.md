@@ -86,7 +86,8 @@ Some TVs drop HDMI hotplug in standby. The Pi then has no CEC address, and only 
 kiosk sets `RESOLUTION` again within 30 s.
 
 A TV that drops hotplug in standby, sits on another input, or is off when the Pi boots can leave the Pi with no
-screen or the wrong modes. With the TV on and showing the Pi, keep its EDID and ignore hotplug, then reboot:
+screen or the wrong modes. Without a screen the kiosk waits (`No TV on HDMI` in its log) and starts the board once the
+TV connects. With the TV on and showing the Pi, keep its EDID and ignore hotplug, then reboot:
 
 ```bash
 sudo tvlink edid capture

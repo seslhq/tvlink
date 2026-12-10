@@ -658,6 +658,10 @@ initrd() { lsinitramfs "/boot/initrd.img-$(uname -r)" 2>/dev/null; }
 check "... in the initramfs" grep -q 'edid/tvlink-HDMI-A-1.bin$' <(initrd)
 out=$(cap); check "... captured again: cmdline.txt unchanged" no says 'Reboot to apply'
 check "... in tvlink doctor" grep -q '^HDMI at boot: force hotplug off, EDID tvlink-HDMI-A-1.bin' <(tvlink doctor)
+echo disconnected >"$drm/status" # a TV in standby: no browser start (it would fail) until it connects
+out=$(TVLINK_DRM='/run/tvlink-test-drm/card*-HDMI-A-*' timeout 8 tvlink browser 2>&1)
+check "no TV on HDMI: the browser waits for one" says 'waiting for one before starting the browser'
+echo connected >"$drm/status"
 printf '\x01' | dd of="$drm/edid" bs=1 seek=20 conv=notrunc 2>/dev/null # a bad checksum
 out=$(cap); check "... a corrupt EDID refused" says 'no valid EDID'
 check "... the saved one kept" test -s /lib/firmware/edid/tvlink-HDMI-A-1.bin
