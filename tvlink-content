@@ -463,6 +463,7 @@ def test():
         return io.BytesIO(served[url])
 
     fetch = stand_in
+    space = lambda path: RESERVE + (1 << 30)  # not the host's: /tmp is a tmpfs of half the RAM on Debian 13 and Pi OS
     url = lambda name: f"https://cdn.example.com/tv/{name}"
     with tempfile.TemporaryDirectory() as root:
         served.update({url("a.png"): a, url("b.png"): b, base: doc(entry("a.png", a), entry("b.png", b))})
