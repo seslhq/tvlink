@@ -691,6 +691,7 @@ out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/b.html); check "a new BOARD_URL
   says 'Page switch: the new page is showing'
 check "... the kiosk and Chromium kept running" test "$(pids)" = "$was"
 check "... the new page on screen" within 10 shows aa1133
+check "... full screen, in the kiosk window: no tab strip" near "$(img /run/tvlink/screen.jpg 960 8)" aa1133
 out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/missing.html)
 check "a page that fails to load (404) is refused" says 'Page switch failed (HTTP 404): keeping the old page'
 check "... the old page stays" shows aa1133
