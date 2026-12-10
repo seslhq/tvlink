@@ -86,7 +86,9 @@ tl set MOTION_PIN=17 >/dev/null
 printf 'POWER_MODE=Schedul\nTV_ON=7am\nTV_OFF=7:30\nWIFI_COUNTRY=au\n' >"$TVLINK_CONF"
 check "a bad hand-edited POWER_MODE: its default" setting POWER_MODE=schedule
 check "... TV_ON too" setting TV_ON=06:00
-check "... H:MM kept" setting TV_OFF=7:30
+check "... H:MM as HH:MM" setting TV_OFF=07:30
+printf 'BROWSER_RESTART=2200\n' >>"$TVLINK_CONF"
+check "... HHMM as HH:MM" setting BROWSER_RESTART=22:00
 check "... a lower-case country code kept" setting WIFI_COUNTRY=AU
 printf 'POWER_MODE=Motion\nWIFI_COUNTRY=australia\n' >"$TVLINK_CONF"
 check "... any case of a mode kept" setting POWER_MODE=motion
@@ -313,6 +315,12 @@ check "... a key that isn't pinned: refused" says "key is not the one tvlink tru
 check "... the trusted one stays" cmp -s "$key" "$t/key.was"
 check "... nothing left beside it" no test -e "$key.dl" -o -e "$key.tmp"
 out=$(TL_FILE=$t/a-file-that-is-not-there apt tunnel repo); check "... no download: fails" no test $? = 0
+
+out=$(tl set TV_ON=600 TV_OFF=2200 BROWSER_RESTART=4:05); check "set: times as typed, as HH:MM" setting TV_ON=06:00
+check "... HHMM" setting TV_OFF=22:00
+check "... H:MM" setting BROWSER_RESTART=04:05
+out=$(tl set TV_ON=2400); check "... not a time: refused" says 'TV_ON is HH:MM'
+out=$(tl set TV_ON=06:00 TV_OFF=22:00 BROWSER_RESTART=); check "... back" setting TV_OFF=22:00
 
 echo "== Lock"
 for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done

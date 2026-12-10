@@ -819,7 +819,7 @@ def test():
             assert read_conf(cli, env=dict(os.environ, TVLINK_CONF=conf))["POWER_METHOD"] == method, text
         # A hand edit's typo is the default, not always; a value can't add keys bash never sees.
         for text, want in (("POWER_MODE=Schedul\nTV_ON=7am\nTV_OFF=25:00", ("schedule", "06:00", "22:00")),
-                           ("POWER_MODE=Motion\nTV_ON=7:30\nTV_OFF=", ("motion", "7:30", None)),
+                           ("POWER_MODE=Motion\nTV_ON=7:30\nTV_OFF=", ("motion", "07:30", None)),
                            ("WIFI1_SSID='x\x1cPOWER_METHOD=none\x1cPOWER_MODE=always'",
                             ("schedule", "06:00", "22:00")),
                            ("WIFI1_SSID='x\rPOWER_METHOD=none\rPOWER_MODE=always'\nTV_ON='7:00\x1cTV_OFF=09:00'",
