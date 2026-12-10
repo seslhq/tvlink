@@ -1310,10 +1310,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.cookie(self.sid)
 
     def anon(self):
-        """The session behind the login and claim forms, made if missing: (session, cookie or None)."""
-        if self.sess:
-            return None
-        return self.start_session(False)
+        """The session behind the login and claim forms, made if missing: its cookie, or None if it was there."""
+        return None if self.sess else self.start_session(False)
 
     def flash_back(self, to, msg, bad=False):
         self.sess["flash"] = ("!" if bad else "") + msg
