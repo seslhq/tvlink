@@ -419,9 +419,11 @@ def save_timeout(changes):
     """Seconds a save may take: tvlink set's wait for the lock (5 min) and what it does after it. That is 30 s for
     restarts; with a new BOARD_URL 90 s more (board_up's two 10 s requests, then up to 45 s for the kiosk to switch);
     with Wi-Fi or hotspot keys 60 s more (tvlink-net, at most 20 s, then the hotspot); with a tunnel token apt too:
-    Cloudflare's lists (2 min while apt-daily holds them), dpkg's lock (2 min) and the download."""
-    return (330 + (90 if "BOARD_URL" in changes else 0) + (390 if "TUNNEL_TOKEN" in changes else 0)
-            + (60 if any(k.startswith(("WIFI", "HOTSPOT")) for k in changes) else 0))
+    Cloudflare's lists (2 min while apt-daily holds them), dpkg's lock (2 min) and the download. A new tunnel token or
+    Wi-Fi network then has 2 min to reconnect the unit before the old one goes back."""
+    wifi = any(k.startswith(("WIFI", "HOTSPOT")) for k in changes)
+    return (330 + (90 if "BOARD_URL" in changes else 0) + (390 + 120 if "TUNNEL_TOKEN" in changes else 0)
+            + (60 + 120 if wifi else 0))
 
 
 def error_key(msg, keys):
