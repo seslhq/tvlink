@@ -254,6 +254,14 @@ class Limiter:
             self.all.append(now)
 
 
+def loopback(ip):
+    """Whether ip, IPv4-mapped too, is loopback; False if not an address."""
+    try:
+        return ipaddress.ip_address(ip.removeprefix("::ffff:")).is_loopback
+    except ValueError:
+        return False
+
+
 def client_key(ip):
     """The login limit's key for an address: an IPv6 one by its /64, which one machine can fill with addresses."""
     try:
@@ -1284,11 +1292,7 @@ class Handler(BaseHTTPRequestHandler):
     def from_tunnel(self):
         """Whether the request came from cloudflared on this machine: loopback, from a socket of the tunnel's user,
         not the kiosk's browser or a local account (nor an SSH forward to the fleet)."""
-        peer = self.client_address[0]
-        try:
-            if not ipaddress.ip_address(peer.removeprefix("::ffff:")).is_loopback:
-                return False
-        except ValueError:
+        if not loopback(self.client_address[0]):
             return False
         uid = self.tunnel_uid()
         return uid is not None and peer_uid(self.client_address, self.connection.getsockname()) == uid
@@ -1431,11 +1435,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def plain(self):
         """A warning when the password would cross the network unencrypted: plain HTTP, not from this machine."""
-        try:
-            local = ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:")).is_loopback
-        except ValueError:
-            local = False
-        if self.https() or local:
+        if self.https() or loopback(self.client_address[0]):
             return ""
         return ('<p class="hint">Not encrypted: anyone on this network who is listening could read the password. '
                 'Use it here only on a network you trust; from elsewhere, through the tunnel (https).</p>')
@@ -1973,10 +1973,7 @@ class Server(ThreadingHTTPServer):
     def client(address):
         """The key to count a peer's connections by, or None for loopback."""
         ip = address[0].removeprefix("::ffff:")
-        try:
-            return None if ipaddress.ip_address(ip).is_loopback else client_key(ip)
-        except ValueError:
-            return ip
+        return None if loopback(ip) else client_key(ip)
 
     def process_request(self, request, client_address):
         key = self.client(client_address)
