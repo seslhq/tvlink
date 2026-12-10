@@ -43,6 +43,11 @@ CONTENT = ("/run/tvlink-usb/tvlink", "/var/lib/tvlink/content", "/boot/firmware/
 # claim code), or change either. The agent fills it in with __tvlinkOverlay(state).
 WORLD = "tvlink"
 OVERLAY = r"""(() => {
+  if (location.protocol !== "file:") {  // no mouse cursor on the TV, whatever is plugged in (the splash hides its own)
+    const nocursor = new CSSStyleSheet();
+    nocursor.replaceSync("* { cursor: none !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, nocursor];
+  }
   if (location.protocol === "file:" || window !== window.top || window.__tvlinkOverlay) return;
   const css = `div { display: flex; align-items: center; gap: .5em; font: 600 max(14px, .85vw)/1.2 system-ui,
       "DejaVu Sans", sans-serif; color: #F4F6F8; background: rgba(14, 17, 22, .6); padding: .35em .7em;
