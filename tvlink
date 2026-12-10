@@ -496,12 +496,10 @@ status() {
 # The HDMI signal off or on, for a TV that sleeps without one and wakes with it. Root keeps the word, outside the
 # kiosk's reach; the kiosk applies it (tvlink mode): at once on a request, every 30 s and at every start, so it holds.
 signal() {
-  local tmp=''
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink $1"
   # One writer at a time (tvlink-power, the console), held until exit, so what this says is what the file holds
   { lockfile "$SIGNAL.lock" && exec 7>>"$SIGNAL.lock" && flock -w 30 7; } 2>/dev/null || die "Can't lock $SIGNAL"
-  { tmp=$(mktemp "$SIGNAL.XXXXXX") && echo "$1" >"$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$SIGNAL"; } ||
-    { [ -z "$tmp" ] || rm -f "$tmp"; die "Can't write $SIGNAL"; }
+  atomic "$SIGNAL" echo "$1"
   if (ask "display $1") 2>/dev/null; then echo "HDMI signal $1"; else echo "HDMI signal $1 once the kiosk runs"; fi
 }
 
