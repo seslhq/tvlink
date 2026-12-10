@@ -55,7 +55,13 @@ Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: conne
   stops and stays off, and the file goes. cloudflared stays installed.
 - `Tunnel: not connected` for more than a minute: `journalctl -u tvlink-tunnel -b`. A wrong or revoked token shows as
   `Register tunnel error`; the network needs outbound UDP 7844 (QUIC) or TCP 7844 (HTTP/2) to Cloudflare.
+- A new token that does not connect within 2 min, where the old one was connected (mistyped, or revoked), is not
+  kept: the old one goes back and the console says so. With no connected tunnel before, the new token stays.
+- A tunnel that stays not connected: tvlink-watch restarts cloudflared after two checks 5 min apart, and the nightly
+  reboot runs even while the page is down, as the fault may be the unit's.
 - A unit or card lost: delete its tunnel (or refresh its token) in the dashboard, and revoke the unit's API tokens.
+- Be told when a unit goes dark: in the Cloudflare dashboard, Notifications, add one for Tunnel Health Alert (a
+  tunnel going down or degraded), by email or webhook. tvlink sends no alerts of its own.
 
 ## Access in front of every unit
 

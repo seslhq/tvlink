@@ -160,8 +160,9 @@ Every power mode works with every method; only what the Pi can learn about the T
 ## Setup hotspot
 
 `HOTSPOT=1` is for units that may lose their Wi-Fi where nobody can edit the SD card, eg after a site changes its
-network. Once the unit has had no network for `HOTSPOT_MIN` minutes (no default route and no connection up, so a
-network without internet still counts as one), its Wi-Fi becomes a hotspot:
+network: turn it on for a unit on Wi-Fi where nobody technical is on site. Once the unit has had no network for
+`HOTSPOT_MIN` minutes (no default route and no connection up, so a network without internet still counts as one), its
+Wi-Fi becomes a hotspot:
 
 - named `tvlink-<hostname>` (eg `tvlink-tv-lobby-01`), WPA2, with a new random password each time it comes up
   (also after each try of the networks below), on 2.4 GHz channel 6 under `WIFI_COUNTRY`'s rules;

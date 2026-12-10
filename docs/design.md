@@ -32,8 +32,9 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink-content` (`tvlink-content.service`) | root, no capabilities | Optional: syncs the files `CONTENT_URL`'s manifest lists to `/var/lib/tvlink/content` |
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
-| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network up |
-| `tvlink boot` | root | Writes `cmdline.txt` and `config.txt` from the settings; run by install.sh, `tvlink set` and `tvlink edid` |
+| `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network and tunnel up |
+| `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; reboots for a kiosk that keeps failing to start |
+| `tvlink boot` (`tvlink-boot.service`, at each start) | root | Writes `cmdline.txt` and `config.txt` from the settings; run at each start, by install.sh, `tvlink set` and `tvlink edid` |
 | `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
 | `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |
 | `install.sh` | root | Installs or updates everything, under the shared lock; whole files only, and the previous version back if it fails; safe to rerun |
@@ -72,6 +73,14 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   that streak, and the splash it reloads keeps what was left of its wait, no more and no less; a missed check of the
   local page is not carried over to the board it hands over to. An empty 404 or 410 is the server's own answer, so it
   stays with `Board not found` on the badge.
+- **The unit mends itself below the kiosk, and backs out of what cuts it off.** The site model is outbound only, so
+  a unit nobody can reach waits for a site visit. tvlink-watch (a timer, every 5 min) restarts a console or tunnel
+  that runs but has stopped answering, after two misses, and reboots at most once in 20 h for a kiosk that keeps
+  failing to start. The nightly reboot also runs while the tunnel is down. A new tunnel token or Wi-Fi change that
+  leaves a reachable unit unreachable for 2 min is undone, as is an install whose console, kiosk or tunnel does not
+  come back; the release before stays on the unit for a rollback. tvlink-boot applies the card's boot settings and
+  NTP at every start, so editing tvlink.conf on the card fixes them too. Not an A/B boot partition: Pi OS kernel and
+  firmware updates go through apt like the rest, and the canaries catch a bad one first.
 - **Badge order.** First match wins: `Clock not set`, red `Offline` (no route or no answer), amber `Cached` (the
   server answers with an error), amber `Board not found` (404 or 410); otherwise live, with the network type and the
   time the page last answered.
@@ -273,27 +282,27 @@ The threat model these serve, with the accepted risks in one place, is in [secur
 - **Privilege model.** The console runs as `tvlink-console` in a systemd sandbox (read-only system, private `/tmp`, no
   home directories, other users' processes hidden), in the kiosk's group to read `status.js` and screenshots. Root is
   reachable only through `/etc/sudoers.d/tvlink-console`: an exact list of `/usr/local/bin/tvlink` subcommands, with
-  `set --stdin` only, and wildcards only after `update`, `override` and `overlay`, which check every argument
-  themselves. `update` takes only a commit through this repo's archive URL, but GitHub serves fork commits there too,
-  and it runs their install.sh as root: console access, or a console bug that can call `sudo tvlink update`, is root on
-  the unit. The sudo list narrows the other commands, not that one. sudo is setuid, so the unit can't use
+  `set --stdin` only, and wildcards only after `update`, `override`, `overlay`, `hold` and `unhold`, which check every
+  argument themselves. `update` takes only a commit through this repo's archive URL, but GitHub serves fork commits
+  there too, and it runs their install.sh as root: console access, or a console bug that can call `sudo tvlink update`,
+  is root on the unit. The sudo list narrows the other commands, not that one. sudo is setuid, so the unit can't use
   `NoNewPrivileges`, nor a `SystemCallFilter` that blocks `capset` or `prctl`; since systemd 254 the kernel, namespace
   and address family settings no longer imply it, so the console has them (install.sh turns them off on an older
   systemd, which `--force` can reach, where sudo would refuse). A process started by sudo inherits the sandbox, so
-  `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given; before systemd 254,
-  which has no such switch, each `$` goes as `$$`, which systemd turns back into one) when sudo starts it for the
-  console: its commands then run as from a root shell. sudo does not log these commands. Secrets stay off command
-  lines, which any local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager
-  each Wi-Fi profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a
-  root-only file. Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human
-  output; the settings form is built from `tvlink keys --json`, so a new key shows up by itself. tvlink-power,
-  tvlink-net, tvlink-hotspot and tvlink-lastgood run as root (CEC, IR and GPIO devices, NetworkManager, `runuser` to the
-  kiosk) but sandboxed: no new privileges, the system read-only but for the folders each writes (`/run`, the boot
-  partition for the planned reboot marker, `/var/lib/tvlink`), no home directories, kernel settings, namespaces or IP
-  sockets; all but tvlink-power without devices. The kiosk has no new privileges either, so a browser escape can't use a
-  setuid program; it keeps its devices, namespaces (Chromium's sandbox) and `/run/user` (the Wayland socket).
-  cloudflared, tvlink-content and the fleet console run without capabilities, to the usual service system calls.
-  `tvlink` has no `set -e`: its loops outlive a failed command.
+  `tvlink` reruns itself with `systemd-run` (`--expand-environment=no`: a `$` stays as given; before systemd 254, which
+  has no such switch, each `$` goes as `$$`, which systemd turns back into one) when sudo starts it for the console: its
+  commands then run as from a root shell. sudo does not log these commands. Secrets stay off command lines, which any
+  local user can read: settings reach `tvlink set --stdin` on stdin, `tvlink net` gives NetworkManager each Wi-Fi
+  profile as a keyfile in its root-only `/run` folder, and the hotspot's password goes to nmcli in a root-only file.
+  Machine-readable subcommands (`tvlink keys --json`, `tvlink logs`) keep the console from parsing human output; the
+  settings form is built from `tvlink keys --json`, so a new key shows up by itself. tvlink-power, tvlink-net,
+  tvlink-hotspot and tvlink-lastgood run as root (CEC, IR and GPIO devices, NetworkManager, `runuser` to the kiosk) but
+  sandboxed: no new privileges, the system read-only but for the folders each writes (`/run`, the boot partition for the
+  planned reboot marker, `/var/lib/tvlink`), no home directories, kernel settings, namespaces or IP sockets; all but
+  tvlink-power without devices. The kiosk has no new privileges either, so a browser escape can't use a setuid program;
+  it keeps its devices, namespaces (Chromium's sandbox) and `/run/user` (the Wayland socket). cloudflared,
+  tvlink-content and the fleet console run without capabilities, to the usual service system calls. `tvlink` has no `set
+  -e`: its loops outlive a failed command.
 - **Tunnel: Cloudflare, one per unit, opt-in.** `TUNNEL_TOKEN` is the only setting: a unit without it has no
   cloudflared and no extra apt repo, so behaviour is unchanged. Setting it installs cloudflared from Cloudflare's own
   apt repo on demand (not in install.sh: most units never need it, and the token is set after install anyway), and
@@ -344,6 +353,6 @@ The threat model these serve, with the accepted risks in one place, is in [secur
 | A repo's `signed-by` key limits who signs, not which packages it can supply | Cloudflare's repo pinned to cloudflared, its key to a fingerprint |
 | Pi OS calls itself `debian`; only its sources tell it from plain Debian | get.sh looks for `archive.raspberrypi.com` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |
-| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh makes sure |
+| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh keeps the journal in RAM, Pi OS supplies the zram swap |
 | Before systemd 254, kernel and namespace settings give a `User=` service no new privileges, so sudo refuses | install.sh turns them off for the console there |
 | `NetworkManager-wait-online` waits for NetworkManager's start, not for profiles loaded after it | `tvlink net` loads first and waits up to 15 s for a connection |

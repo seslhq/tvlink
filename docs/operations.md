@@ -8,9 +8,12 @@ settings and Wi-Fi, runs the actions below, shows the logs and installs updates.
 units on one page and opens each one's pages.
 
 Keep a shell as break-glass, for when the console can't be reached or its password is lost
-(`sudo tvlink console reset`). Raspberry Pi Connect is the recommended one: it is preinstalled on Raspberry Pi OS Lite,
-needs no open ports, and install.sh keeps it running without a login. Use a shared fleet Raspberry Pi ID with 2FA, or
-Connect for Organisations past a handful of units. Any other remote shell works too; tvlink needs nothing from it.
+(`sudo tvlink console reset`). Where no shell can reach a unit (a site that lets nothing in, with only the tunnel),
+keep an API token for each unit in the fleet console or a password manager instead: tokens outlive a lost password,
+and the console can't reset its own. Raspberry Pi Connect is the recommended shell: it is preinstalled on Raspberry
+Pi OS Lite, needs no open ports, and install.sh keeps it running without a login. Use a shared fleet Raspberry Pi
+ID with 2FA, or Connect for Organisations past a handful of units. Any other remote shell works too; tvlink needs
+nothing from it.
 
 | Command | Does |
 | --- | --- |
@@ -24,6 +27,10 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page (on a splash that waits, tries the board now) |
 | `sudo tvlink update URL SHA256` | Installs a commit of `main` by its archive URL or the commit alone (below) |
+| `sudo tvlink update main` | Installs the commit `main` is at now, trusted as the one-line installer is (below) |
+| `sudo tvlink rollback`, `tvlink rollback show` | Puts back the release installed before this one, kept on the unit; which one that is |
+| `sudo tvlink updates pause\|resume`, `tvlink updates` | OS updates paused or on (below) |
+| `sudo tvlink hold\|unhold PACKAGE...` | Hold a package at its version, or let it update again (below) |
 | `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it, unlike `sudo reboot`); refused while an install runs |
 | `sudo tvlink console claim`, `sudo tvlink console reset [--tokens]` | The console's claim code (a new one once it has expired, after an hour); back to claim mode after a lost password (`--tokens`: revoke every API token too) |
 | `sudo tvlink overlay on\|off`, `tvlink overlay status` | The read-only root, from the next boot (below) |
@@ -46,9 +53,11 @@ Connect for Organisations past a handful of units. Any other remote shell works 
 - SSH: public-key only. Once Connect works it can be turned off: `sudo systemctl disable --now ssh`.
 - Network needs: inbound HTTP (80) from the site network for the console, outbound HTTPS (443), HTTP (80) to
   deb.debian.org and archive.raspberrypi.com for updates, and NTP (UDP 123); with a tunnel, outbound 7844 (UDP, or
-  TCP) to Cloudflare; no captive portal; WPA2 Personal or WPA3 in transition mode. Where public NTP is blocked, put
-  `[Time]` and `NTP=<server>` in `/etc/systemd/timesyncd.conf.d/tvlink.conf` (`sudo mkdir -p` the folder first), run
-  `sudo systemctl restart systemd-timesyncd`, and check that `timedatectl` says the clock is synchronized.
+  TCP) to Cloudflare; no captive portal; WPA2 Personal or WPA3 in transition mode. Updates and rollbacks of tvlink
+  itself need github.com, codeload.github.com and api.github.com (443); cloudflared's need pkg.cloudflare.com. Where
+  public NTP is blocked, set `NTP_SERVER` to the site's ([configuration](configuration.md)) and check that
+  `timedatectl` says the clock is synchronized: a wrong clock breaks HTTPS and the tunnel. The Pi 5 keeps time across
+  a power cut only with its RTC battery fitted.
 - A page link that contains a key is readable by anyone with the Pi or its card. If a unit or card is lost, rotate the
   link where it was issued and set the new one.
 
@@ -63,14 +72,16 @@ cage and the rest, not only security fixes), and on units with a tunnel, cloudfl
   on its `UPDATE_DAY` a unit installs whatever is newest then, which may be a version that came out the day before
   and that no canary has run. The canaries give early warning; they do not pin the versions the other units get.
 - **Stopping a bad package.** When a canary shows a bad upgrade, hold the package on every unit before their
-  `UPDATE_DAY` (in a root shell on each, there is no fleet-wide hold), and release it once a fixed version is out:
+  `UPDATE_DAY`, or pause their updates altogether, from each unit's Update page (or the fleet's, unit by unit; there
+  is no fleet-wide button), and release it once a fixed version is out. From a shell:
 
   ```bash
-  sudo apt-mark hold <package>    # sudo apt-mark unhold <package> later
+  sudo tvlink hold <package>      # sudo tvlink unhold <package> later
+  sudo tvlink updates pause       # sudo tvlink updates resume later
   ```
 
-  Or pause a unit's upgrades altogether with `sudo systemctl disable --now apt-daily-upgrade.timer` (`enable --now` to
-  resume); `tvlink doctor` warns once they have not run for 14 days, and lists the held packages.
+  `tvlink doctor` says when updates are paused, warns once they have not run for 14 days, and lists the held
+  packages.
   Under the read-only root ([below](#read-only-root-optional)) a hold or a paused timer made while it is on lasts only
   until the next reboot, so it is gone once the reboot that turns it off for a night of updates is done: turn it off
   and reboot first, then hold the package (or pause the timer) and check `tvlink doctor`, then let the updates run.
@@ -94,8 +105,12 @@ the unit, or a new copy of the folder and its install.sh. Either restarts the se
 curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
 ```
 
-From the console's Update page or a remote shell, install a commit of `main` by its archive URL (or the commit
-alone) and SHA-256, so every unit gets exactly the same code (get the hash on your computer with
+The console's Update page asks GitHub where `main` is (Check for Updates) and, if the unit is behind, installs that
+commit once you confirm (with your password): `sudo tvlink update main` from a shell. It checks no hash you give it, so
+it trusts GitHub over HTTPS, as the one-line installer does, and refuses if `main` has moved on since the check.
+
+For a fleet, install a commit of `main` by its archive URL (or the commit alone) and SHA-256 instead, from the Update
+page or a remote shell, so every unit gets exactly the same code (get the hash on your computer with
 `curl -sL <url> | shasum -a 256`):
 
 ```bash
@@ -121,8 +136,12 @@ Either way the install is safe to cut short:
   flushed to the card, then renamed over it, and everything is flushed again before a service restarts: a power cut
   leaves the old file or the new one, never an empty one.
 - **The previous version kept.** install.sh first copies the installed files to `/var/lib/tvlink/prev`. If anything
-  after that fails, or the console does not come up and stay up, it puts them back and restarts the services on the
-  old version. To go back after an install that worked, install the earlier commit the same way.
+  after that fails, the console or the kiosk does not come up and stay up, or a tunnel that was connected does not
+  connect again within 60 s, it puts them back and restarts the services on the old version.
+- **Rollback.** Once an install works, install.sh keeps its files in `/var/lib/tvlink/release` and the release before
+  in `release.prev`. The Update page's Roll Back (or `sudo tvlink rollback`) installs that one again, with no
+  download; rolling back again returns to the newer one. A unit updated from a release older than this keeps none
+  until its next install.
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
   whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 0.1.0+66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.
@@ -145,9 +164,13 @@ branch of it.
 - The console's Logs page shows the kiosk, TV power and Wi-Fi logs below; its Status page shows `tvlink doctor`.
   `journalctl -u tvlink-console -b` has its own log, if the console itself is down: `systemctl status tvlink-console`.
 - Badge changes and page recoveries are in the same log: `journalctl -t tvlink -b | grep 'Badge\|Recover'`.
-- `Tunnel: not connected` in `tvlink doctor`: `journalctl -u tvlink-tunnel -b` ([Cloudflare](cloudflare.md)).
+- `Tunnel: not connected` in `tvlink doctor`: the console's Logs page (Tunnel), or `journalctl -u tvlink-tunnel -b`
+  ([Cloudflare](cloudflare.md)).
+- The unit mends itself where it can: tvlink-watch (every 5 min) restarts a console or tunnel that is running but has
+  stopped answering, and reboots once a day at most for a kiosk that keeps failing to start; the nightly reboot also
+  runs when the tunnel is not connected, as the fault may be the unit's. Both log under Recovery on the Logs page.
 - Setup hotspot: `journalctl -u tvlink-hotspot -b` says when it started and stopped, and why (it never logs the name or
-  password); the console's Logs page has it under Wi-Fi Networks. The TV and the console's Wi-Fi page show how to join.
+  password); the console's Logs page has it under Network. The TV and the console's Wi-Fi page show how to join.
 - `journalctl -u tvlink-power -b`: power mode, clock, wakes and standbys, `TV reports ...`, motion sensor problems.
 - Synced content: `tvlink content status`, then `journalctl -u tvlink-content -b` (it logs changes, not every
   unchanged sync). `Failed ...: <file>: checksum does not match` means the server's file and manifest differ:
@@ -187,8 +210,26 @@ branch of it.
   is plugged in if the site has it, and the TV is on the right input.
 - Wi-Fi password changed: with `HOTSPOT=1`, wait for the TV to show `Wi-Fi setup: join tvlink-...`, join that
   network from a phone with the password shown, open `http://10.42.0.1`, log in, and set the network on the Wi-Fi
-  page; the hotspot stops and the unit joins it. Without it: take out the SD card, open `tvlink.conf` on any PC, set
-  `WIFI1_SSID` and `WIFI1_PSK` to the new network (in double quotes), put the card back and power on.
+  page; the hotspot stops and the unit joins it. Without it: fix it from the card (below). Turn `HOTSPOT=1` on for a
+  unit on Wi-Fi where nobody technical is on site: someone with a phone can then be talked through it.
+- A Wi-Fi change made from the console that leaves the unit unreachable for 2 min goes back by itself, as does a
+  tunnel token that does not connect where the old one did.
+
+### Fixing a unit from its card
+
+Short of imaging a new card: power the unit off, take out the SD card and put it in any computer. The boot
+partition (`bootfs`) opens on Windows, macOS and Linux.
+
+- **Settings:** edit `tvlink.conf` (values in double quotes), eg `WIFI1_SSID` and `WIFI1_PSK` for a new network, or
+  `BOARD_URL`. Put the card back and power on: they apply at once.
+- **HDMI and IR settings** (`HDMI_FORCE_HOTPLUG`, `RESOLUTION`, `POWER_METHOD=ir` and its pins): the unit writes
+  them into the boot files as it starts, so they take effect from the boot after: power it on, wait two minutes, then
+  power-cycle it once more.
+- **No picture after a boot change:** copy `cmdline.txt.orig` (tvlink keeps the first `cmdline.txt` it found) over
+  `cmdline.txt`, or remove `drm.edid_firmware=...` or `vc4.force_hotplug=1` from its one line.
+- **Read-only root stuck on:** remove `overlayroot=tmpfs` from `cmdline.txt`.
+- **Not on the card's boot partition:** the tunnel token, the console password and API tokens are on the root
+  partition, which Windows and macOS can't open; a reimage needs them set again.
 - With `USB_CONTENT=1`, a USB stick with a `tvlink` folder of images or videos plays while it is plugged in (when the
   page is down, or with `SOURCE=folder`), no PC needed.
 - A full-screen picture with a red `Offline, from ...` badge is the last good screen (`LAST_GOOD=1`): the page has not
@@ -200,7 +241,8 @@ branch of it.
 - Dead Pi: move its card to a spare Pi (same name and settings). Connect is tied to the Pi's serial number and signs
   out, so run `rpi-connect signin` on site.
 - Dead card: image a new one and provision it with the same hostname and page link; set `TUNNEL_TOKEN` again (it
-  lives on the card's root partition, not in tvlink.conf).
+  lives on the card's root partition, not in tvlink.conf). A spare card per site, provisioned ahead, makes this a
+  card swap.
 
 ## Read-only root (optional)
 

@@ -85,4 +85,5 @@ token. Nothing in tvlink depends on it: any domain on Cloudflare works the same 
 - What the fleet console last heard from each unit, and the screenshots, are kept in memory: after a restart, a unit
   that is down shows no last seen until it answers again.
 - Thumbnails are the units' full screenshots, fetched once per new screenshot.
-- No alerts: the overview shows the state when you look.
+- No alerts: the overview shows the state when you look. Cloudflare's tunnel health notifications tell you when a
+  unit's tunnel goes down ([Cloudflare](cloudflare.md)).
