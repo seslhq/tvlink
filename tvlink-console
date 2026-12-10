@@ -1215,13 +1215,9 @@ class Handler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
     def do_GET(self):
-        self.route("GET")
+        self.route(self.command)
 
-    def do_POST(self):
-        self.route("POST")
-
-    def do_DELETE(self):
-        self.route("DELETE")
+    do_POST = do_DELETE = do_GET
 
     # Replies
 
