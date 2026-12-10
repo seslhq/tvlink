@@ -1331,11 +1331,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("Request too large")
         return self.rfile.read(n).decode(errors="replace") if n else ""
 
-    def body(self):
-        return self.raw
-
     def form(self):
-        return {k: v[0] for k, v in parse_qs(self.body(), keep_blank_values=True).items()}
+        return {k: v[0] for k, v in parse_qs(self.raw, keep_blank_values=True).items()}
 
     def route(self, method):
         url = urlsplit(self.path)
@@ -1350,7 +1347,6 @@ class Handler(BaseHTTPRequestHandler):
         self.unit, self.base, self.name = LOCAL, "", "Fleet" if FLEET else socket.gethostname()
         self.nav = FLEET_NAV if FLEET else NAV
         try:
-            self.raw = ""
             self.raw = self.read_body()  # all of it, before the deadline
             self.connection.settimeout(self.timeout)
             self.via_tunnel = self.from_tunnel()
@@ -1881,7 +1877,7 @@ class Handler(BaseHTTPRequestHandler):
         data = {}
         if method == "POST":
             try:
-                data = json.loads(self.body() or "{}")
+                data = json.loads(self.raw or "{}")
             except (ValueError, RecursionError):  # json raises RecursionError on deep nesting
                 return self.json(400, {"error": "Body is not JSON"})
             if not isinstance(data, dict):
