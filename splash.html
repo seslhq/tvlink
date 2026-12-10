@@ -113,7 +113,8 @@
     $("claim").hidden = !s.claim;
     $("claim-url").textContent = `http://${s.name}.local`;
     $("claim-code").textContent = s.claim || "";
-    $("device").textContent = [s.name, s.ip || "No IP"].filter(Boolean).join(" · ");
+    // Wired or Wi-Fi, as the live page's badge says it
+    $("device").textContent = [s.name, s.link, s.ip || "No IP"].filter(Boolean).join(" · ");
     $("about").textContent = [s.version && `v${s.version}`, "github.com/seslhq/tvlink"].filter(Boolean).join(" · ");
   }
 
