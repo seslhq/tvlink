@@ -14,11 +14,10 @@ says() { grep -q "$1" <<<"$out"; }
 no() { ! "$@"; }
 t=$(mktemp -d) || exit 1
 trap 'command rm -rf "$t"' EXIT
-# Stand-ins: root as far as tvlink asks, no services to restart, and no flush (macOS sync takes no file).
+# Stand-ins: root as far as tvlink asks, no services to restart, and no flush.
 mkdir "$t/bin" "$t/edid"
 printf '#!/bin/sh\necho 0\n' >"$t/bin/id"
 printf '#!/bin/sh\nexit 0\n' >"$t/bin/sync"
-command -v flock >/dev/null || cp "$t/bin/sync" "$t/bin/flock" # macOS: no lock, so no lock checks below
 # systemctl is-active says $TL_ACTIVE, restart fails with $TL_FAIL set; systemd-run and curl note their arguments,
 # and curl "downloads" $TL_FILE.
 # shellcheck disable=SC2016 # the stubs' own $
@@ -52,8 +51,7 @@ check "... nothing written" setting IDLE_MIN=7
 out=$(tl set NOPE=1); check "an unknown key refused" says 'Unknown setting'
 check "no temp file left" no test -e "$TVLINK_CONF.tmp"
 (umask 077 && tl set IDLE_MIN=8 >/dev/null)
-check "... modes whatever the caller's umask" test "$(stat -c %a "$TVLINK_CONF" 2>/dev/null ||
-  stat -f %Lp "$TVLINK_CONF")" = 644
+check "... modes whatever the caller's umask" test "$(stat -c %a "$TVLINK_CONF")" = 644
 cp "$TVLINK_CONF" "$t/conf.was"
 out=$(tl set "WIFI1_SSID=Joe's Cafe"); check "a ' in a value saved" setting "WIFI1_SSID=Joe's Cafe"
 out=$(printf "WIFI1_PSK=it's a secret\n" | tl set --stdin); check "... in a password too" \
@@ -172,14 +170,12 @@ mkdir -p "$t/ubin" "$t/usb/tvlink"
 chmod 755 "$t"/ubin/*
 printf 'USB_CONTENT=1\n' >"$t/usb.conf"
 usb() { TL_MNT=$t/mnt PATH=$t/ubin:$PATH TVLINK_USB=$t/usb TVLINK_CONF=$t/usb.conf "$PWD/tvlink" usb "$@" 2>&1; }
-if [ ! -e "$t/bin/flock" ]; then
-  usb mount sda1 >"$t/usb1.out" & usb mount sdb1 >"$t/usb2.out" & wait
-  check "USB: two sticks at once, one mounted" test "$(grep -c . "$t/mnt")" = 1
-  check "... the other is told one is in use" grep -q 'another stick is in use' "$t/usb1.out" "$t/usb2.out"
-  check "... mount not given the lock (a FUSE daemon would keep it)" test ! -e "$t/mnt.fd7"
-  d=$(cat "$t/mnt")
-  out=$(usb unmount "${d#/dev/}"); check "... pulled out: unmounted" test ! -s "$t/mnt"
-fi
+usb mount sda1 >"$t/usb1.out" & usb mount sdb1 >"$t/usb2.out" & wait
+check "USB: two sticks at once, one mounted" test "$(grep -c . "$t/mnt")" = 1
+check "... the other is told one is in use" grep -q 'another stick is in use' "$t/usb1.out" "$t/usb2.out"
+check "... mount not given the lock (a FUSE daemon would keep it)" test ! -e "$t/mnt.fd7"
+d=$(cat "$t/mnt")
+out=$(usb unmount "${d#/dev/}"); check "... pulled out: unmounted" test ! -s "$t/mnt"
 printf '/dev/sda1\n/dev/sdb1\n' >"$t/mnt" # stacked, as an older version could leave them
 out=$(usb unmount sda1); check "USB: a stick under another is unmounted" no grep -qx /dev/sda1 "$t/mnt"
 check "... and says so" says '^/dev/sda1: unmounted$'
@@ -318,33 +314,31 @@ check "... the trusted one stays" cmp -s "$key" "$t/key.was"
 check "... nothing left beside it" no test -e "$key.dl" -o -e "$key.tmp"
 out=$(TL_FILE=$t/a-file-that-is-not-there apt tunnel repo); check "... no download: fails" no test $? = 0
 
-if [ ! -e "$t/bin/flock" ]; then
-  echo "== Lock"
-  for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done
-  check "two sets at once both saved" setting SLIDE_SECONDS=23
-  check "... the other too" setting TV_ON=03:00
-  # A set reads the settings again once it holds the lock: the pins as they are then, defaults for keys gone since
-  lockset() { # hand edit (a function), then set args...
-    local edit=$1
-    shift
-    flock "$TVLINK_LOCK" sleep 1.5 &
-    sleep 0.5
-    tl set "$@" >"$t/set.out" &
-    sleep 0.3
-    "$edit"
-    wait
-    out=$(cat "$t/set.out")
-  }
-  tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
-  add_rx() { printf 'IR_RX_PIN=5\n' >>"$TVLINK_CONF"; }
-  drop_tx() { sed -i 's/^IR_TX_PIN=/#&/' "$TVLINK_CONF"; }
-  lockset add_rx IR_TX_PIN=5
-  check "set: the IR pins as they are under the lock" says "can't be the same GPIO"
-  tl set IR_TX_PIN=6 IR_RX_PIN=23 >/dev/null
-  lockset drop_tx IR_RX_PIN=18
-  check "... a key commented out is its default again (18)" says "can't be the same GPIO"
-  tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
-fi
+echo "== Lock"
+for i in 1 2 3; do tl set SLIDE_SECONDS=$((i + 20)) >/dev/null & tl set TV_ON=0$i:00 >/dev/null & wait; done
+check "two sets at once both saved" setting SLIDE_SECONDS=23
+check "... the other too" setting TV_ON=03:00
+# A set reads the settings again once it holds the lock: the pins as they are then, defaults for keys gone since
+lockset() { # hand edit (a function), then set args...
+  local edit=$1
+  shift
+  flock "$TVLINK_LOCK" sleep 1.5 &
+  sleep 0.5
+  tl set "$@" >"$t/set.out" &
+  sleep 0.3
+  "$edit"
+  wait
+  out=$(cat "$t/set.out")
+}
+tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
+add_rx() { printf 'IR_RX_PIN=5\n' >>"$TVLINK_CONF"; }
+drop_tx() { sed -i 's/^IR_TX_PIN=/#&/' "$TVLINK_CONF"; }
+lockset add_rx IR_TX_PIN=5
+check "set: the IR pins as they are under the lock" says "can't be the same GPIO"
+tl set IR_TX_PIN=6 IR_RX_PIN=23 >/dev/null
+lockset drop_tx IR_RX_PIN=18
+check "... a key commented out is its default again (18)" says "can't be the same GPIO"
+tl set IR_TX_PIN=18 IR_RX_PIN=23 >/dev/null
 check "the lock is root's alone (any reader could hold it)" test "$(stat -c %a "$TVLINK_LOCK")" = 600
 chmod 644 "$TVLINK_LOCK" && tl set IDLE_MIN=8 >/dev/null
 check "... one made readable by all is mended" test "$(stat -c %a "$TVLINK_LOCK")" = 600
@@ -404,16 +398,14 @@ mv "$t/lock.was" "$TVLINK_LOCK"
 rm -f "$t/run.args"
 out=$(TL_ACTIVE=active tl reboot); check "tvlink reboot: not while tvlink-update runs" says 'install or settings'
 check "... no reboot" test ! -e "$t/run.args"
-if [ ! -e "$t/bin/flock" ]; then
-  flock "$TVLINK_LOCK" sleep 3 &
-  sleep 1
-  check "nightly reboot: not while install.sh holds the lock" no gate
-  out=$(tl reboot); check "tvlink reboot: not while it does" says 'install or settings change'
-  out=$(tl update "$c1" "$sum"); check "tvlink update: not while it does" says 'install or settings change'
-  tl set IDLE_MIN=9 >/dev/null
-  check "tvlink set waits for it, then saves" setting IDLE_MIN=9
-  wait
-fi
+flock "$TVLINK_LOCK" sleep 3 &
+sleep 1
+check "nightly reboot: not while install.sh holds the lock" no gate
+out=$(tl reboot); check "tvlink reboot: not while it does" says 'install or settings change'
+out=$(tl update "$c1" "$sum"); check "tvlink update: not while it does" says 'install or settings change'
+tl set IDLE_MIN=9 >/dev/null
+check "tvlink set waits for it, then saves" setting IDLE_MIN=9
+wait
 # The probe and the gate with a board: curl answers $TL_HEAD to HEAD and $TL_GET to GET (000: no answer), and ip
 # gives a default route unless TL_ROUTE is blank.
 mkdir "$t/probe"
@@ -487,8 +479,7 @@ cec() {
     "$PWD/tvlink" "$@" 2>&1
 }
 out=$(cec status); check "tvlink status over CEC as root: the TV's answer" says '^on$'
-check "... under a lock only root can open" test "$(stat -c %a "$t/cec.lock" 2>/dev/null ||
-  stat -f %Lp "$t/cec.lock")" = 600
+check "... under a lock only root can open" test "$(stat -c %a "$t/cec.lock")" = 600
 lock=$t/nowhere/lock
 out=$(cec status); check "... root with no lock: unknown, nothing asked" says '^unknown$'
 out=$(PATH=$t/user:$PATH cec status); check "... not root: asked without the lock, which it can't open" says '^on$'
