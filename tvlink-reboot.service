@@ -5,10 +5,11 @@ Description=tvlink planned nightly reboot
 
 [Service]
 Type=oneshot
-# Skips tonight in the first hour after boot, while an install or update runs (it would stop halfway), and while a
-# configured board is unreachable with the unit's network up (up to a week): a reboot would swap the last good board
-# for the splash. With no route, the setup hotspot up, or a tunnel that is not connected it reboots: the fault may be
-# the unit's. Local content and unconfigured units always reboot.
+# Skips tonight in the first hour after boot (eg a timer fired by a clock jump), while an install or update runs (it
+# would stop halfway), and while a configured board is unreachable with the unit's network up (up to a week): a reboot
+# would swap the last good board for the splash. With no route, the setup hotspot up, or a tunnel that is not
+# connected it reboots: the fault may be the unit's (wedged Wi-Fi, a wrong clock), and Cloudflare is up far more often
+# than any one board. Local content and unconfigured units always reboot.
 ExecCondition=/usr/local/bin/tvlink check
 # Marks the reboot as planned, so POWER_MODE=manual does not treat it as a power cut and wake the TV.
 # Leading -: a write-protected boot partition must not block the reboot.
