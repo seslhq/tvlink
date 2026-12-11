@@ -20,6 +20,16 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Tokens Out of the Way
+
+`81c6918`, 2026-12-11
+
+API tokens move off the menu to the foot of Settings, and say which fleet uses each.
+
+- Improved: **API Tokens** opens from Settings; each token shows who uses it, a fleet's own named *The fleet on* its
+  server, and Revoke warns that a fleet using it needs the unit added again.
+- Improved: the fleet's *New Unit* asks for the console password; *Use an API token instead* holds the token field.
+
 ## Saved Networks at a Glance
 
 `cb006fd`, 2026-12-11
