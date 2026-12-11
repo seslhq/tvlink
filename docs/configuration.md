@@ -75,8 +75,9 @@ logged and the TV's own mode stays.
 ## Alerts
 
 With `ALERT_URL` set, `tvlink watch` (every 5 min) posts when something needs a look: the Pi hot or throttling,
-undervoltage, a kiosk restarting in a loop, a tunnel down, a failed install; again once a day while it lasts, and once
-when it is back to normal ([operations](operations.md#alerts)). Each is one JSON POST that chat services show as is:
+undervoltage, a kiosk restarting in a loop, a tunnel down, a failed install, a TV that won't go to standby; again
+once a day while it lasts, and once when it is back to normal ([operations](operations.md#alerts)). Each is one JSON
+POST that chat services show as is:
 
 ```json
 {"text": "tv-lobby-01: Pi at 81.2 °C, throttling", "content": "tv-lobby-01: Pi at 81.2 °C, throttling",

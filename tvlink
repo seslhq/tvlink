@@ -57,6 +57,7 @@ NET_RUN=${TVLINK_RUN:-/run} # tvlink net: Wi-Fi profiles in RAM and what it load
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
 LAST_INSTALL=${TVLINK_LAST_INSTALL:-/var/lib/tvlink/last-install} # install.sh's result: when, what, how it went
 THERMAL=${TVLINK_THERMAL:-/sys/class/thermal/thermal_zone0/temp} # the Pi's temperature, millidegrees C (none in a VM)
+STANDBY=${TVLINK_STANDBY:-/run/tvlink-power-standby} # since when tvlink-power's standby gets no answer: watch_alerts
 HWMON=${TVLINK_HWMON:-/sys/class/hwmon} # the Active Cooler's fan (pwmfan) and the undervoltage alarm (rpi_volt)
 ALERT_RE=$'^https?://[^[:space:][:cntrl:]"\'\\\\]+$' # ALERT_URL: no space, quote or backslash (curl's config)
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
@@ -1309,6 +1310,7 @@ alert() { # event rank text [key]
 # tvlink watch's alerts: the Pi's heat and power, a kiosk in a restart loop, a tunnel down, a failed install.
 watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), kiosk restarts since the last run
   local thr rank=0 words=(normal hot throttling critical) line day hm how a=${TVLINK_ALERTS:-/var/lib/tvlink/alerts}
+  local sb now
   mkdir -p "$a" || return 1 # on the card, so a clear outlives a reboot (in RAM with the overlay on)
   pi_heat
   thr=$(timeout 5 vcgencmd get_throttled 2>/dev/null) && thr=${thr#*=} # eg throttled=0x50005; root only on a Pi 5
@@ -1328,6 +1330,12 @@ watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), 
     1) alert tunnel 2 "the tunnel has not connected for two checks" ;;
     0) alert tunnel 0 "back to normal: the tunnel is $([ -s "$TUNNEL" ] && echo connected || echo off)" ;;
   esac
+  sb=$(head -c 20 "$STANDBY" 2>/dev/null) && now=$(date +%s) # tvlink-power's: when a standby first failed
+  if [[ $sb =~ ^[0-9]+$ ]] && ((now - sb >= 1800)); then
+    alert standby 2 "the TV did not go to standby: $POWER_METHOD got no answer for $(((now - sb) / 60)) min. Turn it\
+ off by hand, check its HDMI-CEC setting, or try another POWER_METHOD"
+  else alert standby 0 "back to normal: the TV answers power commands again"
+  fi
   line=$(head -n 1 "$LAST_INSTALL" 2>/dev/null) && read -r day hm how <<<"$line"
   if [[ $how == *failed* ]]; then alert update 2 "install at $day $hm $how" "$line"
   elif [ -n "$how" ]; then alert update 0 "back to normal: install at $day $hm $how"

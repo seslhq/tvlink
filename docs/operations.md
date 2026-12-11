@@ -94,6 +94,7 @@ With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch ch
 | `kiosk` | 3 or more kiosk restarts since the last check: the page or browser is crashing in a loop | `warning` |
 | `tunnel` | A tunnel that is set but has not connected for two checks in a row | `warning` |
 | `update` | The last install failed: on each new failure, then daily while it is still the last install | `warning` |
+| `standby` | The TV did not go to standby: a standby command has had no answer for 30 min or more (OLED panels need standby for their compensation) | `warning` |
 
 - Each is sent when it starts, again when it gets worse (eg `hot` to `throttling`), once a day while it lasts, and
   once when it clears (`back to normal`, severity `info`). `sudo tvlink alert test` sends `test`.

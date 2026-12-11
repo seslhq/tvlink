@@ -569,7 +569,7 @@ out=$(TL_FILE=$t/a.tar.gz get --force "$c1"); check "... a commit installs, with
 echo "== Heat and alerts"
 # Stand-ins: the Pi's sysfs files here; curl notes its arguments and stdin (its config) and fails with $TL_CURL set;
 # vcgencmd says $TL_THR; systemctl gives $TL_RESTARTS kiosk restarts and an active tunnel with $TL_TUN set.
-# Alert state in $t/al/alerts.
+# Alert state in $t/al/alerts, tvlink-power's standby marker $t/al/standby.
 mkdir -p "$t/al/bin" "$t/al/hwmon/hwmon0" "$t/al/hwmon/hwmon1" "$t/al/watch"
 echo pwmfan >"$t/al/hwmon/hwmon0/name" && echo 3200 >"$t/al/hwmon/hwmon0/fan1_input"
 echo rpi_volt >"$t/al/hwmon/hwmon1/name" && echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
@@ -588,7 +588,7 @@ chmod 755 "$t"/al/bin/*
 url=https://hooks.example.com/services/T0/B0/s3cr3t
 printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf"
 export TVLINK_THERMAL=$t/al/temp TVLINK_HWMON=$t/al/hwmon TVLINK_LAST_INSTALL=$t/al/last-install TL_CURL='' TL_THR=''
-export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts
+export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts TVLINK_STANDBY=$t/al/standby
 al() { PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" "$@" 2>&1; }
 sent() { cat "$t/al/curl.in" 2>/dev/null; : >"$t/al/curl.in"; } # what curl was given since the last look
 # The last JSON body curl was given: its fields, as Python reads them
@@ -687,11 +687,20 @@ check "... a trailing space (no version): sent" says '^Alert sent: install at 20
 watch; check "... once" no says Alert
 echo '2026-01-04 02:30 installed 0.1.1' >"$TVLINK_LAST_INSTALL" && watch && watch && watch
 check "... installed: back to normal" says '^Alert sent: back to normal: install at 2026-01-04 02:30 installed 0.1.1$'
+# standby: tvlink-power marks when a standby first failed; an alert at 30 min, once, cleared as the others
+echo $(($(date +%s) - 600)) >"$TVLINK_STANDBY" && sent >/dev/null && watch
+check "standby: failing 10 min: nothing" no says standby
+echo $(($(date +%s) - 2400)) >"$TVLINK_STANDBY" && watch
+check "... 40 min: sent" says '^Alert sent: the TV did not go to standby: cec got no answer for 40 min. Turn it off'
+check "... as a warning" body 'assert (d["event"], d["severity"], d["state"]) == ("standby", "warning", "on")'
+watch; check "... once" no says Alert
+rm "$TVLINK_STANDBY" && watch && watch; check "... gone: no clear for 10 min" no says Alert
+watch; check "... 15 min: back to normal" says '^Alert sent: back to normal: the TV answers power commands again$'
 check "watch: the URL never in its log" no grep -rq s3cr3t "$t/al/watch.out" "$t/al/curl.args"
 sent >/dev/null && temp 90000
 PATH=$t/al/bin:$PATH TVLINK_CONF=$t/none TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
 check "... no ALERT_URL: nothing sent" test -z "$(sent)"
-unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS
+unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS TVLINK_STANDBY
 
 echo "== Units and sudoers"
 if command -v systemd-analyze >/dev/null && command -v visudo >/dev/null; then
