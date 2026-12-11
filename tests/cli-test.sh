@@ -185,6 +185,12 @@ check "a tab kept" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI2
 echo "== Local content, USB sticks and the read-only root"
 mkdir "$t/tvlink" && touch "$t/tvlink/a,b.jpg" "$t/tvlink/c.png" "$t/tvlink/.d.png"
 out=$(tl doctor); check "doctor: a file name with a comma counted once" says '^Local files: 2 (SD card)$'
+check "... no token warning without one in the conf" no says '^TUNNEL_TOKEN in tvlink.conf'
+cp "$TVLINK_CONF" "$t/conf.keep" && printf ' TUNNEL_TOKEN = "eyJh" # pasted\r\n' >>"$TVLINK_CONF"
+out=$(tl doctor); check "... a token in the conf: ignored, and said so" says '^TUNNEL_TOKEN in tvlink.conf: ignored'
+out=$(tl keys --json); check "... never shown as set from it" \
+  json "assert {k['key']: k for k in d['keys']}['TUNNEL_TOKEN']['value'] == ''"
+mv "$t/conf.keep" "$TVLINK_CONF"
 command rm -r "$t/tvlink"
 # Stand-ins: a FAT partition on a USB disk; mount and umount keep a stack of sources in $TL_MNT, as findmnt lists them
 mkdir -p "$t/ubin" "$t/usb/tvlink"

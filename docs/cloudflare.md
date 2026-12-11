@@ -48,7 +48,8 @@ Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: conne
 
 - The token is a key to the unit's console from the internet, so it is kept as a root-only file,
   `/etc/tvlink/tunnel-token`, never in `tvlink.conf` on the SD card's FAT partition (which any PC can read). Pages,
-  the API and `tvlink show` only say `(set)`. A new card needs it set again.
+  the API and `tvlink show` only say `(set)`. A new card needs it set again. A `TUNNEL_TOKEN=` line put in
+  tvlink.conf is ignored, and `tvlink doctor` and the console's Status say to delete it.
 - cloudflared gets it from systemd as a credential only it can read, runs as a throwaway user, and never has it on its
   command line.
 - Turn the tunnel off by clearing Tunnel Token (tick Clear and Save) or `sudo tvlink set TUNNEL_TOKEN=`: the service
@@ -63,6 +64,13 @@ Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: conne
 - Be told when a unit goes dark: in the Cloudflare dashboard, Notifications, add one for Tunnel Health Alert (a
   tunnel going down or degraded), by email or webhook. Each unit sends its own alerts too (heat, power, kiosk,
   tunnel, install) to `ALERT_URL` ([configuration](configuration.md)); this covers a unit that can't.
+
+## Claim through the tunnel
+
+A unit for a site you can't reach on its network is set up on a bench ([setup](setup.md#set-up-on-a-bench)), but its
+console can be claimed from anywhere once the tunnel is up: put Access in front of its hostname first (below), set the
+token over SSH, then open `https://HOST` and enter the code from `sudo tvlink console claim`. With Access, only people
+it lets in see the claim page; never leave a unit with a tunnel unclaimed.
 
 ## Access in front of every unit
 

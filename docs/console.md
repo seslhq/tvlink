@@ -99,7 +99,7 @@ blank field keeps the current one, and Clear removes it.
   tunnel with HTTPS in front of it: `TUNNEL_TOKEN` and Cloudflare Access ([Cloudflare](cloudflare.md)). The console
   listens on every address, IPv6 included; to keep it off the network altogether (the tunnel only), add a drop-in
   (`sudo systemctl edit tvlink-console`) with `Environment=TVLINK_CONSOLE_ADDR=127.0.0.1` (the setup hotspot then
-  can't reach it either); claim it first, through the network, or with an SSH forward. No header authenticates
+  can't reach it either); claim it first, through the network, its tunnel, or an SSH forward. No header authenticates
   anyone, including those Access adds: every request needs a session or an API token.
 
 ## API
