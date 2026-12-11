@@ -328,6 +328,7 @@ class Power:
         self.mode, self.on, self.off, self.idle, self.cut_end, self.tv, self.pir = mode, on, off, idle, cut_end, tv, pir
         self.clock, self.override, self.wall, self.mono, self.mark = clock, override, wall, mono, mark
         self.link, self.linked, self.dropped = link, None, None  # HDMI hotplug; when it dropped in on-time
+        self.offs = []  # when the TV went off by itself in on-time, the last 24 h (ponytail: a restart forgets them)
         self.trusted = clock()
         self.prev, self.next_check, self.motion_at, self.state, self.held = None, 0.0, None, None, None
         self.answered = self.silent = self.woke = False
@@ -413,9 +414,11 @@ class Power:
             if dropped and seen == "unknown" and send in (None, "recheck") and linked == "disconnected":
                 send = "wake"  # silent because it is gone (or never answers: IR): wake it now, no recheck
             if dropped and send in ("on", "wake"):
-                print(f"TV off on its own in on-time (link lost at {dropped:%H:%M:%S}): waking it. If this keeps "
-                      "happening, turn off the TV's Auto Power Off (auto standby, often 4 h without its remote)",
-                      flush=True)
+                self.offs = [t for t in self.offs if now - t < 86400] + [now]
+                n = len(self.offs)  # one is someone with the remote; more is likely the TV's own timer
+                print(f"TV went off in on-time (link lost at {dropped:%H:%M:%S}; its remote, or its own Auto Power "
+                      "Off): waking it" + (f". {n} times in 24 h: turn off the TV's Auto Power Off (auto standby)"
+                                           if n > 1 else ""), flush=True)
             self.silent = send == "recheck"
             if self.silent:
                 nxt = now + 30
@@ -622,7 +625,18 @@ def test():
     sent, _, log = sim("schedule", hours=20, every=5, answers=gone, at=off12, link=follows)
     assert [a for t, a in sent if 9 * 3600 <= t < 19 * 3600] == ["wake"], sent
     assert (9 * 3600 + 110, "wake") in sent and (19 * 3600, "off") in sent, sent
-    assert log.count("HDMI link lost") == 1 and log.count("TV off on its own in on-time (link lost at 12:01:40)") == 1
+    assert log.count("HDMI link lost") == 1 and "TV went off in on-time (link lost at 12:01:40; its remote" in log
+    assert "times in 24 h" not in log  # once: maybe someone with the remote
+    # Twice in 24 h (12:01:40, 14:01:40): the second names the TV's Auto Power Off
+    twice = lambda t, tv: t in (9 * 3600 + 100, 11 * 3600 + 100) and tv.update(power="off")
+    log = sim("schedule", hours=20, every=5, answers=gone, at=twice, link=follows)[2]
+    lines = [ln for ln in log.splitlines() if ln.startswith("TV went off")]
+    assert len(lines) == 2 and "times in 24 h" not in lines[0], lines
+    assert lines[1].endswith(". 2 times in 24 h: turn off the TV's Auto Power Off (auto standby)"), lines
+    # ... but not a day apart (12:01:40, then 12:01:45 the next day)
+    apart = lambda t, tv: t in (9 * 3600 + 100, 33 * 3600 + 105) and tv.update(power="off")
+    log = sim("schedule", hours=34, every=5, answers=gone, at=apart, link=follows)[2]
+    assert log.count("TV went off") == 2 and "times in 24 h" not in log, log
     sent, _, log = sim("schedule", hours=10, every=5, answers=gone, at=off12)
     wake = [t for t, a in sent if a == "wake"]
     assert len(wake) == 1 and 9 * 3600 + 130 <= wake[0] <= 9 * 3600 + POLL + 30 and "link lost" not in log, sent
@@ -638,7 +652,7 @@ def test():
     bounce = lambda t, tv: "disconnected" if 9 * 3600 + 100 <= t < 9 * 3600 + 105 else "connected"
     sent, _, log = sim("schedule", hours=10, every=5, answers=gone, link=bounce)
     assert [a for t, a in sent if t >= 9 * 3600] == [] and log.count("HDMI link lost") == 1, sent
-    assert "on its own" not in log
+    assert "TV went off" not in log
     # A send that fails (IR can't send, no CEC answer) is sent again after 30 s, then 2, 5, 15 min, then hourly, until
     # it gets through or is no longer wanted
     sent, _, log = sim("schedule", "ir", hours=4, fails={1})
