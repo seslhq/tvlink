@@ -610,9 +610,18 @@ def status(brief=False):
             "code": s.get("code", ""), "host": s.get("host", ""),
             "tv": tv or "unknown", "method": power_method(sch), "tunnel": tunnel or "unknown", "uptime": uptime(),
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
-            "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(),
+            "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(), "access": access(),
             "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None}
+
+
+ACCESS = {"off": 0.0, "on": False}  # through the tunnel: when a request last came without Access's JWT; one with it
+
+
+def access():
+    """Whether Cloudflare Access is in front of the tunnel: off for a day after a request without its JWT (a forged
+    header can't clear it), on once one had it, else unknown. A hostname left out of the Access app shows here."""
+    return "off" if time.time() - ACCESS["off"] < 86400 else "on" if ACCESS["on"] else "unknown"
 
 
 def on_screen():
@@ -947,7 +956,7 @@ def remote_heat(h):
 # A unit's status as the pages use it: these keys, these types, whatever the unit sent
 STATUS_TEXT = {"name": "", "ip": "", "version": "", "state": "", "screen": "Unknown", "badge": "", "badge_level": "",
                "code": "", "host": "", "tv": "unknown", "method": "", "tunnel": "", "content": "", "sync": "",
-               "override": "unknown", "overlay": "unknown"}
+               "override": "unknown", "overlay": "unknown", "access": "unknown"}
 
 
 class Remote:
@@ -2006,6 +2015,8 @@ class Handler(BaseHTTPRequestHandler):
             self.raw = self.read_body()  # all of it, before the deadline
             self.connection.settimeout(self.timeout)
             self.via_tunnel = self.from_tunnel()
+            if self.via_tunnel:  # Access adds its JWT to every request it lets through
+                ACCESS.update({"on": True} if self.headers.get("Cf-Access-Jwt-Assertion") else {"off": time.time()})
             host, origin = self.headers.get("Host", ""), self.headers.get("Origin", "")
             if not self.via_tunnel and not host_allowed(host, socket.gethostname(), HOSTS):
                 return self.reply(421, f"This console answers to its own name or address, not {host[:100]}: see "
@@ -2192,7 +2203,9 @@ class Handler(BaseHTTPRequestHandler):
         tv = f'{s["tv"].capitalize()} ({METHODS.get(s.get("method"), METHODS["cec"])[0]})'  # eg Unknown (Infrared)
         rows = [("Screen", f'<span class="pill {level}">{e(label)}</span>'), ("Board", e(s["host"] or "None")),
                 ("TV", e(tv)), ("Override", e(cap(s.get("override", "")))),
-                ("Tunnel", e(s.get("tunnel", "").title())), ("Read-Only Root", e(cap(s.get("overlay", "")))),
+                ("Tunnel", e(s.get("tunnel", "").title()) + (' <span class="pill warn">Without Cloudflare Access</span>'
+                                                               if s.get("access") == "off" else "")),
+                ("Read-Only Root", e(cap(s.get("overlay", "")))),
                 ("Setup Hotspot", e(f'On: {s["hotspot"]["ssid"]}' if isinstance(s.get("hotspot"), dict) else "Off")),
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
                 ("Pi Heat", heat_html(s.get("heat"))),
@@ -2525,7 +2538,9 @@ class Handler(BaseHTTPRequestHandler):
                                              'its address and its console password.</p>', "/"))
         cards, counts = [], {}
         rank = {"bad": 0, "warn": 1}  # what needs a look first, then by name
-        found = sorted(poll(units).items(), key=lambda kv: (rank.get(badge(kv[1][0])[0], 2), kv[0]))
+        open_ = lambda s: (s or {}).get("access") == "off"  # reached through its tunnel without Access
+        found = sorted(poll(units).items(), key=lambda kv: (min(rank.get(badge(kv[1][0])[0], 2), 2 - open_(kv[1][0])),
+                                                            kv[0]))
         for name, (s, err) in found:
             seen = SEEN.get(name)
             last = s or (seen or {}).get("status") or {}  # down: what it said last
@@ -2544,6 +2559,8 @@ class Handler(BaseHTTPRequestHandler):
                          f'<strong>{e(name)}</strong>'
                          f'<span class="pill {level}">{e(label)}</span>'
                          + (f'<p class="hint">{e(err)}</p>' if err else "")
+                         + ('<p class="hint">Reached through its tunnel without Cloudflare Access: add its hostname to '
+                            'the Access application.</p>' if open_(s) else "")
                          + "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl></a>")
         summary = ", ".join(f"{n} {label}" for label, n in sorted(counts.items(), key=lambda c: -c[1]))
         wall = "wall" in parse_qs(urlsplit(self.path).query)  # a page left open: loaded again each minute
@@ -3224,7 +3241,15 @@ def test_server(tmp):
         code, _, page, _ = login("four+word+phrase", Cf_Connecting_IP="203.0.113.9", Cookie=f"{cookie}; {known}")
         assert code == 303, page
         assert call("GET", "/login", Host="attacker.example")[0] == 200  # through the tunnel: any name
+        assert access() == "off" and status()["access"] == "off"  # no Access JWT: open to the internet
+        call("GET", "/login", Cf_Access_Jwt_Assertion="a.b.c")
+        assert access() == "off"  # a header anyone can send doesn't clear it
+        ACCESS.update(off=0.0, on=False)
+        call("GET", "/login", Cf_Access_Jwt_Assertion="a.b.c")
+        assert access() == "on"
         tunnel[0] = None
+        call("GET", "/login")
+        assert access() == "on"  # not through the tunnel: no say
         assert call("GET", "/login", Host="attacker.example")[0] == 421 and call("GET", "/login", Host="localhost")[0]
         assert call("POST", "/login", "", Host=f"127.0.0.1:{port}", Origin="http://attacker.example")[0] == 403
         assert call("POST", "/login", f"csrf={csrf}", Cookie=cookie, Content_Type=form, Origin="null")[0] == 401
