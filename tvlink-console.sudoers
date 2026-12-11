@@ -15,5 +15,5 @@ Cmnd_Alias TVLINK_CONSOLE = /usr/local/bin/tvlink status, /usr/local/bin/tvlink 
   /usr/local/bin/tvlink logs recovery, /usr/local/bin/tvlink rollback, /usr/local/bin/tvlink updates pause, \
   /usr/local/bin/tvlink updates resume, /usr/local/bin/tvlink hold *, /usr/local/bin/tvlink unhold *, \
   /usr/local/bin/tvlink set --stdin, /usr/local/bin/tvlink update *, /usr/local/bin/tvlink override, \
-  /usr/local/bin/tvlink override *, /usr/local/bin/tvlink overlay *
+  /usr/local/bin/tvlink override *, /usr/local/bin/tvlink overlay *, /usr/local/bin/tvlink alert test
 tvlink-console ALL=(root) NOPASSWD: TVLINK_CONSOLE
