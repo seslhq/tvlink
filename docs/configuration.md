@@ -80,7 +80,7 @@ when it is back to normal ([operations](operations.md#alerts)). Each is one JSON
 
 ```json
 {"text": "tv-lobby-01: Pi at 81.2 °C, throttling", "content": "tv-lobby-01: Pi at 81.2 °C, throttling",
- "unit": "tv-lobby-01", "event": "heat", "severity": "warning", "state": "on", "version": "0.1.0+66cd5b5",
+ "unit": "tv-lobby-01", "event": "heat", "severity": "warning", "state": "on", "version": "66cd5b5",
  "time": "2026-12-08T10:15:00+11:00"}
 ```
 

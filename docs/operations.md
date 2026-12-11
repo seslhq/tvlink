@@ -186,11 +186,11 @@ Either way the install is safe to cut short:
   download; rolling back again returns to the newer one. A unit updated from a release older than this keeps none
   until its next install.
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
-  whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 0.1.0+66cd5b5`). The console restarts
+  whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.
 
-Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) names the commit, eg
-`0.1.0+66cd5b5`; install.sh run from a clone or copied folder shows `0.1.0` alone.
+Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) is the commit, eg
+`66cd5b5`; install.sh run from a clone or copied folder shows `dev`, as it can't know which commit it is.
 
 What you trust: the code comes from GitHub over HTTPS, and nothing signs it. Whoever controls this repository, a
 maintainer's account or GitHub itself could ship code that runs as root on every unit installed or updated after

@@ -179,9 +179,9 @@ rm -rf "$PREV"
 for ((i = 0; i < ${#put[@]}; i += 3)); do
   mkdir -p "${put[i + 2]%/*}" && install -m "${put[i]}" "${put[i + 1]}" "${put[i + 2]}.tvlink-new"
 done
-# The commit, from get.sh or tvlink update, goes in the version (eg 0.1.0+66cd5b5); a copied folder keeps the plain one.
+# The commit, from get.sh or tvlink update, is the version (eg 66cd5b5); a copied folder keeps dev.
 [[ ! ${TVLINK_COMMIT:-} =~ ^[0-9a-f]{40}$ ]] ||
-  sed -i "s/^VERSION=\(.*\)/VERSION=\1+${TVLINK_COMMIT:0:7}/" /usr/local/bin/tvlink.tvlink-new
+  sed -i "s/^VERSION=.*/VERSION=${TVLINK_COMMIT:0:7}/" /usr/local/bin/tvlink.tvlink-new
 sync
 placed=1
 for f in "${targets[@]}"; do

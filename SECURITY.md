@@ -24,6 +24,6 @@ Raspberry Pi, cloudflared) update by themselves.
 
 Fixes do not reach units by themselves. Watch this repository's security advisories (Watch, Custom, Security alerts on
 GitHub), and when one is published update each unit to a commit that has the fix. `tvlink doctor` and the console show
-the commit a unit runs (eg `0.1.0+66cd5b5`).
+the commit a unit runs (eg `66cd5b5`).
 
 A page link's key is a secret: never paste one into a report. Redact page keys, IP addresses and Wi-Fi names.
