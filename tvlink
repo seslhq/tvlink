@@ -92,24 +92,24 @@ IR_CODES|BRANDS learned|IR Codes|Built-in power codes for a TV brand, or learned
 IR_TX_PIN|number|IR Transmitter Pin|GPIO (BCM number) driving the IR LED. A change needs a reboot.
 IR_RX_PIN|number|IR Receiver Pin|GPIO (BCM number) of the IR receiver, to learn codes. Blank: none. Reboot to apply.
 RESOLUTION|text|Resolution|HDMI mode, eg 1920x1080@60. auto: the mode the TV prefers.
-HDMI_FORCE_HOTPLUG|0 1|Force HDMI Hotplug|1: HDMI0 stays connected while the TV is off or on another input. Reboot \
+HDMI_FORCE_HOTPLUG|0 1|Force HDMI Hotplug|HDMI0 stays connected while the TV is off or on another input. Reboot \
 to apply.
 OVERLAY_CORNER|bottom-right bottom-left top-right top-left off|Badge Corner|Corner of the status badge.
-SCREEN_SHIFT|1 0|Screen Shift|1: the page moves up to 3 px every 3 min and a steady badge dims, against burn-in on \
-OLED TVs. 0: off.
+SCREEN_SHIFT|1 0|Screen Shift|The page moves up to 3 px every 3 min and a steady badge dims, against burn-in on \
+OLED TVs.
 WIFI_COUNTRY|text|Wi-Fi Country|Two-letter code, eg AU. Blank keeps the one set in Imager.
 WIFI1_SSID|text|Network 1|Wi-Fi network name. Hidden networks work.
 WIFI1_PSK|secret|Password 1|Blank: an open network.
 WIFI2_SSID|text|Network 2|A second network, eg the next one when the site changes its Wi-Fi.
 WIFI2_PSK|secret|Password 2|Blank: an open network.
-HOTSPOT|0 1|Setup Hotspot|1: after Hotspot Minutes with no network, a Wi-Fi hotspot to reach the console from a \
+HOTSPOT|0 1|Setup Hotspot|After Hotspot Minutes with no network, a Wi-Fi hotspot to reach the console from a \
 phone; its name and password show on the TV.
 HOTSPOT_MIN|number|Hotspot Minutes|Minutes with no network before the setup hotspot starts.
 TUNNEL_TOKEN|secret|Tunnel Token|Cloudflare Tunnel token for this unit. Kept on the unit, not the SD card. Clear: off.
-USB_CONTENT|0 1|USB Content|1: a USB stick with a tvlink folder plays like local content, ahead of the rest.
+USB_CONTENT|0 1|USB Content|A USB stick with a tvlink folder plays like local content, ahead of the rest.
 CONTENT_URL|url|Content URL|https link to a manifest of files to sync and play as local content. Blank: off.
 CONTENT_SYNC_MIN|number|Content Sync Minutes|Minutes between syncs of Content URL.
-LAST_GOOD|0 1|Last Good Screen|1: keep an hourly screenshot of the live page, shown marked Offline at a start with no \
+LAST_GOOD|0 1|Last Good Screen|Keep an hourly screenshot of the live page, shown marked Offline at a start with no \
 network and no local content.
 BROWSER_RESTART|time|Browser Restart|Restart the browser daily at HH:MM, eg 04:00. Blank: never.
 NTP_SERVER|text|NTP Server|Time servers, eg ntp.example.com, where public ones are blocked. Blank: Debian defaults.
