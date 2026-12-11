@@ -39,7 +39,8 @@ main() {
   # shellcheck disable=SC2064 # expand now: dir is local
   trap "rm -rf '$dir'" EXIT
   echo "Downloading tvlink $ref"
-  curl -fsSL --proto =https --proto-redir =https -m 300 -o "$dir/tvlink.tar.gz" "$archive/$ref.tar.gz" ||
+  curl -fsSL -A 'tvlink (+https://github.com/seslhq/tvlink)' --proto =https --proto-redir =https -m 300 \
+    -o "$dir/tvlink.tar.gz" "$archive/$ref.tar.gz" ||
     die "Download failed: $archive/$ref.tar.gz"
   mkdir "$dir/src"
   tar -xzf "$dir/tvlink.tar.gz" -C "$dir/src" --strip-components=1 --no-same-owner || die "Can't unpack the archive"

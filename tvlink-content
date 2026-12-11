@@ -43,12 +43,24 @@ class HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 OPENER = urllib.request.build_opener(HttpsOnly)
 
+def user_agent():
+    """tvlink/VERSION (+repo) for every request: the VERSION line of the tvlink beside this program."""
+    try:
+        with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "tvlink")) as f:
+            version = next((line[8:].strip() for line in f if line.startswith("VERSION=")), "")
+    except OSError:
+        version = ""
+    return f"tvlink/{version or 'unknown'} (+https://github.com/seslhq/tvlink)"
+
+
+UA = user_agent()
+
 
 def fetch(url):
     """An open response for an https URL. Certificates checked as by Python (the system's CAs)."""
     if urllib.parse.urlsplit(url).scheme != "https":
         raise ValueError("not an https link")
-    return OPENER.open(urllib.request.Request(url, headers={"User-Agent": "tvlink"}), timeout=30)
+    return OPENER.open(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30)
 
 
 def ok_name(name):
@@ -380,6 +392,7 @@ def test_main():
 def test():
     import io
     global fetch, space
+    assert re.fullmatch(r"tvlink/\S+ \(\+https://github\.com/seslhq/tvlink\)", UA) and "unknown" not in UA, UA
     sha = lambda b: hashlib.sha256(b).hexdigest()
     base = "https://cdn.example.com/tv/manifest.json"
     entry = lambda name, body, **kw: {"name": name, "sha256": sha(body), "size": len(body), **kw}
