@@ -1136,7 +1136,7 @@ def claim(code, password, repeat):
 e = html.escape
 MARK = ('<svg viewBox="0 0 174 110" aria-hidden="true"><rect x="7" y="10" width="160" height="90" rx="16" fill="none" '
         'stroke="currentColor" stroke-width="14"/><circle cx="141" cy="74" r="12" fill="#2FD07A"/></svg>')
-NAV = (("/", "Status"), ("/settings", "Settings"), ("/actions", "Actions"), ("/logs", "Logs"), ("/wifi", "Wi-Fi"),
+NAV = (("/", "Status"), ("/settings", "Settings"), ("/actions", "Actions"), ("/logs", "Logs"), ("/wifi", "Network"),
        ("/update", "Update"), ("/tokens", "API Tokens"))
 FLEET_NAV = (("/", "Overview"), ("/units", "Units"))
 CSS = """:root { --ink: #0E1116; --paper: #F4F6F8; --muted: #9AA4B2; --live: #2FD07A; --warn: #F5A524; --bad: #F04438;
@@ -1637,7 +1637,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, self.page("Status", body, "/", flash, bad))
 
     def settings_page(self, method, form, wifi=False):
-        path, title = ("/wifi", "Wi-Fi") if wifi else ("/settings", "Settings")
+        path, title = ("/wifi", "Network") if wifi else ("/settings", "Settings")
         if method == "POST" and form.get("alert") == "test":  # Send Test Alert: to the saved ALERT_URL
             ok, msg = self.unit.alert_test()
             return self.flash_back(self.base + path, msg, not ok)
