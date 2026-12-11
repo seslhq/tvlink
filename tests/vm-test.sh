@@ -7,6 +7,13 @@
 # shellcheck disable=SC2317,SC2329 # section helpers run through check and within (0.10 and 0.11 codes)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+# The values the checks share
+PASSWORD=password12 # the console's, set at the claim (10 characters at least)
+CONF=/boot/firmware/tvlink.conf CONFIG_TXT=/boot/firmware/config.txt CMDLINE=/boot/firmware/cmdline.txt
+STATUS=/run/tvlink/status.js SCREEN=/run/tvlink/screen.jpg LAST=/var/lib/tvlink/last.jpg # the splash's, screenshots
+UPGRADES=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf # UPDATE_DAY's timer
+UNITS=/var/lib/private/tvlink-fleet/units.json # the fleet's
+TEST_BOARD=http://127.0.0.1:8080/ TVSIDE=/dev/tvside # the stand-ins: the board's server, the TV's CEC node
 failed=() logs=() # logs: journalctl matches for the section's units, shown on a FAIL
 check() { # name command...
   local name=$1
@@ -54,9 +61,9 @@ with open(sys.argv[1], "wb", buffering=0) as out:
 # side's node moves out of /dev/cec*, so tvlink only sees the Pi's.
 tv_up() { # the TV stand-in; cap is vivid's capture node
   local d
-  if [ ! -e /dev/tvside ]; then
+  if [ ! -e "$TVSIDE" ]; then
     modprobe vivid n_devs=1 node_types=0x101 num_inputs=1 input_types=3 num_outputs=1 output_types=1
-    mv "$(cec-ctl -D vivid -a vivid-000-vid-cap0 -A)" /dev/tvside
+    mv "$(cec-ctl -D vivid -a vivid-000-vid-cap0 -A)" "$TVSIDE"
   fi
   for d in /sys/class/video4linux/video*; do [ "$(cat "$d/name")" = vivid-000-vid-cap ] && cap=/dev/${d##*/}; done
   v4l2-ctl -d "$cap" --set-ctrl=hdmi_000_0_is_connected_to=2
@@ -65,10 +72,10 @@ tv_up() { # the TV stand-in; cap is vivid's capture node
 }
 tv() { # cec-follower options for the TV, or "unplugged" (nothing on the bus answers)
   pkill -x cec-follower && sleep 0.5
-  cec-ctl -d /dev/tvside --clear >/dev/null
+  cec-ctl -d "$TVSIDE" --clear >/dev/null
   [ "$1" = unplugged ] && return
-  cec-ctl -d /dev/tvside --tv >/dev/null
-  cec-follower -d /dev/tvside "$@" >>/run/tv.log 2>&1 &
+  cec-ctl -d "$TVSIDE" --tv >/dev/null
+  cec-follower -d "$TVSIDE" "$@" >>/run/tv.log 2>&1 &
   sleep 1
 }
 # Three hwsim radios: wlan0 is the Pi's; wlan1 and wlan2 move to their own namespace as the site's access points.
@@ -107,7 +114,7 @@ setInterval(() => {
 EOF
   systemctl -q is-active tvlink-test-board ||
     systemd-run -q --unit tvlink-test-board python3 -m http.server 8080 --bind 127.0.0.1 --directory /run/board
-  grep -qx BOARD_URL=http://127.0.0.1:8080/ <(tvlink show) || tvlink set BOARD_URL=http://127.0.0.1:8080/ >/dev/null
+  grep -qx "BOARD_URL=$TEST_BOARD" <(tvlink show) || tvlink set "BOARD_URL=$TEST_BOARD" >/dev/null
 }
 c=/run/tvlink-test-console
 mkdir -p "$c"
@@ -119,18 +126,18 @@ field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.a
 login() { # a console session, claiming it first on a new unit; t is its CSRF token
   if [ ! -e /var/lib/tvlink-console/password ]; then
     web /claim >/dev/null
-    web -d "csrf=$(csrf)" -d "code=$(tvlink console claim | sed -n 's/.*Code: //p')" -d password=vm-test-password \
-      -d repeat=vm-test-password /claim >/dev/null
+    web -d "csrf=$(csrf)" -d "code=$(tvlink console claim | sed -n 's/.*Code: //p')" -d password="$PASSWORD" \
+      -d repeat="$PASSWORD" /claim >/dev/null
   fi
   command rm -f "$c/jar"
-  web /login >/dev/null && web -d "csrf=$(csrf)" -d password=vm-test-password /login >/dev/null
+  web /login >/dev/null && web -d "csrf=$(csrf)" -d password="$PASSWORD" /login >/dev/null
   web / >/dev/null && t=$(csrf)
 }
 session() { [ -n "${t:-}" ] || login; } # once a run: the console's own checks log in, and get.sh's again
 # Well formed (account, tunnel and secret), but no such tunnel: cloudflared reaches Cloudflare and is refused.
 fake=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(head -c 32 /dev/zero |
   base64)" | base64 -w0)
-arg() { tr ' ' '\n' </boot/firmware/cmdline.txt | grep -cx "$1"; } # times a kernel argument is there
+arg() { tr ' ' '\n' <"$CMDLINE" | grep -cx "$1"; } # times a kernel argument is there
 png() { # RRGGBB: a small PNG of that colour, on stdout
   python3 -c 'import struct, sys, zlib
 w, h, rgb = 64, 36, bytes.fromhex(sys.argv[1])
@@ -153,8 +160,8 @@ else:
 }
 near() { python3 -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1:]); sys.exit(max(abs(i - j) for i, j in
   zip(a, b)) > 24)' "$1" "$2"; }
-shows() { tvlink screenshot >/dev/null 2>&1 && near "$(img /run/tvlink/screen.jpg 960 540)" "$1"; }
-from() { grep -q "\"source\":\"$1\"" /run/tvlink/status.js; }
+shows() { tvlink screenshot >/dev/null 2>&1 && near "$(img "$SCREEN" 960 540)" "$1"; }
+from() { grep -q "\"source\":\"$1\"" "$STATUS"; }
 pids() { echo "$(pgrep -u kiosk -o -x cage) $(pgrep -u kiosk -o -x chromium)"; }
 board=112233 # the test board's background
 d=/run/tvlink-test-content
@@ -296,9 +303,9 @@ heard() { # command...: the scancodes decoded while it runs, and up to 6 s from 
 }
 # manual: a restart that is not after a power cut sends nothing, so only the checks send
 tvlink set POWER_MODE=manual POWER_METHOD=ir IR_CODES=samsung >/dev/null
-check "IR transmitter overlay in config.txt" grep -qx 'dtoverlay=gpio-ir-tx,gpio_pin=18' /boot/firmware/config.txt
+check "IR transmitter overlay in config.txt" grep -qx 'dtoverlay=gpio-ir-tx,gpio_pin=18' "$CONFIG_TXT"
 check "... and the receiver's, mapping no keys" \
-  grep -qx 'dtoverlay=gpio-ir,gpio_pin=23,rc-map-name=rc-empty' /boot/firmware/config.txt
+  grep -qx 'dtoverlay=gpio-ir,gpio_pin=23,rc-map-name=rc-empty' "$CONFIG_TXT"
 check "IR: status unknown" tv_is unknown
 for b in "samsung 0x70799 0x70798" "lg 0x4c4 0x4c5" "sony 0x1002e 0x1002f" "toshiba 0x407e 0x407f"; do
   read -r brand on off <<<"$b"
@@ -322,7 +329,7 @@ check "IR learned: on" test "$(heard tvlink ir test on)" = 0x1234
 check "IR learned: off" test "$(heard tvlink ir test off)" = 0x1235
 check "tvlink-power with IR: always sends on at start" test "$(heard tvlink set POWER_MODE=always)" = 0x1234
 tvlink set POWER_METHOD=cec POWER_MODE=schedule >/dev/null
-check "back to CEC: the IR overlays go" quiet test "$(grep -c gpio-ir /boot/firmware/config.txt)" = 0
+check "back to CEC: the IR overlays go" quiet test "$(grep -c gpio-ir "$CONFIG_TXT")" = 0
 }
 
 t_wifi() {
@@ -385,11 +392,11 @@ setInterval(() => fetch("/probe-tall?" + (document.documentElement.style.transla
 </script>
 EOF
 since=$(date '+%F %T')
-out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/tall.html)
+out=$(tvlink set "BOARD_URL=${TEST_BOARD}tall.html")
 tall() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe-tall?$1 "; }
 check "a page that scrolls: not shifted" within 60 tall 0
 check "... ever" no tall 1
-out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/); command rm -f /run/board/tall.html
+out=$(tvlink set "BOARD_URL=$TEST_BOARD"); command rm -f /run/board/tall.html
 }
 
 t_console() {
@@ -397,7 +404,7 @@ echo "== Unit console"
 logs=(-u tvlink-console)
 board_up
 rm -f "$c"/*
-splash_claim() { grep -q "\"claim\":\"$1\"" /run/tvlink/status.js; }
+splash_claim() { grep -q "\"claim\":\"$1\"" "$STATUS"; }
 tvlink console reset >/dev/null # back to claim mode, as on a new unit
 code=$(tvlink console claim | sed -n 's/.*Code: //p')
 check "claim code from tvlink console claim" grep -qE '^[A-Z0-9]{3}-[A-Z0-9]{3}$' <<<"$code"
@@ -407,21 +414,21 @@ check "... and that it is not claimed yet" says 'Not claimed yet'
 check "claim code on the splash" within 70 splash_claim "$code"
 check "... the code's file: the kiosk's group only" test "$(stat -c '%U %G %a' /run/tvlink-console/claim)" = \
   "tvlink-console kiosk 640"
-check "... status.js too, in a folder others can't open" test "$(stat -c '%U %G %a' /run/tvlink/status.js \
+check "... status.js too, in a folder others can't open" test "$(stat -c '%U %G %a' "$STATUS" \
   /run/tvlink | paste -sd' ' -)" = "kiosk kiosk 640 kiosk kiosk 750"
-check "... and the link, for the splash footer" grep -q '"link":"Wired"' /run/tvlink/status.js
+check "... and the link, for the splash footer" grep -q '"link":"Wired"' "$STATUS"
 check "claim mode: pages lead to the claim page" test "$(web /settings)" = 303
 web /claim >/dev/null
-check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password=vm-test-password \
-  -d repeat=vm-test-password /claim)" = 400
-check "claiming sets a password" test "$(web -d "csrf=$(csrf)" -d "code=$code" -d password=vm-test-password \
-  -d repeat=vm-test-password /claim)" = 303
+check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password="$PASSWORD" \
+  -d repeat="$PASSWORD" /claim)" = 400
+check "claiming sets a password" test "$(web -d "csrf=$(csrf)" -d "code=$code" -d password="$PASSWORD" \
+  -d repeat="$PASSWORD" /claim)" = 303
 check "password stored as a PBKDF2 hash" grep -q '^pbkdf2_sha256[$]600000[$]' /var/lib/tvlink-console/password
 check "claimed: no claim code to print" quiet test "$(tvlink console claim >/dev/null 2>&1; echo $?)" = 1
 rm -f "$c/jar"
 web /login >/dev/null
 check "login refuses a wrong password" test "$(web -d "csrf=$(csrf)" -d password=wrong-password /login)" = 401
-check "login works" test "$(web -d "csrf=$(csrf)" -d password=vm-test-password /login)" = 303
+check "login works" test "$(web -d "csrf=$(csrf)" -d password="$PASSWORD" /login)" = 303
 check "logged in: Status page" test "$(web /)" = 200
 check "... shows the power method" grep -q '<dd>[A-Za-z]* (HDMI-CEC)</dd>' "$c/body"
 t=$(csrf)
@@ -438,7 +445,7 @@ check "... nor tvlink set with settings as arguments (stdin only)" quiet test "$
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-test >/dev/null # left by an earlier run
 check "a new token with a session needs the password again" \
   test "$(web -H "X-CSRF-Token: $t" -d '{"name": "vm-test"}' /api/tokens)" = 403
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-test", "password": "vm-test-password"}' /api/tokens >/dev/null
+web -H "X-CSRF-Token: $t" -d "{\"name\": \"vm-test\", \"password\": \"$PASSWORD\"}" /api/tokens >/dev/null
 token=$(field token)
 bearer() { curl -s -o "$c/body" -w '%{http_code}' -H "Authorization: Bearer $token" "$@"; }
 check "API token stored hashed only" quiet test -n "$token" -a \
@@ -465,7 +472,7 @@ out=$(runuser -u tvlink-console -- sudo -n /usr/local/bin/tvlink update "https:/
 check "console's tvlink: arguments as given, \$ and all, and only tvlink's archives" \
   grep -qF "Not a commit of tvlink: https://127.0.0.1:9/$dollars" <<<"$out"
 printf 'WIFI2_PSK=pa%s\n' "$dollars" | runuser -u tvlink-console -- sudo -n /usr/local/bin/tvlink set --stdin >/dev/null
-check "... and settings on stdin saved as given" grep -qxF "WIFI2_PSK='pa$dollars'" /boot/firmware/tvlink.conf
+check "... and settings on stdin saved as given" grep -qxF "WIFI2_PSK='pa$dollars'" "$CONF"
 vpsk=" vm \\psk\$\$ $RANDOM" # spaces, a backslash, dollars
 python3 -c 'import json, sys; print(json.dumps({"WIFI2_PSK": sys.argv[1]}))' "$vpsk" >"$c/psk.json" # on no line
 cmdlines "$c/cmdlines" &
@@ -537,7 +544,7 @@ sys.exit(not any(all(str(j.get(k)) == v for k, v in want.items()) for j in map(j
 hook="http://127.0.0.1:8082/vm-$RANDOM$RANDOM" # its path a secret, as a webhook's is
 key=${hook##*/}
 out=$(printf 'ALERT_URL=%s\n' "$hook" | tvlink set --stdin 2>&1)
-check "ALERT_URL set on stdin, kept in tvlink.conf" grep -qF "$key" /boot/firmware/tvlink.conf
+check "ALERT_URL set on stdin, kept in tvlink.conf" grep -qF "$key" "$CONF"
 check "... not shown back" no says "$key"
 web /api/settings >/dev/null
 check "... nor by the console API" no grep -qF "$key" "$c/body"
@@ -550,19 +557,18 @@ check "Settings: in sections, Maintenance last" test "$(grep -o '<legend>[^<]*' 
 check "... a switch for 0 or 1, off sent as 0" grep -qE \
   'role="switch" name="LAST_GOOD"[^>]*value="1"><span>Last Good Screen</span></label><input type="hidden" '\
 'name="LAST_GOOD" value="0">' "$c/body"
-upgrades=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 check "... Update Day saved from the form, the first of a name winning (as a switch needs)" test "$(web \
   -d "csrf=$(csrf)&UPDATE_DAY=Wed&UPDATE_DAY=Fri" /settings)" = 303
-check "... OS updates weekly on it" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$upgrades"
+check "... OS updates weekly on it" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$UPGRADES"
 check "... and systemd has it" grep -q 'OnCalendar=Wed' <(systemctl show -p TimersCalendar apt-daily-upgrade.timer)
 web /settings >/dev/null
 web -d "csrf=$(csrf)&UPDATE_DAY=" /settings >/dev/null
-check "... blank: every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$upgrades"
+check "... blank: every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$UPGRADES"
 web /settings >/dev/null
 t=$(csrf)
 check "Autosave: one field, answered in JSON" test "$(web -d "csrf=$t&autosave=1&UPDATE_DAY=Tue" /settings)/$(field \
   ok)" = 200/True
-check "... saved" grep -qx 'OnCalendar=Tue \*-\*-\* 02:30' "$upgrades"
+check "... saved" grep -qx 'OnCalendar=Tue \*-\*-\* 02:30' "$UPGRADES"
 check "... a wrong value: its key and why" test "$(web -d "csrf=$t&autosave=1&UPDATE_DAY=x" /settings)/$(field \
   key)" = 400/UPDATE_DAY
 web -d "csrf=$t&autosave=1&UPDATE_DAY=" /settings >/dev/null
@@ -628,7 +634,7 @@ check "... (so signed by the key tvlink pins), the repo pinned to it alone" \
   grep -q -- '-1 https://pkg.cloudflare.com/' <(apt-cache policy)
 check "... token file root only" test "$(stat -c '%U %a' /etc/tvlink/tunnel-token)" = "root 600"
 check "... not in tvlink.conf (its comments name it)" no grep -q -e '^TUNNEL_TOKEN=' -e "$fake" \
-  /boot/firmware/tvlink.conf
+  "$CONF"
 check "... tvlink show says (set)" grep -qx 'TUNNEL_TOKEN=(set)' <(tvlink show)
 web /api/settings >/dev/null
 check "... the API says set, never the token" grep -qx 'True ' <(python3 -c 'import json, sys
@@ -681,7 +687,7 @@ fweb /claim >/dev/null
 check "fleet: claimed with its code" test "$(fweb -d "csrf=$(csrf)" -d "code=$(cat /run/tvlink-fleet/claim)" \
   -d password=vm-fleet-password -d repeat=vm-fleet-password /claim)" = 303
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-fleet >/dev/null
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-fleet", "password": "vm-test-password"}' /api/tokens >/dev/null
+web -H "X-CSRF-Token: $t" -d "{\"name\": \"vm-fleet\", \"password\": \"$PASSWORD\"}" /api/tokens >/dev/null
 token=$(field token)
 fweb /units/new >/dev/null
 f=$(csrf)
@@ -689,18 +695,18 @@ check "fleet: an http unit only when Plain HTTP is ticked" test "$(fweb -d "csrf
   -d url=http://127.0.0.1 -d "token=$token" /units/new)" = 400
 check "fleet: adds the unit" test "$(fweb -d "csrf=$f" -d name=vm-unit -d url=http://127.0.0.1 -d "token=$token" \
   -d plain=on /units/new)" = 303
-check "... stored for the fleet user only" test "$(stat -c %a /var/lib/private/tvlink-fleet/units.json)" = 600
+check "... stored for the fleet user only" test "$(stat -c %a "$UNITS")" = 600
 fname="fleet $(hostname | tr -c 'A-Za-z0-9._\n-' -)" && fname=${fname:0:40} # the token the fleet makes
 web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null # left by an earlier run
 check "fleet: a wrong console password is refused" test "$(fweb -d "csrf=$f" -d name=vm-unit2 \
   -d url=http://127.0.0.1 -d password=wrong-password -d plain=on /units/new)" = 400
-check "... and adds nothing" no grep -q vm-unit2 /var/lib/private/tvlink-fleet/units.json
+check "... and adds nothing" no grep -q vm-unit2 "$UNITS"
 check "fleet: adds the unit with its console password" test "$(fweb -d "csrf=$f" -d name=vm-unit2 \
-  -d url=http://127.0.0.1 -d password=vm-test-password -d plain=on /units/new)" = 303
+  -d url=http://127.0.0.1 -d password="$PASSWORD" -d plain=on /units/new)" = 303
 check "... the unit's Status page through it" test "$(fweb /u/vm-unit2/)" = 200
 web /api/tokens >/dev/null
 check "... with the token it made on the unit" grep -qF "\"name\": \"$fname\"" "$c/body"
-check "... but not the password" no grep -q vm-test-password /var/lib/private/tvlink-fleet/units.json
+check "... but not the password" no grep -q "$PASSWORD" "$UNITS"
 fweb -d "csrf=$f" -d remove=vm-unit2 /units >/dev/null
 web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null
 fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" -d plain=on \
@@ -809,21 +815,20 @@ out=$(cap); check "... a corrupt EDID refused" says 'no valid EDID'
 check "... the saved one kept" test -s /lib/firmware/edid/tvlink-HDMI-A-1.bin
 out=$(tvlink edid clear); check "EDID clear" says 'EDID cleared'
 check "... file gone" test ! -e /lib/firmware/edid/tvlink-HDMI-A-1.bin
-check "... cmdline.txt without it" quiet test "$(grep -c edid_firmware /boot/firmware/cmdline.txt)" = 0
+check "... cmdline.txt without it" quiet test "$(grep -c edid_firmware "$CMDLINE")" = 0
 check "... initramfs without it" quiet test "$(initrd | grep -c tvlink-HDMI)" = 0
 # A conf edited on another computer: tvlink-boot applies it at the next boot
-conf=$(cat /boot/firmware/tvlink.conf)
-printf '\nHDMI_FORCE_HOTPLUG=1\nNTP_SERVER=ntp.example.com\nUPDATE_DAY=Thu\n' >>/boot/firmware/tvlink.conf
+conf=$(cat "$CONF")
+printf '\nHDMI_FORCE_HOTPLUG=1\nNTP_SERVER=ntp.example.com\nUPDATE_DAY=Thu\n' >>"$CONF"
 systemctl restart tvlink-boot
-upgrades=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 check "tvlink-boot: a hand-edited HDMI_FORCE_HOTPLUG reaches cmdline.txt" test "$(arg vc4.force_hotplug=1)" = 1
 check "... and NTP_SERVER timesyncd" grep -qx 'NTP=ntp.example.com' /etc/systemd/timesyncd.conf.d/tvlink.conf
-check "... and UPDATE_DAY the upgrade timer" grep -qx 'OnCalendar=Thu \*-\*-\* 02:30' "$upgrades"
-printf '%s\n' "$conf" >/boot/firmware/tvlink.conf
+check "... and UPDATE_DAY the upgrade timer" grep -qx 'OnCalendar=Thu \*-\*-\* 02:30' "$UPGRADES"
+printf '%s\n' "$conf" >"$CONF"
 systemctl restart tvlink-boot
 check "... edited back: all gone" test "$(arg vc4.force_hotplug=1)" = 0 -a \
   ! -e /etc/systemd/timesyncd.conf.d/tvlink.conf
-check "... the upgrade timer every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$upgrades"
+check "... the upgrade timer every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$UPGRADES"
 }
 
 t_content() {
@@ -836,15 +841,15 @@ echo '<!doctype html><title>B</title><body style="background:#a13;color:#fff;fon
   >/run/board/b.html
 check "the board is up" within 60 shows "$board"
 was=$(pids)
-out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/b.html); check "a new BOARD_URL loads in the background" \
+out=$(tvlink set "BOARD_URL=${TEST_BOARD}b.html"); check "a new BOARD_URL loads in the background" \
   says 'Page switch: the new page is showing'
 check "... the kiosk and Chromium kept running" test "$(pids)" = "$was"
 check "... the new page on screen" within 10 shows aa1133
-check "... full screen, in the kiosk window: no tab strip" near "$(img /run/tvlink/screen.jpg 960 8)" aa1133
-out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/missing.html)
+check "... full screen, in the kiosk window: no tab strip" near "$(img "$SCREEN" 960 8)" aa1133
+out=$(tvlink set "BOARD_URL=${TEST_BOARD}missing.html")
 check "a page that fails to load (404) is refused" says 'Page switch failed (HTTP 404): keeping the old page'
 check "... the old page stays" shows aa1133
-out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/); check "back to the first" says 'Page switch: the new page'
+out=$(tvlink set "BOARD_URL=$TEST_BOARD"); check "back to the first" says 'Page switch: the new page'
 check "... without a restart" test "$(pids)" = "$was"
 check "... on screen" within 10 shows "$board"
 
@@ -931,22 +936,22 @@ tvlink set LAST_GOOD=1 >/dev/null
 check "the agent keeps the live page" within 120 test -s /run/tvlink/last.jpg
 systemctl start tvlink-lastgood
 check "... root copies it to the card, for the kiosk's group only" test \
-  "$(stat -c '%U %G %a' /var/lib/tvlink/last.jpg)" = "root kiosk 640"
-check "... the page, without the badge" img /var/lib/tvlink/last.jpg -400 -100 "$board"
-sum=$(md5sum </var/lib/tvlink/last.jpg)
+  "$(stat -c '%U %G %a' "$LAST")" = "root kiosk 640"
+check "... the page, without the badge" img "$LAST" -400 -100 "$board"
+sum=$(md5sum <"$LAST")
 runuser -u kiosk -- ln -sf /etc/shadow /run/tvlink/last.jpg
 systemctl start tvlink-lastgood
-check "... a link planted there is not followed" test "$(md5sum </var/lib/tvlink/last.jpg)" = "$sum"
+check "... a link planted there is not followed" test "$(md5sum <"$LAST")" = "$sum"
 runuser -u kiosk -- rm -f /run/tvlink/last.jpg
 systemctl stop tvlink-test-board
 systemctl restart tvlink
 check "board down, kiosk restarted: the splash has it" within 60 grep -qs '"state":"waiting".*"last":[1-9]' \
-  /run/tvlink/status.js
+  "$STATUS"
 check "... full screen" within 30 shows "$board"
-check "... marked Offline" near "$(img /run/tvlink/screen.jpg -30 -40)" f04438
+check "... marked Offline" near "$(img "$SCREEN" -30 -40)" f04438
 systemd-run -q --unit tvlink-test-board python3 -m http.server 8080 --bind 127.0.0.1 --directory /run/board
 tvlink set LAST_GOOD=0 >/dev/null
-check "LAST_GOOD=0 removes it" test ! -e /var/lib/tvlink/last.jpg
+check "LAST_GOOD=0 removes it" test ! -e "$LAST"
 
 echo "-- Daily browser restart"
 echo '99999 0' >/run/tvlink-test-uptime # past the first hour after boot, whenever the VM started
@@ -1040,7 +1045,7 @@ command rm -rf "$a"
 command rm -f "$c/jar"
 login_page() { [ "$(web /login)" = 200 ]; }
 check "... the console back" within 20 login_page
-check "... log in again" test "$(web -d "csrf=$(csrf)" -d password=vm-test-password /login)" = 303
+check "... log in again" test "$(web -d "csrf=$(csrf)" -d password="$PASSWORD" /login)" = 303
 web / >/dev/null && t=$(csrf)
 }
 
@@ -1120,7 +1125,7 @@ hs() { python3 -c 'import json, sys
 t = open("/run/tvlink/status.js").read()
 print((json.loads(t[t.index("(") + 1:t.rindex(")")])["hotspot"] or {}).get(sys.argv[1], ""))' "$1"; }
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-hotspot >/dev/null
-web -H "X-CSRF-Token: $t" -d '{"name": "vm-hotspot", "password": "vm-test-password"}' /api/tokens >/dev/null
+web -H "X-CSRF-Token: $t" -d "{\"name\": \"vm-hotspot\", \"password\": \"$PASSWORD\"}" /api/tokens >/dev/null
 token=$(field token)
 since=$(date '+%F %T')
 nic=$(ip -4 route show default | awk '$5 !~ /^wl/ {print $5; exit}')
@@ -1146,7 +1151,7 @@ web /wifi >/dev/null
 check "... the console's Network page shows them" grep -q "$psk" "$c/body"
 systemctl stop tvlink-test-board
 systemctl restart tvlink
-bar() { tvlink screenshot >/dev/null 2>&1 && near "$(img /run/tvlink/screen.jpg 960 62)" f4f6f8; }
+bar() { tvlink screenshot >/dev/null 2>&1 && near "$(img "$SCREEN" 960 62)" f4f6f8; }
 check "... across the top of the splash" within 60 bar
 systemd-run -q --unit tvlink-test-board python3 -m http.server 8080 --bind 127.0.0.1 --directory /run/board
 kill "$(cat /run/ap2.pid)" && sleep 1
