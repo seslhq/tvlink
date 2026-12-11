@@ -42,7 +42,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends shellcheck pyflakes3 git ca-certificates
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: 120 columns (Markdown tables aside)
@@ -71,7 +71,7 @@ jobs:
       # as CLI Tests: tvlink-power's read_conf test runs the real tvlink, and the console's its sudo and systemd calls
       - run: >-
           apt-get update && apt-get install -y --no-install-recommends python3 sudo systemd git ca-certificates
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: python3 ${{ matrix.program }} test
@@ -85,7 +85,7 @@ jobs:
       # sudo for visudo, systemd for systemd-analyze verify: their section fails without them here
       - run: >-
           apt-get update && apt-get install -y --no-install-recommends python3 sudo systemd git ca-certificates
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: tests/cli-test.sh
@@ -100,7 +100,7 @@ jobs:
         shell: bash
     steps:
       - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0 # the changelog's commits
