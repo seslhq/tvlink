@@ -216,7 +216,7 @@ branch of it.
   stopped answering, and reboots once a day at most for a kiosk that keeps failing to start; the nightly reboot also
   runs when the tunnel is not connected, as the fault may be the unit's. Both log under Recovery on the Logs page.
 - Setup hotspot: `journalctl -u tvlink-hotspot -b` says when it started and stopped, and why (it never logs the name or
-  password); the console's Logs page has it under Network. The TV and the console's Wi-Fi page show how to join.
+  password); the console's Logs page has it under Network. The TV and the console's Network page show how to join.
 - `journalctl -u tvlink-power -b`: power mode, clock, wakes and standbys, `TV reports ...`, motion sensor problems.
 - Synced content: `tvlink content status`, then `journalctl -u tvlink-content -b` (it logs changes, not every
   unchanged sync). `Failed ...: <file>: checksum does not match` means the server's file and manifest differ:
@@ -311,7 +311,7 @@ sudo tvlink overlay off      # then reboot
 ```
 
 It covers the root partition only, not the boot partition (that would be raspi-config's `do_overlayfs`, which tvlink
-does not use), so tvlink.conf, `tvlink set`, the console's Settings and Wi-Fi pages and the local content folder work
+does not use), so tvlink.conf, `tvlink set`, the console's Settings and Network pages and the local content folder work
 as before. Set the unit up first: `tvlink overlay on` refuses while the console has no password, since every boot
 would put it back in claim mode, its code on the TV. While it is on:
 

@@ -1101,7 +1101,7 @@ command rm -f "$c/cmdlines"
 check "... and the console's address" test "$(hs url)" = http://10.42.0.1
 check "... root's, for the kiosk's group only" test "$(stat -c '%U %G %a' /run/tvlink-hotspot/state)" = "root kiosk 640"
 web /wifi >/dev/null
-check "... the console's Wi-Fi page shows them" grep -q "$psk" "$c/body"
+check "... the console's Network page shows them" grep -q "$psk" "$c/body"
 systemctl stop tvlink-test-board
 systemctl restart tvlink
 bar() { tvlink screenshot >/dev/null 2>&1 && near "$(img /run/tvlink/screen.jpg 960 62)" f4f6f8; }

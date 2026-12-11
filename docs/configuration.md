@@ -1,7 +1,7 @@
 # Configuration
 
 All settings live in `/boot/firmware/tvlink.conf`, on the SD card's boot partition (the drive called `bootfs` on any
-PC). Change them in the console's Settings and Wi-Fi pages ([console](console.md)) or with `tvlink set`, which checks
+PC). Change them in the console's Settings and Network pages ([console](console.md)) or with `tvlink set`, which checks
 each value, writes the file safely and restarts what uses it:
 
 ```bash
@@ -201,12 +201,12 @@ Wi-Fi becomes a hotspot:
 - named `tvlink-<hostname>` (eg `tvlink-tv-lobby-01`), WPA2, with a new random password each time it comes up
   (also after each try of the networks below), on 2.4 GHz channel 6 under `WIFI_COUNTRY`'s rules;
 - the TV shows the name, the password and the console's address, `http://10.42.0.1`: across the top of the splash,
-  over local content and the last good screen, or in the badge of a page shown offline. The console's Wi-Fi page
+  over local content and the last good screen, or in the badge of a page shown offline. The console's Network page
   shows them too. The password is in no log; the name only in NetworkManager's, as for any network (it is broadcast
   anyway). On the unit only root, the kiosk and the console can read it;
 - a phone that joins gets an address and opens the console (claiming it with the code on the TV, if it has no
   password yet: the code works for an hour after the unit starts, so restart it if the code has gone), where the
-  Wi-Fi page sets the network.
+  Network page sets the network.
 
 The Pi has one radio: it can be the hotspot or join a network, not both. So the hotspot stops when the unit is online
 again (eg Ethernet plugged in), when a Wi-Fi setting is saved (the unit tries the networks at once; the phone loses
