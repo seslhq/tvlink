@@ -496,7 +496,7 @@ def read_status(path=STATUS):
 
 
 def tv_badge(path=BADGE, now=None):
-    """(level, text) of the badge the agent puts on the board, eg ("warn", "Board not found"); ("", "") while the
+    """(level, text) of the badge the agent puts on the board, eg ("warn", "Board Not Found"); ("", "") while the
     splash shows, or when the agent has not said for 90 s."""
     data, mtime = kiosk_file(path, 4096)
     try:
@@ -1193,7 +1193,7 @@ def badge(s):
         return "bad", "Unreachable"
     level, said = s.get("badge_level"), s.get("badge")
     if level in ("live", "warn", "bad") and said:
-        return level, "Live" if level == "live" else re.sub(r",? (showing )?[0-9:-]+( [A-Za-z0-9+-]+)?$", "", said)
+        return level, "Live" if level == "live" else re.sub(r",? ([Ss]howing )?[0-9:-]+( [A-Za-z0-9+-]+)?$", "", said)
     state, code, board = s.get("state"), s.get("code") or "", s.get("host")
     if state == "ready":
         return "live", "Live"
@@ -2146,7 +2146,7 @@ class Handler(BaseHTTPRequestHandler):
         s = self.unit.status()
         flash, bad = self.take_flash()
         level, label = "live" if s["state"] == "ready" else "bad" if s["state"] == "network" else "", s["screen"]
-        if s.get("badge"):  # a page on screen: as its badge says (eg Board not found, Clock not set)
+        if s.get("badge"):  # a page on screen: as its badge says (eg Board Not Found, Clock Not Set)
             level, label = badge(s)
         shot = (f'<img src="{self.base}/screenshot.jpg?{s["screenshot"]}" alt="What the TV shows">' if s["screenshot"]
                 else '<div class="noshot">No Screenshot Yet</div>')
@@ -2833,8 +2833,8 @@ def test():
         os.mkfifo(path("fifo"))
         assert read_status(path("status.js")) == {"state": "ready"}
         assert all(read_status(path(n)) == {} for n in ("link", "fifo", "big", "list", "deep", "none"))
-        write_file(path("badge"), '{"level": "warn", "text": "Board not found"}')  # the agent's, while fresh
-        assert tv_badge(path("badge")) == ("warn", "Board not found")
+        write_file(path("badge"), '{"level": "warn", "text": "Board Not Found"}')  # the agent's, while fresh
+        assert tv_badge(path("badge")) == ("warn", "Board Not Found")
         assert tv_badge(path("badge"), time.time() + 91) == ("", "")  # the agent has stopped saying
         for bad in ("{}", "[1]", "{x", '{"level": "evil", "text": "x"}', '{"level": "bad", "text": 1}'):
             write_file(path("badge"), bad)
@@ -3500,12 +3500,13 @@ def test_fleet():
     assert badge({"state": "folder", "host": ""}) == ("live", "Local Content")
     assert badge({"state": "setup"}) == ("warn", "Ready to Set Up")
     tv = lambda level, said: badge({"state": "ready", "host": "b.example.com", "badge_level": level, "badge": said})
-    assert tv("warn", "Board not found") == ("warn", "Board not found")
+    assert tv("warn", "Board Not Found") == ("warn", "Board Not Found")
     assert tv("live", "Wired 10:42") == ("live", "Live")
-    assert tv("warn", "Clock not set") == ("warn", "Clock not set") and tv("warn", "Cached --:--") == ("warn", "Cached")
-    assert tv("bad", "Offline, showing 10:30") == ("bad", "Offline") and tv("", "") == ("live", "Live")
+    assert tv("warn", "Clock Not Set") == ("warn", "Clock Not Set") and tv("warn", "Cached --:--") == ("warn", "Cached")
+    assert tv("bad", "Offline, Showing 10:30") == ("bad", "Offline") and tv("", "") == ("live", "Live")
     assert tv("warn", "Cached 10:30 AEDT") == ("warn", "Cached")  # with the zone code, letters or an offset
-    assert tv("bad", "Offline, showing 10:30 +0530") == ("bad", "Offline")
+    assert tv("bad", "Offline, Showing 10:30 +0530") == ("bad", "Offline")
+    assert tv("bad", "Offline, showing 10:30") == ("bad", "Offline")  # a unit from before Title Case
     # A unit still answering: its last answer stands for 90 s, then it is taken as down
     BUSY["slow"], SEEN["slow"] = concurrent.futures.Future(), {"time": time.time(), "status": {"state": "ready"}}
     assert poll({"slow": {}}, wait=0) == {"slow": ({"state": "ready"}, "")}

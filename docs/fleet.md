@@ -11,7 +11,7 @@ console password (or one made there) and, behind Cloudflare Access, a service to
 
 | Page | Shows or does |
 | --- | --- |
-| Overview | How many units are in each state (eg `3 units: 2 Live, 1 Unreachable`), then every unit, Unreachable and warnings first: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), what it shows (the board's host or its local content), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
+| Overview | How many units are in each state (eg `3 units: 2 Live, 1 Unreachable`), then every unit, Unreachable and warnings first: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board Not Found, Clock Not Set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), what it shows (the board's host or its local content), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
 | Units | The units, their addresses and when each last answered; New Unit adds one, Remove forgets one |
 | A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Network and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
 

@@ -7,7 +7,7 @@ handled and no site visits. The page is the content; tvlink keeps it on screen.
 
 - Zero-touch after install: power cuts, network drops, browser crashes and TV power cycles recover by themselves.
 - One setting per unit (the page link); everything else has a working default.
-- An honest screen: never a browser error page (except a server's own empty 404 or 410, marked `Board not found`),
+- An honest screen: never a browser error page (except a server's own empty 404 or 410, marked `Board Not Found`),
   and a visible marker when what is shown is not live.
 - Remote first: change, restart, check and see the screen without visiting.
 
@@ -72,7 +72,7 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   the splash itself or its local page says nothing of the board: it counts toward the Chromium restart but not toward
   that streak, and the splash it reloads keeps what was left of its wait, no more and no less; a missed check of the
   local page is not carried over to the board it hands over to. An empty 404 or 410 is the server's own answer, so it
-  stays with `Board not found` on the badge.
+  stays with `Board Not Found` on the badge.
 - **The unit mends itself below the kiosk, and backs out of what cuts it off.** The site model is outbound only, so
   a unit nobody can reach waits for a site visit. tvlink-watch (a timer, every 5 min) restarts a console or tunnel
   that runs but has stopped answering, after two misses, and reboots at most once in 20 h for a kiosk that keeps
@@ -81,8 +81,8 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   come back; the release before stays on the unit for a rollback. tvlink-boot applies the card's boot settings and
   NTP at every start, so editing tvlink.conf on the card fixes them too. Not an A/B boot partition: Pi OS kernel and
   firmware updates go through apt like the rest, and the canaries catch a bad one first.
-- **Badge order.** First match wins: `Clock not set`, red `Offline` (no route or no answer), amber `Cached` (the
-  server answers with an error), amber `Board not found` (404 or 410); otherwise live, with the network type and the
+- **Badge order.** First match wins: `Clock Not Set`, red `Offline` (no route or no answer), amber `Cached` (the
+  server answers with an error), amber `Board Not Found` (404 or 410); otherwise live, with the network type and the
   time the page last answered.
 - **One settings file, never run.** `tvlink` holds the only parser: known keys only, a later line wins, quotes and
   notes handled, odd encodings tolerated, every key back to its default before each read. Everything else reads

@@ -307,17 +307,17 @@ def badge(status, last_ok, net, page_status, clock):
     """(level, text) for the corner: live, warn or bad. last_ok: when the board last answered (HH:MM ZONE), or None."""
     shown = last_ok or "--:--"
     if not clock:
-        return "warn", "Clock not set"
+        return "warn", "Clock Not Set"
     state, code = status.get("state"), status.get("code", "")
     waiting = state in ("waiting", "folder")  # folder: local files took over while the board is down
     if state == "network" or (waiting and code in ("", "000")):
-        return "bad", f"Offline, showing {shown}"
+        return "bad", f"Offline, Showing {shown}"
     if waiting:
         return "warn", f"Cached {shown}"
     if page_status in (404, 410):
-        return "warn", "Board not found"
+        return "warn", "Board Not Found"
     if state != "ready":
-        return "bad", f"Offline, showing {shown}"
+        return "bad", f"Offline, Showing {shown}"
     return "live", f"{net} {shown}".strip()
 
 
@@ -361,7 +361,7 @@ def next_restart(at, now):
 def recover(recoveries, now, crashed, hung, href, code):
     """(recoveries, what): what is None, recover or restart; at most one a minute, more than 3 in 10 min restart.
     A 5xx page is broken whatever the probe last said: a proxy's error page during an outage is no cached board."""
-    # An empty 404 or 410 also shows as Chromium's error page: Board not found, not a failure to recover from.
+    # An empty 404 or 410 also shows as Chromium's error page: Board Not Found, not a failure to recover from.
     broken = crashed or hung or (href.startswith("chrome-error:") and code not in (404, 410)) or code >= 500
     if not broken or (recoveries and now - recoveries[-1] < 60):
         return recoveries, None
@@ -856,8 +856,8 @@ def test_run():
         assert drive(page=err, end=100)[4] == [60]
         saved.clear()
         _, b, _, _, navs = drive(page=lambda now: (board, 404), end=100)
-        assert navs == [] and any("Board not found" in r for r in b.ran)
-        assert json.loads(saved[-1][1]) == {"level": "warn", "text": "Board not found"}, saved  # for the fleet
+        assert navs == [] and any("Board Not Found" in r for r in b.ran)
+        assert json.loads(saved[-1][1]) == {"level": "warn", "text": "Board Not Found"}, saved  # for the fleet
         saved.clear()  # the splash on screen: no badge to tell
         drive(page=lambda now: (board, 200) if now < 50 else ("chrome-error://chromewebdata/", 0), end=70)
         assert [d for p, d in saved if p == BADGE][-1] == b"{}", saved
@@ -993,18 +993,18 @@ def test():
     live = {"state": "ready"}
     assert badge(live, "10:42", "Wired", 200, True) == ("live", "Wired 10:42")
     assert badge(live, None, "", 200, True) == ("live", "--:--")
-    assert badge({"state": "network"}, "10:30", "", 0, True) == ("bad", "Offline, showing 10:30")
+    assert badge({"state": "network"}, "10:30", "", 0, True) == ("bad", "Offline, Showing 10:30")
     assert badge({"state": "waiting", "code": "000"}, "10:30", "Wi-Fi", 200, True)[0] == "bad"
     assert badge({"state": "waiting", "code": "503"}, "10:30", "Wi-Fi", 200, True) == ("warn", "Cached 10:30")
-    assert badge(live, "10:42", "Wired", 404, True) == ("warn", "Board not found")
-    assert badge({"state": "folder"}, "10:30", "Wired", 200, True) == ("bad", "Offline, showing 10:30")
+    assert badge(live, "10:42", "Wired", 404, True) == ("warn", "Board Not Found")
+    assert badge({"state": "folder"}, "10:30", "Wired", 200, True) == ("bad", "Offline, Showing 10:30")
     hs = {"ssid": "tvlink-tv-lobby-01", "password": "abcd-efgh-jkmn", "url": "http://10.42.0.1"}
     assert setup_text({"hotspot": hs}) == (" · Wi-Fi setup: join tvlink-tv-lobby-01, password abcd-efgh-jkmn, then "
                                            "open http://10.42.0.1")
     assert setup_text({"hotspot": None}) == setup_text({}) == setup_text({"hotspot": "x"}) == ""
     assert badge({"state": "folder", "code": "503"}, "10:30", "Wired", 200, True) == ("warn", "Cached 10:30")
-    assert badge({"state": "network"}, "10:30", "", 404, True)[0] == "bad"  # Offline beats Board not found
-    assert badge(live, "10:42", "Wired", 200, False) == ("warn", "Clock not set")
+    assert badge({"state": "network"}, "10:30", "", 404, True)[0] == "bad"  # Offline beats Board Not Found
+    assert badge(live, "10:42", "Wired", 200, False) == ("warn", "Clock Not Set")
     # Daily restart: the next HH:MM after now; once on the day clocks go back (Sydney, 03:00 back to 02:00 on 5 Apr),
     # an hour late on the day they go forward (02:00 on to 03:00 on 4 Oct), never twice in a day.
     os.environ["TZ"] = "Australia/Sydney"
@@ -1018,7 +1018,7 @@ def test():
     assert restart_due(100, 100, 3600, False) == "restart" and restart_due(100, 160, 3599, False) == "skip"
     assert restart_due(100, 160, 9e9, True) is None  # dark: later, once the signal is back
     err, page = "chrome-error://chromewebdata/", "https://board.example.com/"
-    assert recover([], 0, False, False, err, 404) == ([], None)  # Board not found: no fault
+    assert recover([], 0, False, False, err, 404) == ([], None)  # Board Not Found: no fault
     assert recover([], 0, False, False, err, 410)[1] is None
     assert recover([], 0, False, False, page, 503) == ([0], "recover")
     assert recover([], 0, False, False, page, 404) == recover([], 0, False, False, page, 200) == ([], None)

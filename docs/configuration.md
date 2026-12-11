@@ -60,7 +60,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `USB_CONTENT` | `0` | `1`: a USB stick with a `tvlink` folder plays as local content while it is in ([below](#local-content)). |
 | `CONTENT_URL` | (blank) | https link to a manifest of files, synced to the unit and played as local content ([below](#synced-content)). Blank: off. |
 | `CONTENT_SYNC_MIN` | `15` | Minutes between syncs of `CONTENT_URL`. |
-| `LAST_GOOD` | `0` | `1`: keep a screenshot of the live page, hourly; a start with no network and no local content shows it, marked `Offline, from` when it was taken. |
+| `LAST_GOOD` | `0` | `1`: keep a screenshot of the live page, hourly; a start with no network and no local content shows it, marked `Offline, From` when it was taken. |
 | `BROWSER_RESTART` | (blank) | Restart the browser daily at this time, eg `04:00`; not in the first hour after boot. Blank: never. |
 | `NTP_SERVER` | (blank) | Time servers, by name or address, separated by spaces, eg `ntp.example.com`, for a network that blocks public NTP; a wrong clock breaks HTTPS and the tunnel. Applied by `tvlink set` and at each boot. Blank: Debian defaults. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
@@ -290,7 +290,7 @@ Status page shows it too. Clearing `CONTENT_URL` removes the synced files.
 - `LAST_GOOD=1`: every 10 minutes while the page is live, the kiosk keeps a screenshot in RAM (without the badge), and
   once an hour root copies it to `/var/lib/tvlink/last.jpg`: at most one small card write an hour. When the splash
   would say `No Network` or `Can't Reach the Board`, and there is no local content, it shows that screen instead,
-  with a red `Offline, from <date> <time>` badge. Turning it off deletes the file: at once with `tvlink set` or the
+  with a red `Offline, From <date> <time>` badge. Turning it off deletes the file: at once with `tvlink set` or the
   console, within the hour after a hand edit and reboot.
 - `BROWSER_RESTART=04:00`: Chromium restarts at that time every day, a fresh browser for pages that leak memory; the
   splash shows for a few seconds until the page answers. Not in the first hour after boot (the nightly reboot already
