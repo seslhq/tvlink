@@ -446,7 +446,8 @@ browser() {
   # breaks the network.
   exec "${0%/*}/tvlink-agent" "$browser" --kiosk --incognito --noerrdialogs --no-first-run --password-store=basic \
     --ozone-platform=wayland --user-data-dir=/run/tvlink/chromium --hide-scrollbars --disable-component-update \
-    --disable-features=Translate,OverscrollHistoryNavigation file:///usr/share/tvlink/splash.html
+    --disable-features=Translate,OverscrollHistoryNavigation,OptimizationGuideOnDeviceModel \
+    file:///usr/share/tvlink/splash.html
 }
 
 # CEC adapters to use; fails with a note when the method is not CEC or none are present.
@@ -1178,8 +1179,9 @@ logs() {
   local args keep=(cat)
   case ${1:-} in
     # the kiosk's lines come from its login session; less cage's start-up chatter (modes, GL extensions, XWayland),
-    # a screenful at each start
-    kiosk) args=(-t tvlink) keep=(grep -Ev ' \[INFO\] |X[Ww]ayland') ;;
+    # a screenful at each start, and Chromium's at each start and stop (its GPU probe, sandboxed processes' fontconfig)
+    kiosk) args=(-t tvlink) keep=(grep -Ev ' \[INFO\] |X[Ww]ayland|Fontconfig error|Vulkan|anv_physical_device|'\
+'dynamic offset allocation|While initializing adapter|InitializeImpl|on_device_model|Wayland communication error') ;;
     power) args=(-u tvlink-power) ;;
     # Wi-Fi and Ethernet: tvlink's own, and NetworkManager's joins, drops and the connection in use
     net) args=(-u tvlink-net -u tvlink-hotspot -u NetworkManager) keep=(grep -E
