@@ -33,7 +33,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
 | `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network and tunnel up |
-| `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; reboots for a kiosk that keeps failing to start |
+| `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; reboots for a kiosk that keeps failing to start; then, with `ALERT_URL`, posts alerts |
 | `tvlink boot` (`tvlink-boot.service`, at each start) | root | Writes `cmdline.txt` and `config.txt` from the settings; run at each start, by install.sh, `tvlink set` and `tvlink edid` |
 | `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
 | `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |
@@ -253,6 +253,16 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   can read the password typed (WPA2; WPA3 and HTTPS would need hardware support and certificates the unit lacks); the
   docs say to sign in over it only with nobody else near the screen. Timing and logs:
   [setup hotspot](configuration.md#setup-hotspot).
+- **Alerts pushed by each unit, to a webhook.** A unit knows its own heat, power and failures first, and the fleet
+  console is optional and keeps no history, so each unit posts its own: tvlink-watch, after its restarts, in a subshell,
+  one JSON POST with curl to `ALERT_URL`, worded for chat (`text` for Slack, `content` for Discord, ntfy by template).
+  No mail server, queue or agent to run. State per event in `/var/lib/tvlink/alerts` (a few bytes, written only when
+  one is sent or clearing), so a reboot keeps it: sent on start, on getting worse, daily while on, once when clear
+  after 15 min; a failed send leaves it as it was, so the next run tries again. The
+  URL is a secret kept in tvlink.conf like the Wi-Fi passwords, so a card swap keeps it; it reaches curl as a config on
+  stdin, never on a command line. A unit that is down can't send: Cloudflare's tunnel health notifications cover that.
+  The heat itself comes from sysfs, readable by any user, so the console shows it without root; only `vcgencmd
+  get_throttled` (root) gives the firmware's throttled flags, in doctor and the watch.
 - **Watchdog and Wi-Fi.** systemd's hardware watchdog reboots a hung kernel; Wi-Fi power save is off.
 - **A console on every unit, on by default, claimed with a code.** Day-to-day management is the unit's own console;
   Raspberry Pi Connect or SSH stay as break-glass. It is on from the first install so a unit can be set up from a

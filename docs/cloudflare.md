@@ -61,7 +61,8 @@ Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: conne
   reboot runs even while the page is down, as the fault may be the unit's.
 - A unit or card lost: delete its tunnel (or refresh its token) in the dashboard, and revoke the unit's API tokens.
 - Be told when a unit goes dark: in the Cloudflare dashboard, Notifications, add one for Tunnel Health Alert (a
-  tunnel going down or degraded), by email or webhook. tvlink sends no alerts of its own.
+  tunnel going down or degraded), by email or webhook. Each unit sends its own alerts too (heat, power, kiosk,
+  tunnel, install) to `ALERT_URL` ([configuration](configuration.md)); this covers a unit that can't.
 
 ## Access in front of every unit
 

@@ -11,15 +11,15 @@ sudo tvlink set BOARD_URL=https://dashboard.example.com/board
 tvlink show
 ```
 
-After a hand edit, reboot to apply it. Put notes on their own line starting with `#`; quote values with spaces or
-`#`. `tvlink show` prints what tvlink actually reads, with passwords and the tunnel token masked. The file is only
-ever read, never run, and a bad value (eg `POWER_MODE=Schedul`, `TV_ON=7am`, `WIFI_COUNTRY=australia`) falls back to
-its default; a key deleted or commented out goes back to its default too, and so does a value holding a control
+After a hand edit, reboot to apply it. Put notes on their own line starting with `#`; quote values with spaces or `#`.
+`tvlink show` prints what tvlink actually reads, with passwords, the alert URL and the tunnel token masked. The file is
+only ever read, never run, and a bad value (eg `POWER_MODE=Schedul`, `TV_ON=7am`, `WIFI_COUNTRY=australia`) falls back
+to its default; a key deleted or commented out goes back to its default too, and so does a value holding a control
 character other than a tab (eg a stray carriage return mid line). `tvlink set` takes values with `'` and `"` (eg
 `Joe's Cafe`), but not tabs or other control characters.
 
-Passwords and the tunnel token are secrets: give them on stdin, not on the command line, which sudo logs and other
-accounts can see while it runs. `tvlink set` warns when they come as arguments:
+Passwords, the alert URL and the tunnel token are secrets: give them on stdin, not on the command line, which sudo logs
+and other accounts can see while it runs. `tvlink set` warns when they come as arguments:
 
 ```bash
 read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink set --stdin # paste, then Enter
@@ -29,8 +29,8 @@ read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink
 but not in use until it does (eg the next reboot).
 
 The boot partition is FAT, which has no per-file permissions: anyone with the SD card, and every account on the unit
-(the browser's included), can read this file, Wi-Fi passwords and the page link's key too. That is the price of a
-file any PC can edit, and of Wi-Fi that still works under the read-only root; the tunnel token, a key to the
+(the browser's included), can read this file, Wi-Fi passwords, the alert URL and the page link's key too. That is the
+price of a file any PC can edit, and of Wi-Fi that still works under the read-only root; the tunnel token, a key to the
 console, is kept root-only on the unit instead. Where that matters, give the screens a Wi-Fi network of their own.
 
 | Key | Default | Meaning |
@@ -63,6 +63,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `BROWSER_RESTART` | (blank) | Restart the browser daily at this time, eg `04:00`; not in the first hour after boot. Blank: never. |
 | `NTP_SERVER` | (blank) | Time servers, by name or address, separated by spaces, eg `ntp.example.com`, for a network that blocks public NTP; a wrong clock breaks HTTPS and the tunnel. Applied by `tvlink set` and at each boot. Blank: Debian defaults. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
+| `ALERT_URL` | (blank) | A webhook that gets the unit's alerts: a JSON POST with the message in `text` ([below](#alerts)). A secret, kept in this file like the Wi-Fi passwords; set it on stdin. Blank: no alerts. |
 | `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, days after the canaries, with whatever is newest then: canaries warn, they don't pin versions; hold a bad package by hand ([operations](operations.md#updates)). Hand edit only (not `tvlink set` or the console), then rerun install.sh. |
 
 Settings that change `cmdline.txt` or `config.txt` (`RESOLUTION`, `HDMI_FORCE_HOTPLUG`, `POWER_METHOD`, the IR
@@ -70,6 +71,36 @@ pins) say `Reboot to apply` when they do; `tvlink set` writes those files the sa
 
 Pages are best designed at 1920x1080: 1080p keeps a 4K TV sharp enough and the Pi cool. A mode the TV refuses is
 logged and the TV's own mode stays.
+
+## Alerts
+
+With `ALERT_URL` set, `tvlink watch` (every 5 min) posts when something needs a look: the Pi hot or throttling,
+undervoltage, a kiosk restarting in a loop, a tunnel down, a failed install; again once a day while it lasts, and once
+when it is back to normal ([operations](operations.md#alerts)). Each is one JSON POST that chat services show as is:
+
+```json
+{"text": "tv-lobby-01: Pi at 81.2 °C, throttling", "content": "tv-lobby-01: Pi at 81.2 °C, throttling",
+ "unit": "tv-lobby-01", "event": "heat", "severity": "warning", "state": "on", "version": "0.1.0+66cd5b5",
+ "time": "2026-12-08T10:15:00+11:00"}
+```
+
+- Slack: on Slack's API site, Your Apps, Create New App, turn on Incoming Webhooks, Add New Webhook, pick the channel
+  and copy its URL. Slack shows `text`.
+- Discord: the channel's Settings, Integrations, Webhooks, New Webhook, Copy Webhook URL. Discord shows `content`.
+- ntfy: a topic URL with templating on, eg `https://ntfy.example.com/<topic>?tpl=yes&m=%7B%7B.text%7D%7D`
+  (`{{.text}}`, its braces encoded as curl needs). On a public ntfy server anyone who knows the topic can read it: pick
+  one nobody can guess.
+- Anything else that takes a JSON POST (eg a script behind HTTPS) gets every field.
+
+Set it, then send a test (the console's Settings page has Send Test Alert):
+
+```bash
+read -rs u && printf 'ALERT_URL=%s\n' "$u" | sudo tvlink set --stdin # paste, then Enter
+sudo tvlink alert test # Alert sent, or Alert failed: and why
+```
+
+The URL is the only key to the channel: keep it off command lines and out of tickets, and make a new one if it leaks.
+Use one per fleet or per site, as you like: each alert names its unit.
 
 ## Power modes
 

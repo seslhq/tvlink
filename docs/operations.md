@@ -22,7 +22,8 @@ nothing from it.
 | `sudo tvlink override on\|off [4h\|until 07:00]`, `sudo tvlink override clear` | Force the TV on or off for a while, over the power mode; `sudo tvlink override` shows it ([overrides](configuration.md#overrides)) |
 | `sudo tvlink ir learn on\|off`, `sudo tvlink ir test on\|off` | Record a power code from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
-| `sudo tvlink doctor` | Health on one screen: page, services, clock, power and heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install, updates and held packages |
+| `sudo tvlink doctor` | Health on one screen: page, services, clock, Pi heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install, updates and held packages, alerts |
+| `sudo tvlink alert test` | Sends a test alert to `ALERT_URL`: `Alert sent`, or `Alert failed:` and why ([alerts](#alerts)) |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |
 | `sudo tvlink reload` | Reloads the page (on a splash that waits, tries the board now) |
@@ -60,6 +61,51 @@ nothing from it.
   a power cut only with its RTC battery fitted.
 - A page link that contains a key is readable by anyone with the Pi or its card. If a unit or card is lost, rotate the
   link where it was issued and set the new one.
+
+## Pi heat and alerts
+
+A Pi behind a TV runs hot. The console's Status page (Pi Heat), the fleet overview and `tvlink doctor` show its
+temperature, the fan's speed with the Active Cooler, and the state; doctor adds the firmware's throttled flags:
+
+```text
+Pi heat: 52.1 °C, fan 3200 rpm; throttled=0x0
+```
+
+| Temperature | Level | Shown as |
+| --- | --- | --- |
+| Under 75 °C | ok | eg `52.1 °C, fan 3200 rpm` |
+| 75 to under 80 °C | warn | `hot` |
+| 80 °C or more | bad | `throttling`: the CPU slows down to cool |
+| 85 °C or more | bad | `critical`: throttling harder (alert severity critical) |
+
+Undervoltage now (a weak power supply or cable) is bad too, whatever the temperature. A unit that can't read the
+sensors (eg not a Pi) shows `Unknown`. In `throttled=0x...` the low bits are now (`0x1` undervoltage, `0x2` CPU
+capped, `0x4` throttled, `0x8` soft temperature limit) and `0x10000` up the same since boot: `throttled=0x50000`
+means undervoltage and throttling earlier, not now.
+
+### Alerts
+
+With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch checks every 5 min and posts:
+
+| Event | When | Severity |
+| --- | --- | --- |
+| `heat` | `hot` (75 °C), `throttling` (80 °C, or the firmware says throttled or capped now), 85 °C | `warning`; `critical` from 85 °C |
+| `power` | Undervoltage now | `warning` |
+| `kiosk` | 3 or more kiosk restarts since the last check: the page or browser is crashing in a loop | `warning` |
+| `tunnel` | A tunnel that is set but has not connected for two checks in a row | `warning` |
+| `update` | The last install failed: on each new failure, then daily while it is still the last install | `warning` |
+
+- Each is sent when it starts, again when it gets worse (eg `hot` to `throttling`), once a day while it lasts, and
+  once when it clears (`back to normal`, severity `info`). `sudo tvlink alert test` sends `test`.
+- A send that fails (no network, the webhook refusing) is tried again at the next check. Console and tunnel
+  restarts come first; alerts run in a subshell, so a failure there stops no other duty (the kiosk reboot check
+  follows them).
+- Heat clears (`back to normal`) once under 70 °C, 5 °C below hot, so it doesn't flap.
+- The journal has a line for each alert sent or failed, never the URL: `journalctl -u tvlink-watch` (the console's
+  Logs page, Recovery). The state is in `/var/lib/tvlink/alerts`, so a reboot neither repeats an alert nor loses
+  its clear; any alert clears only after 3 good checks in a row (15 min), so a marginal power supply doesn't flap.
+- A unit that is off or offline can't say so: Cloudflare's tunnel health notifications cover that
+  ([Cloudflare](cloudflare.md)).
 
 ## Updates
 
@@ -194,7 +240,9 @@ branch of it.
   page`. It tries again at the time shown, waiting longer each time up to 30 min. `sudo tvlink reload` tries now, and
   a new `BOARD_URL` ends the wait: the splash hands over to it as soon as it answers.
 - Black screen: the HDMI cable in HDMI0, the TV input, and `systemctl status tvlink`.
-- Undervoltage or heat: `vcgencmd get_throttled` should say `throttled=0x0`.
+- Undervoltage or heat: `sudo tvlink doctor`'s `Pi heat` line should be under 75 °C with `throttled=0x0`
+  ([Pi heat](#pi-heat-and-alerts)). Undervoltage: the official 27 W supply, in a wall socket, not the TV's USB port.
+  Heat: the Active Cooler, and air around the Pi.
 - 4K output on a 4K TV: the TV refused `RESOLUTION`; check `journalctl -t tvlink -b | grep "Can't set"`.
 - `sudo tvlink doctor` shows the page's host, never its key; redact IP addresses and Wi-Fi names before posting it.
 - No mouse cursor on the TV, even with a mouse plugged in: the agent hides it on every page.

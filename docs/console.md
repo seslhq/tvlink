@@ -30,8 +30,8 @@ leak: a token made with a stolen login outlives a new password).
 
 | Page | Shows or does |
 | --- | --- |
-| Status | The last screenshot (Take Screenshot for a new one), the screen state as the badge on the TV says it (eg `Board not found`), the TV's power and the power method, an override in force, the tunnel, the read-only root (and what the next boot changes), the setup hotspot (Off, or On with its name), where local content plays from (USB stick, synced or SD card) and the last content sync, name, IP, version, uptime, and `tvlink doctor`'s health lines |
-| Settings | Every setting `tvlink set` takes except the Wi-Fi page's, as a form built from `tvlink keys --json`; values are checked by `tvlink set` and errors show beside the field; a change to the boot files says to reboot |
+| Status | The last screenshot (Take Screenshot for a new one), the screen state as the badge on the TV says it (eg `Board not found`), the TV's power and the power method, an override in force, the Pi's heat (Pi Heat: temperature, fan and state, amber when hot, red when throttling: [Pi heat](operations.md#pi-heat-and-alerts)), the tunnel, the read-only root (and what the next boot changes), the setup hotspot (Off, or On with its name), where local content plays from (USB stick, synced or SD card) and the last content sync, name, IP, version, uptime, and `tvlink doctor`'s health lines |
+| Settings | Every setting `tvlink set` takes except the Wi-Fi page's, as a form built from `tvlink keys --json`; values are checked by `tvlink set` and errors show beside the field; a change to the boot files says to reboot. Send Test Alert, beside Alert URL, runs `tvlink alert test` and shows what it said ([alerts](configuration.md#alerts)) |
 | Actions | Reload Page, Identify, Take Screenshot, TV On and TV Off (by the power method, which the page names), Reboot (asks first, in a dialog), and Override: Force On or Force Off for a length (or until the next TV On or TV Off, where the power mode has on-hours) or until a time, and Clear Override ([overrides](configuration.md#overrides)); the read-only root's Turn On or Turn Off (asks first, in a dialog; takes a reboot) ([operations](operations.md#read-only-root-optional)) |
 | Logs | The last 200 lines of the kiosk (less cage's start-up lines), TV power, network (Wi-Fi and Ethernet: joins, drops, the connection in use, and the ones up now), tunnel, console, installs and OS updates, and recovery (tvlink-watch, the nightly reboot, tvlink-boot) logs |
 | Wi-Fi | The `WIFI*` and `HOTSPOT*` settings, the networks the unit can see, and while the setup hotspot is up its name, password and address ([setup hotspot](configuration.md#setup-hotspot)); edit a network by saving over it, remove one by clearing its name. A change that leaves a reachable unit unreachable for 2 min goes back by itself. The network set in Imager is not listed: it stays as a fallback |
@@ -40,8 +40,8 @@ leak: a token made with a stolen login outlives a new password).
 
 ![The Settings page: a form with one field per setting, each with its hint and default](images/console-settings.png)
 
-Secrets (`WIFI1_PSK`, `WIFI2_PSK`, `TUNNEL_TOKEN`) are write-only: the page shows `(set)` or `(not set)`; a blank field
-keeps the current one, and Clear removes it.
+Secrets (`WIFI1_PSK`, `WIFI2_PSK`, `TUNNEL_TOKEN`, `ALERT_URL`) are write-only: the page shows `(set)` or `(not set)`; a
+blank field keeps the current one, and Clear removes it.
 
 ## Security
 
@@ -49,12 +49,12 @@ keeps the current one, and Clear removes it.
   private `/tmp`, no home directories, kernel settings or new namespaces), with only the capability to bind port 80. It
   is in the kiosk's group, to read the screen's state and screenshots, which other local accounts can't. It reaches root
   through sudo, for a fixed list of `tvlink` commands in `/etc/sudoers.d/tvlink-console` (`status`, `doctor`, `on`,
-  `off`, `identify`, `reload`, `screenshot`, `reboot`, `logs`, `set --stdin`, `update`, `rollback`, `updates
-  pause|resume`, `hold`, `unhold`, `override`, `overlay`). Settings go on stdin, never as arguments, since they can be
-  secrets; arguments go to sudo as a list, never through a shell, and sudo does not log them. `update` runs a commit's
-  install.sh as root, so it is the widest. It takes only a commit through this repo's GitHub archive URL (not another
-  site, a branch or a tag), but GitHub serves a commit pushed to any fork of the repo through that same URL, and old
-  commits too. A console login or API token can therefore run any code anyone pushes to a fork as root on the unit:
+  `off`, `identify`, `reload`, `screenshot`, `reboot`, `logs`, `set --stdin`, `alert test`, `update`, `rollback`,
+  `updates pause|resume`, `hold`, `unhold`, `override`, `overlay`). Settings go on stdin, never as arguments, since they
+  can be secrets; arguments go to sudo as a list, never through a shell, and sudo does not log them. `update` runs a
+  commit's install.sh as root, so it is the widest. It takes only a commit through this repo's GitHub archive URL (not
+  another site, a branch or a tag), but GitHub serves a commit pushed to any fork of the repo through that same URL, and
+  old commits too. A console login or API token can therefore run any code anyone pushes to a fork as root on the unit:
   treat the password and tokens as root access to the unit, not as a fenced-off role.
 - **Logs.** The journal gets the console's server errors (5xx) only, not a line a request, so a busy console or a
   fleet's polling never wears the card.
@@ -106,7 +106,7 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `GET /api/status` | | `name`, `ip`, `version`, `state` and `screen` (badge state), `badge` and `badge_level` (the badge on the page as the TV shows it, eg `Board not found` and `warn`; `live`, `warn` or `bad`; both blank while the splash shows or the kiosk has not said for 90 s), `code`, `host`, `tv`, `method` (`POWER_METHOD`), `tunnel` (`off`, `connected`, `not connected`), `content` (eg `USB stick, 3 files`, or `None`), `sync` (`off`, or the last sync, eg `OK 14:05: 4 files, 12 MB, unchanged`), `override` (eg `on until Tue 10 Nov 07:00`, or `none`), `overlay` (the read-only root: `on`, `off`, or eg `off, on after a reboot`), `hotspot` (`ssid`, `password` and `url` while the setup hotspot is up, else null), `updates` (`on` or `paused`), `rollback` (the version Roll Back puts back, or blank), `uptime` (s), `health` (lines), `screenshot` (time taken, or null). `?brief=1`: `health` empty, in a fraction of the time |
+| `GET /api/status` | | `name`, `ip`, `version`, `state` and `screen` (badge state), `badge` and `badge_level` (the badge on the page as the TV shows it, eg `Board not found` and `warn`; `live`, `warn` or `bad`; both blank while the splash shows or the kiosk has not said for 90 s), `code`, `host`, `tv`, `method` (`POWER_METHOD`), `tunnel` (`off`, `connected`, `not connected`), `content` (eg `USB stick, 3 files`, or `None`), `sync` (`off`, or the last sync, eg `OK 14:05: 4 files, 12 MB, unchanged`), `override` (eg `on until Tue 10 Nov 07:00`, or `none`), `overlay` (the read-only root: `on`, `off`, or eg `off, on after a reboot`), `hotspot` (`ssid`, `password` and `url` while the setup hotspot is up, else null), `updates` (`on` or `paused`), `rollback` (the version Roll Back puts back, or blank), `heat` (the Pi's: `temp` in °C or null, `fan` in rpm or null, `undervoltage` true, false or null, `level` `ok`, `warn`, `bad` or `unknown`, and `text`, eg `52.1 °C, fan 3200 rpm` or `Unknown`; in brief too), `uptime` (s), `health` (lines), `screenshot` (time taken, or null). `?brief=1`: `health` empty, in a fraction of the time |
 | `GET /api/settings` | | `version` and `keys`: `key`, `type` (`text`, `url`, `time`, `number`, `choice` with `choices`, `secret` with `set`), `label`, `hint`, `value`, `default` |
 | `POST /api/settings` | `{"KEY": "value", ...}`, every value a string (`"5"`, not `5`) | `ok` and `message`, or `400` with `error` and the `key` it is about |
 | `POST /api/action` | `{"action": "reload"}`: `reload`, `identify`, `screenshot`, `on`, `off` or `reboot` | `ok` and the command's `message`; `500` with `"ok": false` and its `message` when the command fails; `400` with `error` for another action |
