@@ -425,6 +425,8 @@ check "login works" test "$(web -d "csrf=$(csrf)" -d password=vm-test-password /
 check "logged in: Status page" test "$(web /)" = 200
 check "... shows the power method" grep -q '<dd>[A-Za-z]* (HDMI-CEC)</dd>' "$c/body"
 t=$(csrf)
+web /changelog >/dev/null
+check "Changelog page, from the installed copy" grep -q '<ul class="changes">' "$c/body"
 check "a form without its CSRF token is refused" test "$(web -d action=identify /actions)" = 403
 check "API with a session but no CSRF header is refused" test "$(web -d '{"action":"identify"}' /api/action)" = 403
 check "API with neither session nor token is refused" \
@@ -684,6 +686,7 @@ check "fleet: the unit's Settings page" test "$(fweb /u/vm-unit/settings)" = 200
 check "... a bad value comes back with its error" test "$(fweb -d "csrf=$f" -d OVERLAY_CORNER=middle \
   /u/vm-unit/settings)" = 400
 check "fleet: the unit's Logs page" test "$(fweb /u/vm-unit/logs)" = 200
+check "... but no Changelog: the fleet's own copy is not the unit's" test "$(fweb /u/vm-unit/changelog)" = 404
 check "fleet: an override through it" test "$(fweb -d "csrf=$f" -d override=off -d for=30m /u/vm-unit/actions)" = 303
 check "... set on the unit" grep -q '^off until ' <(tvlink override)
 fweb -d "csrf=$f" -d override=clear /u/vm-unit/actions >/dev/null

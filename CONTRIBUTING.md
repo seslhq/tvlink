@@ -11,6 +11,9 @@ changes listed there (Apple silicon only: if you can't, say so in the pull reque
 no deletion, for maintainers too. Keep it so when changing the repository's settings, and check it after moving or
 forking the repository.
 
+A change people would notice (the screen, a console page, a setting, a command, an alert, installing or updating)
+gets a line in [CHANGELOG.md](CHANGELOG.md): its header says how, and what earns a line.
+
 Style: bash and Python 3, no new dependencies; lines up to 120 columns (Markdown tables aside); short comments; tests
 are each program's assert-based `test` command and tests/cli-test.sh.
 

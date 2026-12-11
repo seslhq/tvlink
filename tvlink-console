@@ -44,6 +44,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 CLI = "/usr/local/bin/tvlink"
+CHANGELOG = "/usr/share/tvlink/CHANGELOG.md"  # install.sh's copy; from a checkout, the one beside this program
 SUDO = "/usr/bin/sudo"
 FLEET = sys.argv[1:2] == ["--fleet"]
 _mode = "fleet" if FLEET else "console"
@@ -764,6 +765,34 @@ def user_agent():
 
 
 UA = user_agent()
+CHANGES = ("New", "Improved", "Fixed")  # a changelog line's kinds, in the order an entry lists them
+
+
+def changelog(path=None):
+    """CHANGELOG.md as [{title, commit, date, summary, changes: [(kind, text)]}], newest first; [] if missing."""
+    here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "CHANGELOG.md")
+    try:
+        with open(path or (CHANGELOG if os.path.exists(CHANGELOG) else here), encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    entries = []
+    for part in text.split("\n## ")[1:]:
+        title, _, rest = part.partition("\n")
+        m = re.match(r"`([0-9a-f]{7})`, (\d{4}-\d\d-\d\d)\n\n(.+?)\n\n(.*)", rest.strip() + "\n", re.S)
+        if not m:
+            raise ValueError(f"Changelog entry {title!r}: no `commit`, date, summary and changes")
+        changes = [re.match(r"- (\w+): (.*)", " ".join(line.split()), re.S).groups()
+                   for line in re.split(r"\n(?=- )", m[4].strip())]
+        entries.append({"title": title.strip(), "commit": m[1], "date": m[2], "summary": " ".join(m[3].split()),
+                        "changes": changes})
+    return entries
+
+
+def inline(s):
+    """Escaped text with the changelog's **bold**, *label* and `literal`."""
+    return re.sub(r"`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*", lambda m: f"<code>{m[1]}</code>" if m[1] else
+                  f"<strong>{m[2]}</strong>" if m[2] else f"<em>{m[3]}</em>", e(s))
 SEEN, SHOTS, BUSY = {}, {}, {}  # per unit: last answer {time, status}; last screenshot (time, JPEG); fetch under way
 # ponytail: in memory, so last seen starts over when the fleet restarts; keep it in a file if that matters.
 POOL = concurrent.futures.ThreadPoolExecutor(16)
@@ -1137,7 +1166,7 @@ e = html.escape
 MARK = ('<svg viewBox="0 0 174 110" aria-hidden="true"><rect x="7" y="10" width="160" height="90" rx="16" fill="none" '
         'stroke="currentColor" stroke-width="14"/><circle cx="141" cy="74" r="12" fill="#2FD07A"/></svg>')
 NAV = (("/", "Status"), ("/settings", "Settings"), ("/actions", "Actions"), ("/logs", "Logs"), ("/wifi", "Network"),
-       ("/update", "Update"), ("/tokens", "API Tokens"))
+       ("/update", "Update"), ("/changelog", "Changelog"), ("/tokens", "API Tokens"))
 FLEET_NAV = (("/", "Overview"), ("/units", "Units"))
 CSS = """:root { --ink: #0E1116; --paper: #F4F6F8; --muted: #9AA4B2; --live: #2FD07A; --warn: #F5A524; --bad: #F04438;
   --panel: #171B22; --line: #2A303A; color-scheme: dark; }
@@ -1197,6 +1226,9 @@ table { width: 100%; border-collapse: collapse; } th, td { text-align: left; pad
 main:has(> .narrow) { max-width: 26rem; margin-top: 2rem; }
 .secret { font-family: ui-monospace, monospace; }
 a.button { text-decoration: none; }
+.changes { padding-left: 1.2rem; } .changes li { margin: .35rem 0; }
+.changes b { font-size: .75rem; padding: .1rem .4rem; border-radius: .3rem; margin-right: .3rem; color: var(--ink);
+  background: var(--paper); } .changes b.new { background: var(--live); } .changes b.fixed { background: var(--warn); }
 header .unit a { color: inherit; text-decoration: none; }
 .units { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 .units .card { display: flex; flex-direction: column; gap: .5rem; text-decoration: none; }
@@ -1502,10 +1534,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not m[2]:
                     return self.redirect(f"/u/{m[1]}/")
                 self.unit, self.base, self.name = Remote(m[1], units[m[1]]), f"/u/{m[1]}", m[1]
-                self.nav = [(self.base + href, label) for href, label in NAV if href != "/tokens"]
+                self.nav = [(self.base + href, label) for href, label in NAV if href not in ("/tokens", "/changelog")]
                 handler, path = unit.get(m[2]), m[2]
         else:
-            handler = {**unit, "/tokens": self.tokens_page, "/tokens/new": self.token_new_page}.get(path)
+            handler = {**unit, "/tokens": self.tokens_page, "/tokens/new": self.token_new_page,
+                       "/changelog": self.changelog_page}.get(path)
         handler = self.logout if path == "/logout" and not self.base else handler
         if not handler:
             return self.reply(404, self.page("Not Found", '<p><a href="/">Back</a></p>'))
@@ -1765,6 +1798,18 @@ class Handler(BaseHTTPRequestHandler):
         body = "".join(f"<h2>{LOGS[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
                        for w, text in self.unit.logs().items())
         self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
+
+    def changelog_page(self, method, form):
+        entries, mine = changelog(), schema().get("version")
+        body = "".join(
+            f'<h2>{e(c["title"])}</h2><p class="hint"><a href="https://github.com/seslhq/tvlink/commit/{c["commit"]}">'
+            f'{c["commit"]}</a>, {c["date"]}{" (this unit)" if mine == c["commit"] else ""}</p>'
+            f'<p>{inline(c["summary"])}</p><ul class="changes">'
+            + "".join(f'<li><b class="{t.lower()}">{t}</b> {inline(x)}</li>' for t, x in c["changes"]) + "</ul>"
+            for c in entries)
+        intro = "<p>What changed for the people who use tvlink, newest first.</p>"
+        self.reply(200, self.page("Changelog", intro + body if entries else "<p>No changelog on this unit.</p>",
+                                  "/changelog"))
 
     def again(self, form):
         """The password again, before what runs as root or outlasts the session (Update, a new API token), so a
@@ -2128,6 +2173,14 @@ def test():
         assert re.fullmatch(r"2026-12-1[01] \d\d:\d\d \S+", r["date"]), r  # local time, to the minute
     assert calls == [MAIN_API]
     github, schema = real
+    log = changelog(os.path.join(os.path.dirname(os.path.realpath(__file__)), "CHANGELOG.md"))  # the repo's
+    assert log and [c["date"] for c in log] == sorted((c["date"] for c in log), reverse=True), "newest first"
+    assert len({c["commit"] for c in log}) == len(log), "one entry a commit"
+    for c in log:  # kinds known (index raises otherwise) and in order; short enough to read on a phone
+        kinds = [k for k, _ in c["changes"]]
+        assert c["changes"] and kinds == sorted(kinds, key=CHANGES.index), c["title"]
+        assert len(c["summary"].split()) <= 40 and all(len(x.split()) <= 36 for _, x in c["changes"]), c["title"]
+    assert inline("**A** *b* `<c>`") == "<strong>A</strong> <em>b</em> <code>&lt;c&gt;</code>"
     stored = hash_password("correct horse", 1000)
     assert stored.startswith("pbkdf2_sha256$1000$") and check_password("correct horse", stored)
     assert not check_password("wrong horse", stored) and not check_password("x", "") and not check_password("x", None)

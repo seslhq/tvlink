@@ -16,10 +16,11 @@ jobs:
       LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
     steps:
       # Unpinned on purpose: Trixie's versions stay fixed within the release, and the archive is signed
-      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd
+      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd git
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
+          fetch-depth: 0 # the changelog's commits
       - name: 120 columns (Markdown tables aside)
         run: |
           grep -nE '.{121}' tvlink tvlink-* tvlink.* install.sh get.sh splash.html *.rules tests/* .github/*/* \
@@ -37,6 +38,14 @@ jobs:
       - run: python3 tvlink-console test
       - run: python3 tvlink-content test
       - run: python3 tvlink-hotspot test
+      - name: Each changelog entry names a commit, on the day it was made
+        shell: bash
+        run: |
+          git config --global --add safe.directory "$PWD"
+          sed -n 's/^`\([0-9a-f]\{7\}\)`, \([0-9-]\{10\}\)$/\1 \2/p' CHANGELOG.md | while read -r c d; do
+            day=$(git log -1 --format=%ad --date=short "$c^{commit}")
+            [ "$day" = "$d" ] || { echo "CHANGELOG.md: $c is not a commit of $d"; exit 1; }
+          done
       - name: read_conf the same in every program (tvlink-power's self-test covers it)
         shell: bash
         run: |
