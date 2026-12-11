@@ -94,7 +94,9 @@ Panasonic VIERA Link, Philips EasyLink, Toshiba CE-Link or REGZA Link; Hisense a
 Set once in each TV's menu, and photograph the settings for the site record:
 
 - CEC on (the brand name above).
-- Auto standby off (often after 4 hours without the remote), except in `manual` mode.
+- Auto standby off (often Auto Power Off, after 4 hours without the remote), except in `manual` mode. Left on, the
+  screen goes dark each time until the Pi wakes it: about half a minute by CEC or IR when the TV drops its HDMI link,
+  else up to 5 min (CEC), and never with `signal` (`tvlink logs power` says when).
 - No-signal auto-off long or off; power-on input: last input or HDMI 1.
 - Power state after a power cut: on, or last state.
 - Picture size: Just Scan, Screen Fit or 1:1 (overscan off), so nothing at the edges is cut off.
