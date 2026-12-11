@@ -265,9 +265,9 @@ branch of it.
   network from a phone with the password shown, open `http://10.42.0.1`, log in, and set the network on the Wi-Fi
   page; the hotspot stops and the unit joins it. Without it: fix it from the card (below). Turn `HOTSPOT=1` on for a
   unit on Wi-Fi where nobody technical is on site: someone with a phone can then be talked through it.
-- A Wi-Fi change made from the console that leaves the unit unreachable for 2 min goes back by itself, as does a
-  tunnel token that does not connect where the old one did. Reachable means 10 s in a row, so a link that comes up and
-  drops is not kept; the way back runs even if the SSH session that made the change is cut, and frees the radio from
+- A Wi-Fi change made from the console that leaves the unit unreachable for 2 min goes back by itself, as does a tunnel
+  token that does not connect where the old one did. Reachable means 5 looks in a row over 8 s, so a link that comes up
+  and drops is not kept; the way back runs even if the SSH session that made the change is cut, and frees the radio from
   the setup hotspot.
 
 ### Fixing a unit from its card

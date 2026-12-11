@@ -88,8 +88,8 @@ fleet. A unit on the local network without a fleet has only the first three.
 | Linux password | `sudo`, and a keyboard on the Pi | In Imager, once for every unit | Leaked: `passwd` on the Pi. Lost: reflash (copy `tvlink.conf` off the card's boot partition first to keep its settings) |
 | Console password | The unit's console, which reaches root through a fixed list of commands | When claiming the console | `sudo tvlink console reset`, then claim it again; `--tokens` revokes its API tokens too |
 | Tunnel token | cloudflared connecting the unit to Cloudflare; not a login | Pasted once in Settings | Refresh it on the tunnel in Cloudflare, then paste the new one ([Cloudflare](cloudflare.md)) |
-| API token | The fleet console, or a script, driving the unit | The fleet makes its own when a unit is added with its console password; for a script, API Tokens (at the foot of Settings) | Revoke it on the unit's API Tokens page; for the fleet, remove the unit and add it again |
-| Access service token | The fleet console getting past Cloudflare Access | Once for the whole fleet | Make a new one in Cloudflare, then add the units again ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)) |
+| API token | The fleet console, or a script, driving the unit | The fleet makes its own when a unit is added with its console password; for a script, API Tokens (at the foot of Settings) | Revoke it on the unit's API Tokens page; for the fleet, Edit the unit with its console password ([fleet](fleet.md)) |
+| Access service token | The fleet console getting past Cloudflare Access | Once for the whole fleet | Rotate it in Cloudflare, then set the new secret once on the fleet's Units page ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)) |
 
 Keep the console password apart from the Linux password: the console is reached over the network (the local network,
 the setup hotspot, the tunnel), so a console password taken there would also give SSH and `sudo`.

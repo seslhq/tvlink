@@ -748,8 +748,10 @@ check "... its secrets not" no grep -qF "$(sed -n 's/.*"token": "\(tvl_[^"]*\)".
 check "... saved, the token left blank kept" test "$(fweb -d "csrf=$f" -d name=vm-unit2 -d url=http://127.0.0.1 \
   -d plain=on -d access_id=id.access -d access_secret=s1 /units/edit)" = 303
 check "... still reaching the unit" test "$(fweb /u/vm-unit2/)" = 200
-fweb -d "csrf=$f" -d name=vm-unit2 -d url=http://127.0.0.1 -d plain=on -d access_id=id.access \
-  -d password="$PASSWORD" /units/edit >/dev/null
+old=$(grep -o '"token": "tvl_[^"]*"' "$UNITS" | tail -n 1) # vm-unit2's, added last
+check "... with the password: saved" test "$(fweb -d "csrf=$f" -d name=vm-unit2 -d url=http://127.0.0.1 -d plain=on \
+  -d access_id=id.access -d password="$PASSWORD" /units/edit)" = 303
+check "... its stored token replaced" no grep -qF "$old" "$UNITS"
 web /api/tokens >/dev/null
 check "... with the password: its token made again, one only" \
   test "$(grep -oF "\"name\": \"$fname\"" "$c/body" | wc -l)" = 1

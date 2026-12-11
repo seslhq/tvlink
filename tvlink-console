@@ -1101,7 +1101,12 @@ class Remote:
                 raise error(code, body)
             ro = UnitError(f"{self.name} has its read-only root on: a token made now would be gone at its next "
                            "reboot. Turn it off there (Actions), reboot, then add it")
-            if '"warning"' in body:  # before the old token goes; a unit too old to refuse says so only after
+            code, _, body = go("GET", "/api/status?brief=1")  # before the old token goes: older units make one anyway
+            try:
+                on = str(json.loads(body).get("overlay", "")).startswith("on")
+            except (ValueError, AttributeError, RecursionError):
+                on = False
+            if on:
                 raise ro
             code, _, body = go("DELETE", "/api/tokens/" + quote(name), csrf=csrf)  # this fleet's old one, if any
             if code not in (200, 404):
@@ -2260,7 +2265,8 @@ class Handler(BaseHTTPRequestHandler):
             n = form["remove"]
             name = setting(sch, f"WIFI{n}_SSID")
             ok, msg, _ = self.unit.save({f"WIFI{n}_SSID": "", f"WIFI{n}_PSK": ""})
-            return self.flash_back(self.base + path, f"Removed {name or 'the network'}." if ok else msg, not ok)
+            done = ok and msg != STILL  # else still going, or failed: as the unit says
+            return self.flash_back(self.base + path, f"Removed {name or 'the network'}." if done else msg, not ok)
         if method == "POST" and form.get("autosave") == "1" and not wifi:  # console.js: one field, answered in JSON
             names = {re.sub(r"^clear_", "", k) for k in form if k not in ("csrf", "autosave")}
             if lost := names - {k["key"] for k in keys}:  # eg the settings could not be read: not saved, so say so
@@ -2766,7 +2772,7 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = updates(str(data.get("updates", "")), str(data.get("package", "")))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("GET", "/api/tokens"):
-            return self.json(200, {"tokens": self.tokens.list(), **ro_warning()})
+            return self.json(200, {"tokens": self.tokens.list()})
         if route == ("POST", "/api/tokens"):
             try:
                 return self.json(200, {"name": str(data.get("name", "")).strip(),
@@ -3354,7 +3360,7 @@ def test_api():
     the body checks; claim gating and its limit; the forms' CSRF token; and every call made as root on the sudoers
     list (tvlink-console.sudoers, beside this file)."""
     import tempfile
-    global STATE, RUN, SUDO, CLI, overlay_on
+    global STATE, RUN, SUDO, CLI, overlay_on, status
     was = STATE, RUN, SUDO, CLI, overlay_on, CLAIM["until"]
     with tempfile.TemporaryDirectory() as tmp:
         STATE, RUN, log = tmp, tmp, os.path.join(tmp, "calls")
@@ -3428,7 +3434,8 @@ def test_api():
             first = unit.enrol("four word phrase")
             fleet = Api.tokens.check(first)
             assert first.startswith("tvl_") and fleet.startswith("fleet ") and len(Api.sessions.data) == n
-            overlay_on = lambda: True  # the read-only root: refused before the old token goes, and on the page
+            overlay_on, plain = (lambda: True), status  # the read-only root: refused before the old token goes
+            status = lambda brief=False: {**plain(brief), "overlay": "on, off after a reboot"}
             try:
                 try:
                     unit.enrol("four word phrase")
@@ -3442,11 +3449,12 @@ def test_api():
                 except ValueError as err:
                     assert "gone at the next reboot" in str(err)
             finally:
-                overlay_on = lambda: False
+                overlay_on, status = (lambda: False), plain
             second = unit.enrol("four word phrase")
             assert Api.tokens.check(second) == fleet and Api.tokens.check(first) is None
             assert [t["name"] for t in Api.tokens.list()] == ["ci", fleet] and len(Api.sessions.data) == n
             Api.tokens.revoke(fleet)
+            calls()  # enrol's look at the status (tvlink status, as root)
             code, _, h = call("GET", "/claim")
             assert code == 303 and h["Location"] == "/login"
             # A session: reads without a CSRF header; a change only with the right one
