@@ -1287,6 +1287,19 @@ pre { background: var(--panel); border: 1px solid var(--line); border-radius: .6
   overflow-x: auto; font-size: .8rem; line-height: 1.45; max-height: 28rem; }
 label { display: block; font-weight: 600; margin-bottom: .25rem; }
 .field { margin-bottom: 1rem; } .field > button { margin-top: .5rem; }
+fieldset { margin: 0 0 1rem; min-width: 0; } legend { float: left; width: 100%; padding: 0; margin-bottom: .75rem;
+  font-size: 1.1rem; font-weight: 600; } fieldset .grid { clear: both; } fieldset .field { margin-bottom: 0; }
+.save { position: sticky; bottom: 0; padding: .75rem 0; background: var(--ink); }
+html { scroll-padding-bottom: 5rem; } /* a field scrolled to by Tab or an error: not under the Save bar */
+.toggle { display: flex; align-items: center; gap: .6rem; cursor: pointer; } .toggle input { appearance: none;
+  flex: none; width: 2.6rem; height: 1.5rem; padding: 0; margin: 0; border-radius: 1rem; background: var(--line);
+  border: 1px solid var(--muted); position: relative; cursor: pointer; }
+.toggle input::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.05rem; height: 1.05rem;
+  border-radius: 50%; background: var(--paper); transition: transform .15s; }
+.toggle input:checked { background: var(--live); border-color: var(--live); }
+.toggle input:checked::before { transform: translateX(1.1rem); }
+@media (forced-colors: active) { .toggle input::before { background: CanvasText; }
+  .toggle input:checked { background: Highlight; } }
 input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--muted);
   border-radius: .4rem; padding: .5rem .6rem; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid var(--paper);
@@ -1341,11 +1354,20 @@ def field(k, value=None, error=""):
     ids = " ".join(i for i, on in ((f"{key}-error", error), (f"{key}-hint", hint)) if on)
     attrs = f'name="{e(key)}" id="{e(key)}"' + (' aria-invalid="true"' if error else "") + (
         f' aria-describedby="{e(ids)}"' if ids else "")
+    if kind == "choice" and sorted(k.get("choices", [])) == ["0", "1"] and value in ("0", "1"):  # a switch
+        # unticked sends only the hidden 0; ticked sends 1 first, and the first of a name wins (Handler.form)
+        on = " checked" if value == "1" else ""
+        hint = hint.replace("Default: 1.", "Default: On.").replace("Default: 0.", "Default: Off.")
+        return (f'<div class="field"><label class="toggle"><input type="checkbox" role="switch" {attrs} value="1"'
+                f'{on}><span>{e(k["label"])}</span></label><input type="hidden" name="{e(key)}" value="0">'
+                + (f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else "")
+                + f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p></div>')
     if kind == "choice":
         options = list(k.get("choices", []))
         if value not in options:
             options.insert(0, value)
-        opts = "".join(f'<option{" selected" if c == value else ""}>{e(c)}</option>' for c in options)
+        opts = "".join(f'<option value="{e(c)}"{" selected" if c == value else ""}>{e(c) or "(Blank)"}</option>'
+                       for c in options)
         inp = f"<select {attrs}>{opts}</select>"
     elif kind == "secret":  # write-only: never sent to the browser
         inp = (f'<input type="password" {attrs} autocomplete="new-password" '
@@ -1355,7 +1377,9 @@ def field(k, value=None, error=""):
     else:
         mode = {"number": ' inputmode="numeric"', "url": ' inputmode="url"', "time": ' placeholder="HH:MM"'}
         lst = ' list="ssids"' if key.endswith("_SSID") else ""
-        inp = f'<input type="text" {attrs} value="{e(value)}"{mode.get(kind, "")}{lst} autocomplete="off">'
+        # a time picker only for a value it can show: one it can't would post back blank, eg always on
+        typ = "time" if kind == "time" and re.fullmatch(r"(\d\d:\d\d)?", value) else "text"
+        inp = f'<input type="{typ}" {attrs} value="{e(value)}"{mode.get(kind, "")}{lst} autocomplete="off">'
     err = f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else ""
     test = ('<button class="quiet" form="alert-test" name="alert" value="test">Send Test Alert</button>'
             if key == "ALERT_URL" else "")  # its own form (settings_page), so Enter in a field still saves
@@ -1378,12 +1402,30 @@ def form_changes(keys, form):
     return changes
 
 
+# The settings pages' sections, in order; a key not here (eg a newer unit's, in the fleet) goes under Other.
+GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD")),
+          ("Local Content", ("SLIDE_SECONDS", "FIT", "USB_CONTENT", "CONTENT_URL", "CONTENT_SYNC_MIN")),
+          ("Screen", ("RESOLUTION", "HDMI_FORCE_HOTPLUG", "OVERLAY_CORNER", "SCREEN_SHIFT")),
+          ("TV Power", ("POWER_MODE", "TV_ON", "TV_OFF", "IDLE_MIN", "MOTION_PIN", "POWER_METHOD", "IR_CODES",
+                        "IR_TX_PIN", "IR_RX_PIN")),
+          ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL")),
+          ("Maintenance", ("BROWSER_RESTART", "UPDATE_DAY", "NTP_SERVER")),
+          ("Wi-Fi", ("WIFI_COUNTRY", "WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK")),
+          ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN")))
+
+
 def settings_form(keys, sess, action, form=None, error="", error_at=None, extra=""):
-    form = form or {}
-    fields = "".join(field(k, form.get(k["key"]) if k["type"] != "secret" else None,
-                           error if k["key"] == error_at else "") for k in keys)
-    return (f'<form method="post" action="{action}" class="card">{csrf_input(sess)}{fields}{extra}'
-            f'<button>Save</button></form>')
+    form, by = form or {}, {k["key"]: k for k in keys}
+    known = {key for _, ks in GROUPS for key in ks}
+    groups = [(t, [by[key] for key in ks if key in by]) for t, ks in GROUPS]
+    groups.append(("Other", [k for k in keys if k["key"] not in known]))
+    sets = "".join(
+        f'<fieldset class="card"><legend>{t}</legend><div class="grid">'
+        + "".join(field(k, form.get(k["key"]) if k["type"] != "secret" else None,
+                        error if k["key"] == error_at else "") for k in ks) + "</div></fieldset>"
+        for t, ks in groups if ks)
+    return (f'<form method="post" action="{action}" class="settings">{csrf_input(sess)}{sets}{extra}'
+            f'<div class="save"><button>Save</button></div></form>')
 
 
 def page_keys(sch, wifi):
@@ -2421,13 +2463,31 @@ def test():
              "set": True},
             {"key": "NEW_KEY", "type": "text", "label": "NEW_KEY", "hint": "", "value": "x", "default": "y"}]
     out = "".join(field(k) for k in keys)
-    assert "<option selected>schedule</option>" in out and 'value="https://e.example/&quot;&lt;"' in out
+    assert '<option value="schedule" selected>schedule</option>' in out
+    assert 'value="https://e.example/&quot;&lt;"' in out
     assert 'placeholder="(set)"' in out and 'name="clear_WIFI1_PSK"' in out and 'name="NEW_KEY"' in out
     assert "Default: y." in out and re.search(r'<input type="password"[^>]*>', out).group().count("value=") == 0
     assert 'form="alert-test"' not in out and 'form="alert-test" name="alert" value="test">Send Test Alert' in field(
         {"key": "ALERT_URL", "type": "secret", "label": "Alert URL", "hint": "", "value": "", "default": ""})
-    assert 'aria-invalid="true"' in field(keys[0], "bogus", "POWER_MODE is ...") and "<option selected>bogus" in field(
-        keys[0], "bogus")
+    assert 'aria-invalid="true"' in field(keys[0], "bogus", "POWER_MODE is ...")
+    assert '<option value="bogus" selected>bogus' in field(keys[0], "bogus")
+    # 0 1: a switch that posts 0 when off; - in the list: a blank choice; a time picker only for a time it can show
+    sw = {"key": "LAST_GOOD", "type": "choice", "label": "Last Good", "hint": "", "value": "1", "default": "0",
+          "choices": ["0", "1"]}
+    assert re.search(r'role="switch" [^>]*value="1" checked>.*type="hidden" name="LAST_GOOD" value="0"', field(sw))
+    assert "Default: Off." in field(sw) and "checked" not in field({**sw, "value": "0"})
+    assert "<select" in field({**sw, "value": "2"})  # a hand-edited value it can't show: kept, as a list
+    day = {"key": "UPDATE_DAY", "type": "choice", "label": "Update Day", "hint": "", "value": "", "default": "",
+           "choices": ["", "Mon"]}
+    assert '<option value="" selected>(Blank)</option><option value="Mon">Mon</option>' in field(day)
+    at = {"key": "TV_ON", "type": "time", "label": "TV On", "hint": "", "value": "06:00", "default": "06:00"}
+    assert 'type="time"' in field(at) and 'type="time"' in field({**at, "value": ""})
+    assert 'type="text"' in field({**at, "value": "6:00"})
+    # Sections in order, the rest under Other; one Save for all
+    out = settings_form(keys + [sw], {"csrf": "x"}, "/settings")
+    assert re.findall(r"<legend>([^<]*)", out) == ["Board", "TV Power", "Wi-Fi", "Other"], out
+    assert out.index('name="BOARD_URL"') < out.index('name="LAST_GOOD"') < out.index('name="POWER_MODE"')
+    assert out.count("<button>Save</button>") == 1
     form = {"POWER_MODE": "always", "BOARD_URL": 'https://e.example/"<', "WIFI1_PSK": "", "NEW_KEY": "x"}
     assert form_changes(keys, form) == {"POWER_MODE": "always"}
     # The override's default end, the next TV On or TV Off, only where tvlink-power runs on-hours

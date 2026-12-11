@@ -545,6 +545,19 @@ check "... nor by tvlink show" test "$(grep -c '^ALERT_URL=(set)$' <(tvlink show
   <(tvlink show))" = 1/0
 web /settings >/dev/null
 check "... Settings offers Send Test Alert" grep -q 'Send Test Alert' "$c/body"
+check "Settings: in sections, Maintenance last" test "$(grep -o '<legend>[^<]*' "$c/body" | tail -n 1)" = \
+  '<legend>Maintenance'
+check "... a switch for 0 or 1, off sent as 0" grep -qE \
+  'role="switch" name="LAST_GOOD"[^>]*value="1"><span>Last Good Screen</span></label><input type="hidden" '\
+'name="LAST_GOOD" value="0">' "$c/body"
+upgrades=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
+check "... Update Day saved from the form, the first of a name winning (as a switch needs)" test "$(web \
+  -d "csrf=$(csrf)&UPDATE_DAY=Wed&UPDATE_DAY=Fri" /settings)" = 303
+check "... OS updates weekly on it" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$upgrades"
+check "... and systemd has it" grep -q 'OnCalendar=Wed' <(systemctl show -p TimersCalendar apt-daily-upgrade.timer)
+web /settings >/dev/null
+web -d "csrf=$(csrf)&UPDATE_DAY=" /settings >/dev/null
+check "... blank: every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$upgrades"
 out=$(tvlink doctor)
 check "... tvlink doctor names its host alone" test "$(grep -c '^Alerts: 127\.0\.0\.1' <<<"$out")/$(grep -cF "$key" \
   <<<"$out")" = 1/0
