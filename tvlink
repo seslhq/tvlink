@@ -1463,6 +1463,24 @@ watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), 
   fi
 }
 
+# Run Hours, TV On Hours and which TV (tvlink-power meters), from tvlink watch: the TV's power, and with a captured EDID
+# (the kernel then shows it, not the TV's) the TV's CEC vendor and name instead. A new TV is said, and alerted: one that
+# fails is kept and sent again at the next run (a newer change replaces it).
+meters() {
+  local args out dev f=${TVLINK_ALERTS:-/var/lib/tvlink/alerts}/tv-pending
+  args=("$(status)")
+  if compgen -G "$EDID/tvlink-*.bin" >/dev/null; then
+    args+=("$(dev=$(cec_devs 2>/dev/null | head -n 1) && cec_lock && cec-ctl -d "$dev" --playback >/dev/null 2>&1 &&
+      cec-ctl -d "$dev" --to 0 --give-device-vendor-id 2>/dev/null | awk '/vendor-id:/ {$1 = ""; printf "%s", $0}' &&
+      cec-ctl -d "$dev" --to 0 --give-osd-name 2>/dev/null | awk '/name:/ {sub(/^[^:]*: /, ""); printf "|%s", $0}')")
+  fi
+  out=$("${0%/*}/tvlink-power" meters "${args[@]}") || return 1
+  [ -z "$out" ] || echo "$out"
+  [ -z "$out" ] || [ -z "$ALERT_URL" ] || { mkdir -p "${f%/*}" && echo "$out" >"$f"; }
+  [ -n "$ALERT_URL" ] && [ -s "$f" ] || return 0
+  if alert_send tv info on "$(cat "$f")"; then rm -f "$f"; else echo "Alert failed: $alert_err" >&2; fi
+}
+
 # tvlink-watch.timer, every 5 min. A console or tunnel that runs but no longer answers is restarted after two misses in
 # a row (Restart= acts only when a process exits). A kiosk that keeps failing (10 restarts in 5 min, twice in a row, eg
 # a GPU fault) reboots the unit, once a day at most. With ALERT_URL, alerts (watch_alerts) after the restarts, in a
@@ -1495,6 +1513,7 @@ watch() {
   if missed tunnel-alert tunnel_ok; then tunnel=1
   elif [ -e "$d/tunnel-alert" ]; then tunnel=- # one miss so far
   fi
+  (meters)
   n=$(systemctl show -p NRestarts --value tvlink 2>/dev/null) prev=$(cat "$d/restarts" 2>/dev/null)
   echo "${n:-0}" >"$d/restarts"
   [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] && loop=$((n - prev))

@@ -6,10 +6,13 @@ After=local-fs.target
 
 [Service]
 ExecStart=/usr/local/bin/tvlink-power
+# The hour meters to the card at each stop (reboot, shutdown, tvlink set): only a power cut loses time, 1 h at most
+ExecStopPost=-/bin/sh -c '[ "$SERVICE_RESULT" = success ] && exec /usr/local/bin/tvlink-power meters'
 # lgpio (motion sensor) writes notify files to the working directory: keep them in RAM, not on the SD card.
 WorkingDirectory=/run
 # Root, for CEC, IR and GPIO devices and runuser, in a sandbox: it writes only in /run (its state, the CEC lock, the
-# HDMI signal word) and the planned reboot marker on the boot partition. No PrivateDevices: it needs those devices.
+# HDMI signal word, the hour meters) and on the boot partition (the planned reboot marker, the hour meters). No
+# PrivateDevices: it needs those devices.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/run -/boot/firmware

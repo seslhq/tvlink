@@ -8,13 +8,15 @@ Description=tvlink watch: console, tunnel and kiosk
 [Service]
 Type=oneshot
 ExecStart=/usr/local/bin/tvlink watch
-# Root for systemctl, in a sandbox: it writes only its counts in /run, the reboot marks, and asks over loopback.
+# Root for systemctl, in a sandbox: it writes only its counts and the hour meters in /run and on the boot partition, the
+# reboot marks, and asks over loopback. Of the devices, CEC alone: the TV's power for TV On Hours.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/run -/var/lib/tvlink -/boot/firmware
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
+DevicePolicy=closed
+DeviceAllow=char-cec rw
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

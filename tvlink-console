@@ -55,6 +55,7 @@ STATUS = "/run/tvlink/status.js"
 HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
 PAUSED = "/var/lib/tvlink/updates-paused"  # tvlink updates pause: OS upgrades wait
 KEPT = "/var/lib/tvlink/release.prev/version"  # the release tvlink rollback puts back
+HOURS = ("/run/tvlink-hours.json", "/boot/firmware/tvlink-hours.json")  # tvlink-power meters' count: live, else card's
 MAIN_API = "https://api.github.com/repos/seslhq/tvlink/commits/main"  # where main is: the Update page's check
 PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it
@@ -568,6 +569,26 @@ def uptime():
         return 0
 
 
+def hour_meters(paths=HOURS):
+    """Run Hours since hours_since, this TV's TV On Hours and its model, and the TVs before it, from the meters."""
+    m = {}
+    for p in paths:
+        try:
+            m = json.loads(read_file(p) or "")
+        except ValueError:
+            continue
+        if isinstance(m, dict):
+            break
+    m = m if isinstance(m, dict) else {}
+    tvs = m.get("tvs") if isinstance(m.get("tvs"), dict) else {}
+    tvs = {k: v for k, v in tvs.items() if isinstance(v, dict)}
+    name = lambda t: str(t.get("name", "")) + (f", serial {t['serial']}" if t.get("serial") else "")
+    cur, h = tvs.get(m.get("tv"), {}), lambda v: v // 3600 if type(v) is int and v > 0 else 0
+    return {"run_hours": h(m.get("run")), "hours_since": str(m.get("since", "")), "tv_hours": h(cur.get("on")),
+            "tv_model": name(cur), "tvs": [f'{name(t)}: {h(t.get("on")):,} h, {t.get("first", "")} to '
+                                           f'{t.get("last", "")}' for k, t in tvs.items() if k != m.get("tv")]}
+
+
 def duration(secs):
     d, h, m = secs // 86400, secs // 3600 % 24, secs // 60 % 60
     return f"{d} d {h} h" if d else f"{h} h {m} min" if h else f"{m} min"
@@ -612,7 +633,7 @@ def status(brief=False):
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
             "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(), "access": access(),
             "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
-            "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None}
+            "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None, **hour_meters()}
 
 
 ACCESS = {"off": 0.0, "on": False}  # through the tunnel: when a request last came without Access's JWT; one with it
@@ -984,7 +1005,7 @@ def remote_heat(h):
 # A unit's status as the pages use it: these keys, these types, whatever the unit sent
 STATUS_TEXT = {"name": "", "ip": "", "version": "", "state": "", "screen": "Unknown", "badge": "", "badge_level": "",
                "code": "", "host": "", "tv": "unknown", "method": "", "tunnel": "", "content": "", "sync": "",
-               "override": "unknown", "overlay": "unknown", "access": "unknown"}
+               "override": "unknown", "overlay": "unknown", "access": "unknown", "tv_model": "", "hours_since": ""}
 
 
 class Remote:
@@ -1145,7 +1166,9 @@ class Remote:
             raise UnitError(text(s.get("error")) or f"{self.name} answered HTTP {code}")
         hs, health = s.get("hotspot"), s.get("health")
         s = {**{k: text(s.get(k), d) for k, d in STATUS_TEXT.items()}, "uptime": number(s.get("uptime")),
-             "heat": remote_heat(s.get("heat")),
+             "heat": remote_heat(s.get("heat")), "run_hours": number(s.get("run_hours")),
+             "tv_hours": number(s.get("tv_hours")),
+             "tvs": [text(t) for t in s["tvs"][:50]] if isinstance(s.get("tvs"), list) else [],
              "screenshot": number(s.get("screenshot")) or None,
              "health": [text(line) for line in health] if isinstance(health, list) else [],
              "hotspot": {k: text(hs.get(k)) for k in ("ssid", "password", "url")} if isinstance(hs, dict) else None}
@@ -2245,7 +2268,13 @@ class Handler(BaseHTTPRequestHandler):
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
                 ("Pi Heat", heat_html(s.get("heat"))),
                 ("Name", e(s["name"])), ("IP", e(s["ip"] or "None")),
-                ("Commit", e(s["version"] or "")), ("Uptime", duration(s["uptime"]))]
+                ("Commit", e(s["version"] or "")), ("Uptime", duration(s["uptime"])),
+                ("Run Hours", f'{s.get("run_hours", 0):,} h' + e(f' since {s["hours_since"]}' if s.get("hours_since")
+                                                                  else "")),
+                ("TV On Hours", f'{s.get("tv_hours", 0):,} h' + (" on this TV" if s.get("tvs") else "")),
+                ("TV Model", e(s.get("tv_model") or "Unknown"))]
+        if s.get("tvs"):  # the record of TV changes
+            rows.append(("Earlier TVs", "<br>".join(e(t) for t in s["tvs"])))
         body = (f'<div class="grid"><figure>{shot}<figcaption><span>{taken}</span>'
                 f'<form method="post" action="{self.base}/actions">{csrf_input(self.sess)}<input type="hidden" '
                 f'name="back" value="{self.base}/"><button class="quiet" name="action" value="screenshot">'
@@ -2591,6 +2620,7 @@ class Handler(BaseHTTPRequestHandler):
                     ("TV", e(str(last.get("tv", "")).capitalize() or "Unknown")),
                     ("Pi Heat", heat_html(last.get("heat"))),
                     ("Last Seen", ago(seen["time"]) if seen else "Not since the fleet started"),
+                    ("Hours", f'Run {last.get("run_hours", 0):,} h, TV on {last.get("tv_hours", 0):,} h'),
                     ("Commit", e(str(last.get("version") or "Unknown")))]
             cards.append(f'<a class="card{" stale" if s is None else ""}" href="/u/{e(name)}/">{shot}'
                          f'<strong>{e(name)}</strong>'
@@ -3175,6 +3205,19 @@ def test():
         assert claim_code() == "" and claim(code, "four word phrase", "four word phrase") == "Already claimed"
         test_server(tmp)
     assert duration(59) == "0 min" and duration(3700) == "1 h 1 min" and duration(90000) == "1 d 1 h"
+    with tempfile.TemporaryDirectory() as tmp:  # the meters: live, else the card's; the TVs before this one listed
+        live, card = os.path.join(tmp, "live"), os.path.join(tmp, "card")
+        assert hour_meters((live, card)) == {"run_hours": 0, "hours_since": "", "tv_hours": 0, "tv_model": "",
+                                             "tvs": []}
+        with open(card, "w") as f:
+            json.dump({"run": 7300, "since": "2026-12-01", "tv": "B", "tvs": {
+                "A": {"name": "TST Old", "serial": "1", "on": 3600, "first": "2026-12-01", "last": "2026-12-05"},
+                "B": {"name": "TST New", "serial": "", "on": 3599}, "C": "junk"}}, f)
+        with open(live, "w") as f:
+            f.write("{")  # damaged: the card's
+        assert hour_meters((live, card)) == {"run_hours": 2, "hours_since": "2026-12-01", "tv_hours": 0,
+                                             "tv_model": "TST New",
+                                             "tvs": ["TST Old, serial 1: 1 h, 2026-12-01 to 2026-12-05"]}
     # Overrides: only these arguments reach sudo; a time wins over a length; clear takes none
     assert override_args("on") == ["on"] and override_args("off", "4h") == ["off", "4h"]
     assert override_args("on", "4h", "07:00") == ["on", "until", "07:00"] and override_args("clear", "4h") == ["clear"]
@@ -3699,7 +3742,8 @@ def test_fleet():
     # Remote, against stand-in units: the tokens it sends, redirects never followed, every failure says what to check
     seen = []
     evil = {"api/status": {"state": ["x"], "tv": 5, "method": {}, "uptime": "9", "screenshot": "1; x", "name": None,
-                           "health": "<b>", "hotspot": {"ssid": 7},
+                           "health": "<b>", "hotspot": {"ssid": 7}, "run_hours": -1, "tvs": [3, "<i>"],
+                           "tv_model": 5,
                            "heat": {"temp": float("nan"), "fan": -1, "undervoltage": "yes", "level": "bad",
                                     "text": "<script>"}},
             "api/settings": {"version": 1, "error": {}, "keys": [5, {"key": "<b>"}, {"key": "FIT", "type": 3,
@@ -3812,6 +3856,7 @@ def test_fleet():
     ev = Remote("evil", at("evil"))
     s = ev.status()
     assert s["state"] == "" and s["tv"] == "unknown" and s["uptime"] == 0 and s["screenshot"] is None
+    assert (s["run_hours"], s["tv_hours"], s["tv_model"], s["tvs"]) == (0, 0, "", ["", "<i>"]), s
     assert s["name"] == "evil" and s["health"] == [] and s["hotspot"] == {"ssid": "", "password": "", "url": ""}
     assert badge(s) == ("warn", "Unknown") and SEEN["evil"]["status"] == s
     assert s["heat"] == heat_of(None, None, None) and s["heat"]["text"] == "Unknown"
