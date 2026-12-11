@@ -20,6 +20,17 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Problems First in the Fleet
+
+`b6c93a3`, 2026-12-11
+
+The fleet's Overview counts units by state, puts the ones needing a look first, and can stay open on a screen.
+
+- New: *Wall View* (`/?wall=1`) loads the Overview again every minute; screenshots are kept by the browser meanwhile.
+- Improved: **Overview** opens with a count by state, lists Unreachable and warnings first, and shows what each unit
+  is showing: its board's host or its local content.
+- Improved: **Units** shows when each unit last answered, and a slow unit is no longer shown as Unreachable.
+
 ## Tokens Out of the Way
 
 `81c6918`, 2026-12-11
@@ -44,7 +55,8 @@ The Network page lists the networks the unit joins, in order, with the one it is
 
 `56e1482`, 2026-12-11
 
-Settings says what the TV shows now and in what order it picks, and keeps rarely used and unused settings out of the way.
+Settings says what the TV shows now and in what order it picks, and keeps rarely used and unused settings out of
+the way.
 
 - Improved: **Settings** opens Board with *On screen*, spells out the board, local content and last good screen order,
   and offers Resolution as a list with 1920x1080 recommended.
