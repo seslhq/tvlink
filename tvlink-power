@@ -36,6 +36,11 @@ MAX_OVERRIDE = 31 * 86400
 CUT = 600  # after a power cut: standby re-sent (modes with hours) or wakes tried (manual modes) for 10 min
 RETRY = (30, 120, 300, 900, 3600)  # seconds before a failed on or off is sent again; the last repeats
 INF = float("inf")
+# Run Hours, TV On Hours and the TVs seen: on the card (past the read-only root) hourly, on a new TV and at a stop;
+# live, counted each 5 min by tvlink watch, in /run. EDIDS: each HDMI port's status and the EDID of the TV on it.
+HOURS = os.environ.get("TVLINK_HOURS", "/boot/firmware/tvlink-hours.json")
+LIVE = os.environ.get("TVLINK_HOURS_LIVE", "/run/tvlink-hours.json")
+EDIDS = os.environ.get("TVLINK_DRM", "/sys/class/drm/card*-HDMI-A-*")
 
 
 def read_conf(cli=CLI, **run):
@@ -159,6 +164,113 @@ def after_power_cut(now):
     if planned:
         os.remove(PLANNED)
     return 0.0 if planned else now + CUT
+
+
+def edid_tv(data):
+    """An EDID's TV as (id, {name, serial, made}): maker, product code, serial number, the name it gives; or None."""
+    if len(data) < 128 or data[:8] != b"\0\xff\xff\xff\xff\xff\xff\0":
+        return None
+    m = int.from_bytes(data[8:10], "big")
+    maker = "".join(chr(64 + (m >> s & 31)) for s in (10, 5, 0))  # PNP ID, eg GSM (LG), SAM (Samsung)
+    product, num = int.from_bytes(data[10:12], "little"), int.from_bytes(data[12:16], "little")
+    text = {data[i + 3]: data[i + 5:i + 18].split(b"\n")[0].decode("ascii", "replace").strip()
+            for i in range(54, 126, 18) if data[i:i + 3] == b"\0\0\0" and data[i + 3] in (0xFC, 0xFF)}
+    serial = text.get(0xFF) or (str(num) if num else "")
+    made = str(1990 + data[17]) + (f" week {data[16]}" if 1 <= data[16] <= 54 else "")
+    return f"{maker}-{product:04X}-{serial}", {"name": f"{maker} {text.get(0xFC) or f'{product:04X}'}",
+                                               "serial": serial, "made": made}
+
+
+def which_tv(cec=None, edids=EDIDS):
+    """The TV on HDMI as edid_tv gives it. cec (vendor|name): with a captured EDID the kernel shows that one, not the
+    TV's, so the TV's CEC answer instead (blank: none, so not known)."""
+    if cec is not None:
+        vendor, _, name = cec.partition("|")
+        vendor, name = vendor.strip(), name.strip()  # both, or not known: a missed answer is not another TV
+        return (f"CEC-{vendor.split()[0]}-{name}", {"name": name, "serial": "", "made": ""}) if vendor and name \
+            else None
+    for d in sorted(glob.glob(edids)):
+        try:
+            with open(d + "/status") as f, open(d + "/edid", "rb") as g:
+                if f.read().strip() == "connected" and (tv := edid_tv(g.read())):
+                    return tv
+        except OSError:
+            pass
+    return None
+
+
+def load(path):
+    try:
+        with open(path) as f:
+            m = json.load(f)
+        return m if isinstance(m, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def save(path, m):
+    with open(path + ".tmp", "w") as f:
+        json.dump(m, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(path + ".tmp", 0o644)  # the console reads it
+    os.replace(path + ".tmp", path)
+
+
+def meters(args, live=LIVE, card=HOURS, edids=EDIDS, up=None, today=None, boot=None):
+    """tvlink watch, every 5 min (args: the TV's power, then with a captured EDID its CEC vendor|name): the time since
+    the last count added to Run Hours, and to TV On Hours (in all, and the TV's own) when the TV says on. No args: a
+    count at a stop (tvlink-power's), the card written. One at a time (a lock in /run). today: the date, or None
+    while the clock is not set (no date kept). Returns a line for a new TV, else ''."""
+    up = int(uptime() if up is None else up)
+    boot = boot or read_boot_id()
+    today = today if today is not None else datetime.now().date().isoformat() if clock_ok() else None
+    with open(live + ".lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        m = load(live) or load(card) or {}
+        for k in ("run", "tv_on", "card", "up"):
+            m[k] = m[k] if type(m.get(k)) is int else 0
+        m["tvs"] = m["tvs"] if isinstance(m.get("tvs"), dict) else {}
+        if today:
+            m.setdefault("since", today)
+        delta = max(0, up - (m["up"] if m.get("boot") == boot else 0))  # another boot: the time since it began
+        m["boot"], m["up"], m["run"] = boot, up, m["run"] + delta
+        said, tv = "", None
+        if args:
+            m["state"] = args[0]
+            tv = which_tv(args[1] if len(args) > 1 else None, edids)
+        if tv:
+            old = m.get("tv")
+            if old and old != tv[0] and old.startswith("CEC-") != tv[0].startswith("CEC-") and tv[0] not in m["tvs"]:
+                m["tvs"][tv[0]] = m["tvs"].pop(old, {})  # an EDID captured or cleared: the same TV, by its other ID
+            elif old and old != tv[0]:
+                was = m["tvs"].get(old, {})
+                said = f"TV changed: {was.get('name', old)} to {tv[1]['name']}" + (
+                    f" (serial {tv[1]['serial']})" if tv[1]["serial"] else "")
+            m["tv"] = tv[0]
+            t = m["tvs"][tv[0]] = {"on": 0, **m["tvs"].get(tv[0], {}), **tv[1]}
+            if today:
+                t.setdefault("first", today)
+                t["last"] = today
+        if m.get("state") == "on" and delta:
+            m["tv_on"] += delta
+            if m.get("tv") in m["tvs"]:
+                m["tvs"][m["tv"]]["on"] = m["tvs"][m["tv"]].get("on", 0) + delta
+        if not args or said or m["run"] // 3600 != m["card"] // 3600:
+            m["card"] = m["run"]
+            save(card, m)
+        save(live, m)
+    return said
+
+
+def read_boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as f:
+        return f.read().strip()
+
+
+def uptime():
+    with open("/proc/uptime") as f:
+        return float(f.read().split()[0])
 
 
 def mark_cut(end):
@@ -1012,6 +1124,56 @@ def test():
             assert (got.get("POWER_MODE"), got.get("TV_ON"), got.get("TV_OFF")) == want, (text, got)
             assert got["POWER_METHOD"] == "cec", got
             assert not any(c < " " or c == "\x7f" for v in got.values() for c in v), got  # dropped: the default
+    # Hour meters: an EDID's TV (fictional: maker TST, product 0x1234, serial 42, named Test TV, made 2020 week 5)
+    def edid(serial, name=b"Test TV"):
+        e = bytearray(128)
+        e[:8] = b"\0\xff\xff\xff\xff\xff\xff\0"
+        e[8:10] = ((20 << 10) | (19 << 5) | 20).to_bytes(2, "big")  # T S T
+        e[10:12], e[12:16], e[16], e[17] = (0x1234).to_bytes(2, "little"), serial.to_bytes(4, "little"), 5, 30
+        e[54:59], e[59:72] = b"\0\0\0\xfc\0", (name + b"\n").ljust(13, b" ")
+        return bytes(e)
+    assert edid_tv(edid(42)) == ("TST-1234-42", {"name": "TST Test TV", "serial": "42", "made": "2020 week 5"})
+    assert edid_tv(b"\0" * 128) is None and edid_tv(edid(42)[:100]) is None
+    port = os.path.join(scratch.name, "card1-HDMI-A-1")
+    os.makedirs(port)
+    live, card, ports = (os.path.join(scratch.name, n) for n in ("live.json", "card.json", "card*-HDMI-A-*"))
+
+    def plug(serial, status="connected"):
+        for n, v in (("status", status.encode()), ("edid", edid(serial))):
+            with open(os.path.join(port, n), "wb") as f:
+                f.write(v)
+    plug(42)
+    count = lambda args, up, boot="b1": meters(args, live, card, ports, up=up, today="2026-12-11", boot=boot)
+    assert count(["on"], 300) == ""  # first count this boot: the time since boot, and the TV
+    m = load(live)
+    assert (m["run"], m["tv_on"], m["tv"], m["tvs"]["TST-1234-42"]["on"]) == (300, 300, "TST-1234-42", 300), m
+    assert count(["standby"], 600) == "" and load(live)["tv_on"] == 300 and load(live)["run"] == 600
+    assert load(card) is None  # the card hourly, not each count
+    plug(43)
+    assert count(["on"], 900) == "TV changed: TST Test TV to TST Test TV (serial 43)"
+    m = load(card)  # a new TV writes the card; each TV's hours its own
+    assert m["run"] == 900 and {k: v["on"] for k, v in m["tvs"].items()} == {"TST-1234-42": 300, "TST-1234-43": 300}
+    plug(43, "disconnected")
+    assert count(["on"], 1200) == "" and load(live)["tv"] == "TST-1234-43"  # none on HDMI: still the last one
+    assert count(["on"], 1500, ) == "" and count([], 1600) == "" and load(card)["run"] == 1600  # a stop: the card
+    os.remove(live)  # a reboot: from the card, plus this boot's time
+    assert count(["on"], 200, "b2") == "" and load(live)["run"] == 1800
+    # a captured EDID: the TV's CEC answer instead; none: not known, so no change
+    assert count(["on", "|"], 400, "b2") == "" and load(live)["tv"] == "TST-1234-43"
+    assert count(["on", " 0x00e091 (LG)"], 450, "b2") == "" and load(live)["tv"] == "TST-1234-43"  # no name: same
+    # an EDID captured: the same TV by its CEC ID, its hours kept, no change said; another by CEC: said
+    assert count(["on", " 0x00e091 (LG)|LG TV"], 500, "b2") == ""
+    m = load(live)
+    assert m["tv"] == "CEC-0x00e091-LG TV" and m["tvs"]["CEC-0x00e091-LG TV"]["on"] > 300, m
+    assert count(["on", " 0x000c03 (HDMI)|Other TV"], 600, "b2") == "TV changed: LG TV to Other TV"
+    with open(live, "w") as f:
+        f.write("[]")  # damaged, this boot: the card's count (at 600 s up), not the boot's time again
+    assert count(["on"], 700, "b2") == "" and load(live)["run"] == load(card)["run"] + 100
+    os.remove(live)
+    os.remove(card)
+    plug(43)
+    meters(["on"], live, card, ports, up=60, today=None, boot="b3")
+    assert "since" not in load(live) and "first" not in load(live)["tvs"]["TST-1234-43"]  # no clock: no dates
     scratch.cleanup()
     print("ok")
 
@@ -1019,6 +1181,9 @@ def test():
 if __name__ == "__main__":
     if sys.argv[1:] == ["test"]:
         test()
+    elif sys.argv[1:2] == ["meters"]:
+        if said := meters(sys.argv[2:]):
+            print(said)
     elif sys.argv[1:2] == ["override"]:
         try:
             print(override(sys.argv[2:]))

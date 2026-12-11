@@ -31,6 +31,7 @@ chmod 755 "$t"/bin/*
 export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
 export TL_FILE='' TL_FAIL='' TVLINK_TUNNEL=$t/none # no tunnel, whatever this host has
 export TVLINK_AUTOUPDATE=$t/autoupdate.conf # AUTO_UPDATE's timer, as tvlink updateday writes it
+export TVLINK_HOURS=$t/hours.json TVLINK_HOURS_LIVE=$t/hours-live.json TVLINK_DRM="$t/drm/card*-HDMI-A-*" # meters
 # The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
 printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
 tl() { "$PWD/tvlink" "$@" 2>&1; }
@@ -786,6 +787,22 @@ watch; check "... once" no says Alert
 echo '2026-01-04 02:30 AEDT installed abc1234' >"$TVLINK_LAST_INSTALL" && watch && watch && watch
 check "... installed (a line with its zone): back to normal" \
   says '^Alert sent: back to normal: install at 2026-01-04 02:30 AEDT installed abc1234$'
+# Hour meters: each watch counts; a new TV on HDMI (its EDID: maker TST, the serial given) is said and alerted
+mkdir -p "$t/drm/card1-HDMI-A-1" && echo connected >"$t/drm/card1-HDMI-A-1/status"
+edid() {
+  python3 -I -c 'import sys; e = bytearray(128); e[:8] = b"\0\xff\xff\xff\xff\xff\xff\0"
+e[8:10] = (20 << 10 | 19 << 5 | 20).to_bytes(2, "big"); e[12:16] = int(sys.argv[1]).to_bytes(4, "little")
+sys.stdout.buffer.write(e)' "$1" >"$t/drm/card1-HDMI-A-1/edid"
+}
+edid 42 && sent >/dev/null && watch; check "meters: counted by watch, the TV recorded" python3 -I -c 'import json, sys
+d = json.load(open(sys.argv[1])); assert d["run"] > 0 and d["tv"] == "TST-0000-42", d' "$TVLINK_HOURS_LIVE"
+check "... the first TV: no alert" no says 'TV changed'
+edid 43 && watch; check "... another TV: said" says '^TV changed: TST 0000 to TST 0000 (serial 43)$'
+check "... and alerted" body 'assert (d["event"], d["state"]) == ("tv", "on") and "serial 43" in d["text"]'
+check "... the card written at once" grep -q TST-0000-43 "$TVLINK_HOURS"
+edid 44 && TL_CURL=22 watch; check "... an alert that fails: logged" says 'Alert failed'
+watch; check "... sent at the next run" body 'assert "serial 44" in d["text"]'
+check "... once" test ! -e "$TVLINK_ALERTS/tv-pending"
 # standby: tvlink-power marks when a standby first failed; an alert at 30 min, once, cleared as the others
 echo $(($(date +%s) - 600)) >"$TVLINK_STANDBY" && sent >/dev/null && watch
 check "standby: failing 10 min: nothing" no says standby

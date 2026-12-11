@@ -34,7 +34,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
 | `tvlink autoupdate` (`tvlink-autoupdate.timer`) | root | Optional (`AUTO_UPDATE=1`): installs main at 02:00 on `UPDATE_DAY`, once GitHub's checks on it passed |
 | `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network and tunnel up |
-| `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; reboots for a kiosk that keeps failing to start; then, with `ALERT_URL`, posts alerts |
+| `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; counts the hour meters (`tvlink-power meters`); reboots for a kiosk that keeps failing to start; then, with `ALERT_URL`, posts alerts |
 | `tvlink boot` (`tvlink-boot.service`, at each start) | root | Writes `cmdline.txt` and `config.txt` from the settings; run at each start, by install.sh, `tvlink set` and `tvlink edid` |
 | `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
 | `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |

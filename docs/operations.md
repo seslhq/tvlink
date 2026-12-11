@@ -96,6 +96,7 @@ With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch ch
 | `kiosk` | 3 or more kiosk restarts since the last check: the page or browser is crashing in a loop | `warning` |
 | `tunnel` | A tunnel that is set but has not connected for two checks in a row | `warning` |
 | `update` | The last install failed: on each new failure, then daily while it is still the last install | `warning` |
+| `tv` | Another TV on HDMI (its model and serial differ from the last one seen): once, never cleared | `info` |
 | `standby` | The TV did not go to standby: a standby command has had no answer for 30 min or more (OLED panels need standby for their compensation) | `warning` |
 
 - Each is sent when it starts, again when it gets worse (eg `hot` to `throttling`), once a day while it lasts, and
@@ -109,6 +110,23 @@ With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch ch
   its clear; any alert clears only after 3 good checks in a row (15 min), so a marginal power supply doesn't flap.
 - A unit that is off or offline can't say so: Cloudflare's tunnel health notifications cover that
   ([Cloudflare](cloudflare.md)).
+
+## Hour meters and the TV
+
+Like an engine's hour meter, each unit counts **Run Hours** (the Pi on, since tvlink was installed) and **TV On
+Hours** (the TV saying it is on), and keeps a record of each TV it has been plugged into: the console's Status page
+(Run Hours, TV On Hours on this TV, TV Model, Earlier TVs), the fleet's cards, and `/api/status`.
+
+- tvlink watch counts every 5 min: the time the Pi has been up since its last count, and the TV's own when
+  `tvlink status` says `on` (CEC or `signal`; with IR or `none` the TV's power is not known, so TV On Hours stay 0).
+- The TV is known by its EDID: maker, model, serial number and the year it was made. With a captured EDID
+  (`tvlink edid capture`) the kernel shows that one, not the TV's, so the TV's CEC vendor and name stand in, which
+  say the model but not the serial (capturing or clearing one keeps the TV's hours, and alerts nothing).
+- Another TV is said in tvlink watch's journal and alerted (`tv`; a send that fails is tried again at the next
+  run). Each TV keeps its own hours, and its first and last day once the clock is set.
+- The count is in `/run/tvlink-hours.json`, and on the boot partition (`tvlink-hours.json`, so the read-only root
+  keeps it) hourly, on a new TV and whenever tvlink-power stops (a reboot, a shutdown, a settings change): a power
+  cut loses an hour at most. Moving the SD card to a new Pi takes the hours with it; a new card starts again at 0.
 
 ## Updates
 

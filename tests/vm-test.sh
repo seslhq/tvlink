@@ -548,6 +548,18 @@ h = json.load(open(sys.argv[1]))["heat"]
 sys.exit(not (h["text"] == "Unknown" and h["level"] == "unknown" and h["temp"] is None))' "$c/body"
 web / >/dev/null
 check "... a Pi Heat row on the Status page" grep -q '<dt>Pi Heat</dt>' "$c/body"
+# Hour meters: tvlink watch's run counts in its sandbox; a stop of tvlink-power writes the card
+systemctl start tvlink-watch.service
+check "hour meters: counted by tvlink-watch.service" python3 -c 'import json, sys
+sys.exit(not json.load(open("/run/tvlink-hours.json"))["run"] > 0)'
+check "... tvlink-watch.service ran clean" test "$(systemctl show -p Result --value tvlink-watch.service)" = success
+command rm -f /boot/firmware/tvlink-hours.json && systemctl restart tvlink-power
+check "... to the card at a tvlink-power stop" test -s /boot/firmware/tvlink-hours.json
+web '/api/status?brief=1' >/dev/null
+check "... in /api/status" python3 -c 'import json, sys
+d = json.load(open(sys.argv[1])); sys.exit(not (type(d["run_hours"]) is int and d["hours_since"]))' "$c/body"
+web / >/dev/null
+check "... Run Hours on the Status page" grep -q '<dt>Run Hours</dt>' "$c/body"
 # Alerts: a webhook stand-in on 127.0.0.1:8082 keeps each POST's JSON, one a line
 a=/run/tvlink-test-alert
 mkdir -p "$a" && : >"$a/got"
