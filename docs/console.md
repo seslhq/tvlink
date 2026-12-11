@@ -125,8 +125,8 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `POST /api/update` | `{"main": "COMMIT"}`: the commit `GET /api/update` found; with a session, also `"password"` | As above; `400` if `main` has moved on since |
 | `POST /api/rollback` | `{}`; with a session, `{"password": "..."}` | `ok` and `message` (the rollback started), or `400` (eg none kept) |
 | `POST /api/updates` | `{"updates": "pause"}` or `resume`; `{"updates": "hold", "package": "chromium"}` or `unhold` | `ok` and `message`, or `400` with `error` |
-| `GET /api/tokens` | | `tokens`: `name`, `created` |
-| `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once, and `warning` while the read-only root is on (the token is gone at the next reboot); `403` with a session and no or a wrong password |
+| `GET /api/tokens` | | `tokens`: `name`, `created`; and `warning` while the read-only root is on |
+| `POST /api/tokens` | `{"name": "fleet"}`; with a session, also `"password"` | `name` and `token`, shown only this once; `400` with `error` while the read-only root is on (the token would be gone at the next reboot); `403` with a session and no or a wrong password |
 | `DELETE /api/tokens/NAME` | | `{"ok": true}`, and `warning` while the read-only root is on (the token works again after the next reboot), or `404` |
 
 ```bash

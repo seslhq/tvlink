@@ -55,8 +55,8 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
    at the foot of Settings), logs out and forgets the password. For a unit whose password you can't give, Use an API
    token instead takes a token made on that page.
    To change one, remove it and add it again: added again with the password, its new token replaces the old one, so
-   keep one entry per unit. A unit with its read-only root on keeps the token only until its next reboot: the Units
-   page says so; turn the read-only root off first.
+   keep one entry per unit. A unit with its read-only root on refuses, before its old token goes, as a token made then
+   would be gone at its next reboot: turn the read-only root off, reboot, add it, then turn it back on.
 
 Each unit's error says what to check: no answer, a login page from Access (the service token), a unit not claimed
 yet, a refused console password (the unit's own message, eg Wrong password or Too many tries), a refused API

@@ -186,6 +186,9 @@ class Tokens(Store):
         return [{"name": n, "created": t.get("created", "")} for n, t in sorted(self.load().items())]
 
     def create(self, name):
+        if overlay_on():  # made in RAM only: a fleet would lose the unit at its next reboot
+            raise ValueError("The read-only root is on: a token made now is gone at the next reboot. Turn it off "
+                             "(Actions), reboot, then make it")
         name = (name or "").strip()
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}", name):
             raise ValueError("Name is 1 to 40 letters, digits, spaces, dots, dashes or underscores")
@@ -972,9 +975,9 @@ class Remote:
             raise self.no_answer(e) from None
 
     def enrol(self, password):
-        """(token, warning): a new API token for this fleet, made on the unit as a browser would: log in with the
-        console password, revoke this fleet's old token of the same name, make one (the password again), log out.
-        The warning is the unit's, eg its read-only root undoes this at its next reboot. Keeps nothing."""
+        """A new API token for this fleet, made on the unit as a browser would: log in with the console password,
+        revoke this fleet's old token of the same name, make one (the password again), log out. Refused while the
+        unit's read-only root is on, as the token would be gone at its next reboot. Keeps nothing."""
         name = ("fleet " + re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()))[:40].strip()
         jar = {}  # the unit's cookies, by name
 
@@ -1030,6 +1033,10 @@ class Remote:
             csrf = h.get("X-CSRF-Token", "")
             if code != 200 or not csrf:
                 raise error(code, body)
+            ro = UnitError(f"{self.name} has its read-only root on: a token made now would be gone at its next "
+                           "reboot. Turn it off there (Actions), reboot, then add it")
+            if '"warning"' in body:  # before the old token goes; a unit too old to refuse says so only after
+                raise ro
             code, _, body = go("DELETE", "/api/tokens/" + quote(name), csrf=csrf)  # this fleet's old one, if any
             if code not in (200, 404):
                 raise error(code, body)
@@ -1037,12 +1044,14 @@ class Remote:
                                "application/json", csrf)
             try:
                 answer = json.loads(body)
-                token, warning = text(answer.get("token")), text(answer.get("warning"))[:300]
+                token, warning = text(answer.get("token")), answer.get("warning")
             except (ValueError, AttributeError, RecursionError):
-                token = ""
+                token, warning = "", None
             if code != 200 or not re.fullmatch(r"tvl_[A-Za-z0-9_-]{20,200}", token):
                 raise error(code, body)
-            return token, warning
+            if warning:
+                raise ro
+            return token
         finally:
             try:
                 go("POST", "/logout", urlencode({"csrf": csrf}), "application/x-www-form-urlencoded")
@@ -2450,7 +2459,8 @@ class Handler(BaseHTTPRequestHandler):
         body = ('<p>A fleet console makes its own when the unit is added there with the console password; make one '
                 'here for a script, which sends <code>Authorization: Bearer TOKEN</code> to /api/. A token can do '
                 'anything the console can, updates included: treat it as root on the unit.</p>'
-                + (f'<p class="hint">Tokens made or revoked now: {e(RO_NOTE)}</p>' if overlay_on() else "") +
+                + ('<p class="hint">The read-only root is on: no new tokens until it is off, and a token revoked '
+                   'now works again after the next reboot.</p>' if overlay_on() else "") +
                 '<p><a class="button" href="/tokens/new">New Token</a></p>'
                 '<section><table><thead><tr><th>Name</th><th>Used By</th><th>Created</th><th></th></tr></thead>'
                 f'<tbody>{rows}</tbody></table></section><p><a href="/settings">Back to Settings</a></p>')
@@ -2465,8 +2475,7 @@ class Handler(BaseHTTPRequestHandler):
                 token = self.tokens.create(form.get("name", ""))
                 body = (f'<section><label for="token">Token for {e(form["name"].strip())}</label>'
                         f'<input id="token" class="secret" value="{e(token)}" readonly>'
-                        f'<p class="hint">Copy it now: it is shown only once.'
-                        f'{" " + e(RO_NOTE) if overlay_on() else ""}</p></section>'
+                        '<p class="hint">Copy it now: it is shown only once.</p></section>'
                         f'<p><a href="/tokens">Back to API Tokens</a></p>')
                 return self.reply(200, self.page("New Token", body, "/settings"))
             except ValueError as err:
@@ -2542,12 +2551,10 @@ class Handler(BaseHTTPRequestHandler):
                 unit = unit_from_form(form)  # first: a bad form never sends the password
                 if unit["name"] in self.units.load():  # nor replaces a token a unit here still uses
                     raise ValueError(f"A unit named {unit['name']} already exists: remove it first to change it")
-                warning = ""
                 if not unit["token"]:
-                    unit["token"], warning = Remote(unit["name"], unit).enrol(form["password"])
+                    unit["token"] = Remote(unit["name"], unit).enrol(form["password"])
                 self.units.add(dict(unit))
-                said = f". The unit says: {warning}" if warning else ""
-                return self.flash_back("/units", f"Added {unit['name']}{said}", bool(warning))
+                return self.flash_back("/units", f"Added {unit['name']}", False)
             except (ValueError, UnitError) as err:
                 flash = str(err)
         fields = [("name", "Name", "text", "tv-lobby-01", "Letters, digits, dots, dashes or underscores."),
@@ -2652,11 +2659,11 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = updates(str(data.get("updates", "")), str(data.get("package", "")))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("GET", "/api/tokens"):
-            return self.json(200, {"tokens": self.tokens.list()})
+            return self.json(200, {"tokens": self.tokens.list(), **ro_warning()})
         if route == ("POST", "/api/tokens"):
             try:
                 return self.json(200, {"name": str(data.get("name", "")).strip(),
-                                       "token": self.tokens.create(str(data.get("name", ""))), **ro_warning()})
+                                       "token": self.tokens.create(str(data.get("name", "")))})
             except ValueError as err:
                 return self.json(400, {"error": str(err)})
         if method == "DELETE" and path.startswith("/api/tokens/"):
@@ -3292,16 +3299,25 @@ def test_api():
             except UnitError as err:
                 assert str(err) == "unit refused the console password: Wrong password", err
             n = len(Api.sessions.data)
-            first, warning = unit.enrol("four word phrase")
+            first = unit.enrol("four word phrase")
             fleet = Api.tokens.check(first)
             assert first.startswith("tvl_") and fleet.startswith("fleet ") and len(Api.sessions.data) == n
-            assert warning == ""
-            overlay_on = lambda: True  # the read-only root: the unit's warning comes back with the token
+            overlay_on = lambda: True  # the read-only root: refused before the old token goes, and on the page
             try:
-                second, warning = unit.enrol("four word phrase")
+                try:
+                    unit.enrol("four word phrase")
+                    raise AssertionError("enrolled under the read-only root")
+                except UnitError as err:
+                    assert "read-only root on" in str(err), err
+                assert Api.tokens.check(first) == fleet and len(Api.sessions.data) == n
+                try:
+                    Api.tokens.create("ro")
+                    raise AssertionError("a token made under the read-only root")
+                except ValueError as err:
+                    assert "gone at the next reboot" in str(err)
             finally:
                 overlay_on = lambda: False
-            assert "undone at the next reboot" in warning, warning
+            second = unit.enrol("four word phrase")
             assert Api.tokens.check(second) == fleet and Api.tokens.check(first) is None
             assert [t["name"] for t in Api.tokens.list()] == ["ci", fleet] and len(Api.sessions.data) == n
             Api.tokens.revoke(fleet)
