@@ -1725,7 +1725,8 @@ WHEN = {"SOURCE": {"BOARD_URL": ["!"]}, "LAST_GOOD": {"BOARD_URL": ["!"], "SOURC
         **dict.fromkeys(("TV_ON", "TV_OFF"), {"POWER_MODE": ["schedule", "motion"]}),
         **dict.fromkeys(("IDLE_MIN", "MOTION_PIN"), {"POWER_MODE": ["motion", "manual+motion"]}),
         **dict.fromkeys(("IR_CODES", "IR_TX_PIN", "IR_RX_PIN"), {"POWER_METHOD": ["ir"]}),
-        "HOTSPOT_MIN": {"HOTSPOT": ["1"]}}
+        "HOTSPOT_MIN": {"HOTSPOT": ["1"]}, "INPUT_RETURN": {"POWER_METHOD": ["cec"],
+                                                           "POWER_MODE": ["always", "schedule", "motion"]}}
 REBOOT = re.compile(r"\s*(A change needs a reboot|Reboot to apply)\.")
 
 
@@ -1815,7 +1816,7 @@ GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD"), ()),
           ("Local Content", ("SLIDE_SECONDS", "FIT", "USB_CONTENT", "CONTENT_URL", "CONTENT_SYNC_MIN"), ()),
           ("Screen", ("RESOLUTION", "OVERLAY_CORNER"), ("SCREEN_SHIFT", "HDMI_FORCE_HOTPLUG")),
           ("TV Power", ("POWER_METHOD", "POWER_MODE", "IR_CODES", "TV_ON", "TV_OFF", "IDLE_MIN"),
-           ("MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
+           ("INPUT_RETURN", "MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
           ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL"), ()),
           ("Maintenance", ("UPDATE_DAY", "AUTO_UPDATE", "BROWSER_RESTART"), ("NTP_SERVER",)),
           ("Wi-Fi", ("WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ("WIFI_COUNTRY",)),
