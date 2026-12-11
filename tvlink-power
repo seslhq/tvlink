@@ -20,6 +20,8 @@ from datetime import datetime, time as dtime, timedelta
 CLI = "/usr/local/bin/tvlink"
 MODES = ("always", "schedule", "motion", "manual", "manual+motion")
 POLL = 300  # seconds between power checks during on-time
+LINK = "/sys/class/drm/card*-HDMI-A-*/status"  # the kernel's (cached) hotplug state: a TV in standby may drop it
+LINK_WAIT = 10  # s from the link dropping in on-time to a check: a bounce (input switch, mode set) is back by then
 # tmpfs: this boot's post-power-cut window, so a restart (tvlink set, a hung tvlink) resumes it: when it ends
 # (monotonic), 0 when there is none, inf while a manual wake waits for the clock
 STARTED = "/run/tvlink-power"
@@ -116,6 +118,18 @@ def settings(conf, note=lambda m: print(m, flush=True)):
     pin = conf.get("MOTION_PIN", "17")
     idle_min = max(1, int(idle)) if idle.isdigit() else 15  # 0 would never wake: motion is 0 s old on its own tick
     return mode, on, off, idle_min * 60, int(pin) if pin.isdigit() else 17
+
+
+def hdmi_link():
+    """connected if any HDMI port has a TV that says it is there, disconnected if none, None with no HDMI (a VM)."""
+    seen = []
+    for path in glob.glob(LINK):
+        try:
+            with open(path) as f:
+                seen.append(f.read().strip())
+        except OSError:
+            pass
+    return None if not seen else "connected" if "connected" in seen else "disconnected"
 
 
 def clock_ok():
@@ -310,9 +324,10 @@ class Power:
     runs this loop itself. cut_end: when the post-power-cut window ends (after_power_cut)."""
 
     def __init__(self, mode, on, off, idle, cut_end, tv=tv, pir=None, clock=clock_ok, override=read_override,
-                 wall=datetime.now, mono=time.monotonic, mark=mark_cut):
+                 wall=datetime.now, mono=time.monotonic, mark=mark_cut, link=hdmi_link):
         self.mode, self.on, self.off, self.idle, self.cut_end, self.tv, self.pir = mode, on, off, idle, cut_end, tv, pir
         self.clock, self.override, self.wall, self.mono, self.mark = clock, override, wall, mono, mark
+        self.link, self.linked, self.dropped = link, None, None  # HDMI hotplug; when it dropped in on-time
         self.trusted = clock()
         self.prev, self.next_check, self.motion_at, self.state, self.held = None, 0.0, None, None, None
         self.answered = self.silent = self.woke = False
@@ -376,6 +391,14 @@ class Power:
             self.prev = self.unsure = not want
         elif want:
             self.unsure = False
+        linked = self.link()
+        if not want:
+            self.dropped = None  # our own standby, or on-time over before the check: not the TV's doing
+        elif self.prev and self.linked == "connected" and linked == "disconnected":  # on-time starting sends on
+            print("HDMI link lost in on-time: the TV may have turned itself off; checking it", flush=True)
+            self.dropped = self.wall()
+            self.next_check = min(self.next_check, now + LINK_WAIT)
+        self.linked = linked
         action = step(want, self.prev, now >= self.next_check, now < self.cut_end)
         nxt = None
         if action in ("check", "settle"):
@@ -386,6 +409,13 @@ class Power:
                 self.state = seen
                 print(f"TV reports {seen}", flush=True)
             send = follow_up(action, seen, self.answered, self.silent)
+            dropped, self.dropped = self.dropped, None
+            if dropped and seen == "unknown" and send in (None, "recheck") and linked == "disconnected":
+                send = "wake"  # silent because it is gone (or never answers: IR): wake it now, no recheck
+            if dropped and send in ("on", "wake"):
+                print(f"TV off on its own in on-time (link lost at {dropped:%H:%M:%S}): waking it. If this keeps "
+                      "happening, turn off the TV's Auto Power Off (auto standby, often 4 h without its remote)",
+                      flush=True)
             self.silent = send == "recheck"
             if self.silent:
                 nxt = now + 30
@@ -537,7 +567,7 @@ def test():
         motion_detected = False
 
     def sim(mode, method="cec", hours=24, cut=0.0, power="on", answers=None, fails=(), at=None, every=30,
-            clock=lambda t: True, override=lambda t: None, pir=None):
+            clock=lambda t: True, override=lambda t: None, pir=None, link=lambda t, tv: None):
         """main()'s loop (Power) from 03:00 for hours, a tick every `every` s, with a fake TV: what each method reports
         (CEC the truth, IR nothing, signal the last send) or answers(t, power); the sends numbered in fails fail;
         at(t, tv) changes things first. Returns the sends as (seconds, action), a failed one marked !, the windows
@@ -559,7 +589,7 @@ def test():
         with contextlib.redirect_stdout(log):
             p = Power(mode, six, ten, 900, cut, tv=fake, pir=pir, clock=lambda: clock(t[0]),
                       override=lambda: override(t[0]), wall=lambda: d(3) + timedelta(seconds=t[0]), mono=lambda: t[0],
-                      mark=marks.append)
+                      mark=marks.append, link=lambda: link(t[0], tvs))
             while t[0] < hours * 3600:
                 if at:
                     at(t[0], tvs)
@@ -582,6 +612,33 @@ def test():
             else:  # one standby after the cut, which the TV reports; the 12:00 standby undone at the next check
                 assert ons == ([3, 12] if mode == "always" else [6, 12]), (mode, method, sent)
                 assert sent.count((3, "off")) == (0 if mode == "always" else 1), (mode, method, sent)
+    # The TV turning itself off in on-time (its Auto Power Off at 12:01:40, between polls) drops the HDMI link: checked
+    # 10 s later and, silent as a TV without the link is, woken at once, the log naming the likely cause. Our own
+    # standby at 22:00 drops it too, and is left alone. Without a link to watch (a TV that keeps it, a VM), the next
+    # poll wakes it.
+    gone = lambda t, p: "unknown" if p == "off" else "on"
+    follows = lambda t, tv: "disconnected" if tv["power"] == "off" else "connected"
+    off12 = lambda t, tv: t == 9 * 3600 + 100 and tv.update(power="off")
+    sent, _, log = sim("schedule", hours=20, every=5, answers=gone, at=off12, link=follows)
+    assert [a for t, a in sent if 9 * 3600 <= t < 19 * 3600] == ["wake"], sent
+    assert (9 * 3600 + 110, "wake") in sent and (19 * 3600, "off") in sent, sent
+    assert log.count("HDMI link lost") == 1 and log.count("TV off on its own in on-time (link lost at 12:01:40)") == 1
+    sent, _, log = sim("schedule", hours=10, every=5, answers=gone, at=off12)
+    wake = [t for t, a in sent if a == "wake"]
+    assert len(wake) == 1 and 9 * 3600 + 130 <= wake[0] <= 9 * 3600 + POLL + 30 and "link lost" not in log, sent
+    # The same for a TV that never answers power queries, and by IR: the link is the only sign, and woken by it
+    for method, answers in (("cec", lambda t, p: "unknown"), ("ir", None)):
+        sent = sim("schedule", method, hours=10, every=5, answers=answers, at=off12, link=follows)[0]
+        assert [a for t, a in sent if t >= 9 * 3600] == ["wake"] and (9 * 3600 + 110, "wake") in sent, (method, sent)
+    # manual: an on override that ends, the TV turned off by its remote, then another: no link lost logged for that
+    manual_on = lambda t: ("on", time.time() + 86400) if 4 * 3600 <= t < 5 * 3600 or t >= 10 * 3600 else None
+    log = sim("manual", hours=11, every=5, answers=gone, at=off12, link=follows, override=manual_on)[2]
+    assert "Override: TV on" in log and "link lost" not in log, log
+    # A bounce (an input switch, a mode set): back before the check, which finds the TV on: nothing sent
+    bounce = lambda t, tv: "disconnected" if 9 * 3600 + 100 <= t < 9 * 3600 + 105 else "connected"
+    sent, _, log = sim("schedule", hours=10, every=5, answers=gone, link=bounce)
+    assert [a for t, a in sent if t >= 9 * 3600] == [] and log.count("HDMI link lost") == 1, sent
+    assert "on its own" not in log
     # A send that fails (IR can't send, no CEC answer) is sent again after 30 s, then 2, 5, 15 min, then hourly, until
     # it gets through or is no longer wanted
     sent, _, log = sim("schedule", "ir", hours=4, fails={1})
