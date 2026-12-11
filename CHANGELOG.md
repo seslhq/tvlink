@@ -26,8 +26,8 @@ WHAT EARNS A LINE
 
 A TV that turns itself off during on-hours comes back within about half a minute instead of five.
 
-- Improved: **TV power** notices a TV dropping its HDMI link in on-hours and wakes it about 10 s later, by CEC or IR;
-  `tvlink logs power` names the TV's own Auto Power Off as the likely cause.
+- Improved: **TV power** wakes a TV that drops its HDMI link in on-hours 10 s later, by CEC or IR; twice in a day,
+  `tvlink logs power` says to turn off its Auto Power Off.
 
 ## Stronger Console Passwords
 
