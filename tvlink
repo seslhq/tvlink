@@ -91,8 +91,8 @@ IDLE_MIN|number|Idle Minutes|Motion modes: quiet minutes before standby or the n
 MOTION_PIN|number|Motion Pin|GPIO (BCM number) wired to the motion sensor.
 POWER_METHOD|cec ir signal none|Power Method|How the Pi turns the TV on and off. cec: HDMI-CEC. ir: infrared codes. \
 signal: the HDMI signal off and on. none: never touch the TV.
-INPUT_RETURN|number|Input Return|CEC: minutes the TV may show another device in on-hours before it goes back to \
-this one. 0: never.
+INPUT_RETURN|number|Input Return|CEC: in on-hours, switch the TV back to this unit after this many minutes on \
+another input. 0: off, it stays there.
 IR_CODES|BRANDS learned|IR Codes|Built-in power codes for a TV brand, or learned: recorded with tvlink ir learn.
 IR_TX_PIN|number|IR Transmitter Pin|GPIO (BCM number) driving the IR LED. A change needs a reboot.
 IR_RX_PIN|number|IR Receiver Pin|GPIO (BCM number) of the IR receiver, to learn codes. Blank: none. Reboot to apply.
