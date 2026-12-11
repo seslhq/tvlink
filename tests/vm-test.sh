@@ -741,6 +741,21 @@ check "... with the token it made on the unit" grep -qF "\"name\": \"$fname\"" "
 web /tokens >/dev/null
 check "... named on its API Tokens page as the fleet's" grep -qF "<td>$fname</td><td>The fleet on " "$c/body"
 check "... but not the password" no grep -qF ": \"$PASSWORD\"" "$UNITS"
+fweb '/units/edit?name=vm-unit2' >/dev/null
+check "fleet: Edit shows the unit" grep -q 'name="url" [^>]*value="http://127.0.0.1"' "$c/body"
+check "... its name fixed" grep -q 'value="vm-unit2" readonly' "$c/body"
+check "... its secrets not" no grep -qF "$(sed -n 's/.*"token": "\(tvl_[^"]*\)".*/\1/p' "$UNITS" | head -n 1)" "$c/body"
+check "... saved, the token left blank kept" test "$(fweb -d "csrf=$f" -d name=vm-unit2 -d url=http://127.0.0.1 \
+  -d plain=on -d access_id=id.access -d access_secret=s1 /units/edit)" = 303
+check "... still reaching the unit" test "$(fweb /u/vm-unit2/)" = 200
+fweb -d "csrf=$f" -d name=vm-unit2 -d url=http://127.0.0.1 -d plain=on -d access_id=id.access \
+  -d password="$PASSWORD" /units/edit >/dev/null
+web /api/tokens >/dev/null
+check "... with the password: its token made again, one only" \
+  test "$(grep -oF "\"name\": \"$fname\"" "$c/body" | wc -l)" = 1
+check "... the Access secret kept" grep -q '"access_secret": "s1"' "$UNITS"
+fweb -d "csrf=$f" -d rotate=1 -d access_id=id.access -d access_secret=s2 /units >/dev/null
+check "fleet: a new Access secret for every unit with its client ID" grep -q '"access_secret": "s2"' "$UNITS"
 fweb -d "csrf=$f" -d remove=vm-unit2 /units >/dev/null
 web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null
 fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" -d plain=on \

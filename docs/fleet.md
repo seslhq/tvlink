@@ -12,7 +12,7 @@ console password (or one made there) and, behind Cloudflare Access, a service to
 | Page | Shows or does |
 | --- | --- |
 | Overview | How many units are in each state (eg `3 units: 2 Live, 1 Unreachable`), then every unit, Unreachable and warnings first (and a unit reached through its tunnel without Cloudflare Access, saying so): its last screenshot, its badge as on its TV (Live, Cached, Offline, Board Not Found, Clock Not Set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), what it shows (the board's host or its local content), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
-| Units | The units, their addresses and when each last answered; New Unit adds one, Remove forgets one |
+| Units | The units, their addresses and when each last answered; New Unit adds one, Edit changes one, Remove forgets one; New Access client secret sets a rotated secret for every unit with its client ID |
 | A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Network and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
 
 The overview asks every unit at once and waits at most 4 s: a unit that is down shows as Unreachable without slowing
@@ -54,9 +54,10 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
    `fleet` and its server's hostname, eg `fleet fleet-01`, listed as used by that fleet on the unit's API Tokens page,
    at the foot of Settings), logs out and forgets the password. For a unit whose password you can't give, Use an API
    token instead takes a token made on that page.
-   To change one, remove it and add it again: added again with the password, its new token replaces the old one, so
-   keep one entry per unit. A unit with its read-only root on refuses, before its old token goes, as a token made then
-   would be gone at its next reboot: turn the read-only root off, reboot, add it, then turn it back on.
+   To change one, Edit it: left blank, its API token and Access secret stay, except that a new scheme, host or port
+   needs the password (or a token) again, as a token is for its own unit. Given the password, the fleet makes its token
+   again, replacing the old one. A unit with its read-only root on refuses, before its old token goes, as a token made
+   then would be gone at its next reboot: turn the read-only root off, reboot, add it, then turn it back on.
 
 Each unit's error says what to check: no answer, a login page from Access (the service token), a unit not claimed
 yet, a refused console password (the unit's own message, eg Wrong password or Too many tries), a refused API
@@ -71,8 +72,8 @@ token, or a name the unit does not answer to (an address by another name in the 
 - Tokens and secrets are never shown again once entered, and never leave the fleet console except to their unit. It
   never follows a redirect, so a unit's tokens can't be sent on elsewhere. A unit's console password is used once,
   when the unit is added, and never stored or logged.
-- Removing a unit does not revoke its token on the unit: revoke it there (API Tokens), or add the unit again with the
-  password to replace it.
+- Removing a unit does not revoke its token on the unit: revoke it there (API Tokens), or Edit it with the password
+  to replace it.
 - Login, sessions, CSRF tokens, the login limit, the names it answers to and the connection limits work as in the
   [unit console](console.md#security). It counts visitors by `Cf-Connecting-IP` only on connections from the
   `tvlink-tunnel` service's user (systemd's dynamic user, found without nss-systemd), as set up
