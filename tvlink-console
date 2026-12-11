@@ -2730,8 +2730,8 @@ def test_fleet():
                 return self.answer(200, b"\xff\xd8JPEG", "image/jpeg")
             if kind == "evil":  # a unit that sends any JSON type anywhere
                 return self.answer(200, evil.get(path.split("?")[0], evil["api/status"]))
-            self.answer(200, {"name": kind, "state": "ready", "tv": "on", "version": "66cd5b5", "screenshot": 1700000000,
-                              "health": []})
+            self.answer(200, {"name": kind, "state": "ready", "tv": "on", "version": "66cd5b5",
+                              "screenshot": 1700000000, "health": []})
 
         def do_POST(self):
             seen.append((self.path, self.headers))  # names: any case
