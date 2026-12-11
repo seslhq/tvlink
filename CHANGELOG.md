@@ -20,6 +20,25 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Managed From Anywhere
+
+`bec76b8`, 2026-12-11
+
+Units behind a Cloudflare Tunnel can be set up, changed and kept safe from afar, with fewer ways to lose one.
+
+- New: **Edit** on the fleet's Units changes a unit in place, and *New Access client secret* sets a rotated Cloudflare
+  Access secret for every unit using it.
+- New: **Status** and the fleet's Overview flag a unit reached through its tunnel without Cloudflare Access.
+- New: a **bench checklist** in the setup guide, and claiming a console through its tunnel.
+- Improved: a change that takes over 80 s answers that it is still applying, rather than a Cloudflare error; how it
+  ended shows in Logs.
+- Improved: a Wi-Fi or tunnel change answers before the connection restarts, and a bad value is refused at once.
+- Improved: the way back after a Wi-Fi or tunnel change needs a steady link, survives a cut SSH session, and frees
+  the radio from the setup hotspot.
+- Fixed: with the read-only root on, a unit refuses new API tokens, so a fleet can't add it and lose it at the
+  next reboot.
+- Fixed: `tvlink doctor` says when a `TUNNEL_TOKEN` line in tvlink.conf is ignored and readable from the card.
+
 ## Badges in Title Case
 
 `6b4ab01`, 2026-12-11
