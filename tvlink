@@ -19,7 +19,7 @@ CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the C
 KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
 KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER SCREEN_SHIFT WIFI_COUNTRY WIFI1_SSID WIFI1_PSK"
 KEYS+=" WIFI2_SSID WIFI2_PSK HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD"
-KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL UPDATE_DAY"
+KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL UPDATE_DAY AUTO_UPDATE"
 # shellcheck disable=SC2034
 WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN='' NTP_SERVER='' ALERT_URL=''
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
@@ -29,11 +29,12 @@ TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it h
 WAIT=${TVLINK_WAIT:-120}
 GRACE=${TVLINK_GRACE:-5} # s: a console save that cuts the way in (Wi-Fi, tunnel) waits, as the console answers in 3
 MAIN_API=https://api.github.com/repos/seslhq/tvlink/commits/main # GitHub's API: where main is (tvlink update main)
-RELEASE=/var/lib/tvlink/release # the installed release's files (install.sh), and release.prev the one before
+RELEASE=${TVLINK_RELEASE:-/var/lib/tvlink/release} # the installed release (install.sh); release.prev the one before
 PAUSED=/var/lib/tvlink/updates-paused # tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
 KIOSK_REBOOT=/var/lib/tvlink/kiosk-reboot # when tvlink watch last rebooted for the kiosk
 NTP=${TVLINK_NTP:-/etc/systemd/timesyncd.conf.d/tvlink.conf} # NTP_SERVER, for timesyncd (the CLI test widens it)
 UPGRADES=${TVLINK_UPGRADES:-/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf} # UPDATE_DAY: when apt upgrades
+AUTOUPDATE=${TVLINK_AUTOUPDATE:-/etc/systemd/system/tvlink-autoupdate.timer.d/tvlink.conf} # UPDATE_DAY: AUTO_UPDATE
 APT=${TVLINK_APT:-/etc/apt} # Cloudflare's source, key and pin (the CLI test widens it)
 # Cloudflare's source and pin are written beside them under this suffix, as install.sh writes apt's settings: a name
 # apt skips without a notice. file.tmp, left by a failure or a power cut, would be named in every apt run's output.
@@ -66,7 +67,7 @@ MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overla
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
 BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=06:00 TV_OFF=22:00 IDLE_MIN=15
 # shellcheck disable=SC2034
-MOTION_PIN=17 CEC=1 RESOLUTION=1920x1080@60 UPDATE_DAY='' OVERLAY_CORNER=bottom-right POWER_METHOD=''
+MOTION_PIN=17 CEC=1 RESOLUTION=1920x1080@60 UPDATE_DAY='' AUTO_UPDATE=0 OVERLAY_CORNER=bottom-right POWER_METHOD=''
 # shellcheck disable=SC2034
 IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0 SCREEN_SHIFT=1
 # shellcheck disable=SC2034
@@ -119,6 +120,8 @@ NTP_SERVER|text|NTP Server|Time servers, eg ntp.example.com, where public ones a
 ALERT_URL|secret|Alert URL|Webhook for alerts (Slack, Discord, ntfy, ...): JSON POST with text. Blank: none.
 UPDATE_DAY|- Mon Tue Wed Thu Fri Sat Sun|Update Day|OS updates install at 02:30: blank every night (canary units), \
 else weekly on this day, days after the canaries.
+AUTO_UPDATE|0 1|Auto-Update|Install the main branch of tvlink at 02:00 on Update Day, once its checks on GitHub \
+passed. A failed install goes back by itself and alerts.
 '
 SPEC=${SPEC//$'\\\n'/} SPEC=${SPEC/|BRANDS /|$IR_BRANDS } # lines ending in \ go on; the built-in brands
 
@@ -232,6 +235,7 @@ check_conf() {
     { echo "UPDATE_DAY ignored: not a day, eg Wed" >&2; UPDATE_DAY=''; }
   [[ $OVERLAY_CORNER =~ ^((top|bottom)-(left|right)|off)$ ]] || OVERLAY_CORNER=bottom-right
   [[ $SCREEN_SHIFT =~ ^[01]$ ]] || { echo "SCREEN_SHIFT ignored: not 0 or 1" >&2; SCREEN_SHIFT=1; }
+  [[ $AUTO_UPDATE =~ ^[01]$ ]] || { echo "AUTO_UPDATE ignored: not 0 or 1" >&2; AUTO_UPDATE=0; }
   [[ $USB_CONTENT =~ ^[01]$ ]] || USB_CONTENT=0
   [[ -z $CONTENT_URL || $CONTENT_URL =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
     { echo "CONTENT_URL ignored: not an https link" >&2; CONTENT_URL=''; }
@@ -1153,7 +1157,7 @@ update() {
   if [ "$url" = main ]; then
     [ -z "${TVLINK_ARCHIVE:-}" ] || die "update main asks GitHub only: give a mirror's commit and its SHA256"
     [[ -z $sum || $sum =~ ^[0-9a-f]{7,40}$ ]] || die "$usage"
-    main=$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API") ||
+    main=${checked:-$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API")} ||
       die "Can't ask GitHub where main is"
     [[ $main =~ ^[0-9a-f]{40}$ ]] || die "GitHub did not say where main is"
     [[ -z $sum || $main == "$sum"* ]] || die "main has moved on to ${main:0:7} since the check: check again"
@@ -1264,6 +1268,8 @@ rollback() {
   ! installing || die "An install or settings change is running: try again when it is done"
   dir=$(mktemp -d /var/tmp/tvlink-update.XXXXXX) || die "Can't make a working folder"
   cp -a "$RELEASE.prev/." "$dir/" || { rm -rf "$dir"; die "Can't copy the earlier release"; }
+  # one from before auto-update leaves its timer behind: off, or it runs a tvlink with no autoupdate every night
+  [ -e "$dir/tvlink-autoupdate.timer" ] || systemctl disable --now tvlink-autoupdate.timer 2>/dev/null
   systemd-run --unit tvlink-update --collect -p ExecStopPost="/bin/rm -rf $dir" -E DEBIAN_FRONTEND=noninteractive \
     -E TVLINK_COMMIT="$(cat "$dir/commit" 2>/dev/null)" "$dir/install.sh" >/dev/null ||
     { rm -rf "$dir"; die "Can't start the install (another update still running?)"; }
@@ -1282,22 +1288,67 @@ ntp() {
   if [ -n "$NTP_SERVER" ]; then echo "NTP: $NTP_SERVER"; else echo "NTP: Debian's servers"; fi
 }
 
+# A timer's drop-in (path HH:MM): on UPDATE_DAY at that time, or every night. Fails when it was so already.
+timer_at() {
+  local want
+  want=$(printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* %s\nRandomizedDelaySec=15m\nPersistent=false' \
+    "${UPDATE_DAY:+$UPDATE_DAY }" "$2")
+  [ "$want" != "$(cat "$1" 2>/dev/null)" ] || return 1
+  mkdir -p "${1%/*}" && atomic "$1" printf '%s\n' "$want"
+}
+
 # UPDATE_DAY for the upgrade timer: at 02:30, so the 03:30 reboot loads them. Canary units (blank) every night; the
 # rest weekly, days later, leaving time to hold a bad package. They then install whatever is newest that night: the
-# canaries warn, they don't pin the versions the rest get. No mid-day catch-up after a cut.
+# canaries warn, they don't pin the versions the rest get. No mid-day catch-up after a cut. tvlink's own auto-update
+# (AUTO_UPDATE) runs on the same day at 02:00, ahead of the OS upgrades and their lock.
 updateday() {
-  local want
+  local changed=0
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink updateday"
-  want=$(printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\nPersistent=false' \
-    "${UPDATE_DAY:+$UPDATE_DAY }")
-  [ "$want" != "$(cat "$UPGRADES" 2>/dev/null)" ] || return 0
-  mkdir -p "${UPGRADES%/*}" && atomic "$UPGRADES" printf '%s\n' "$want"
-  systemctl daemon-reload && systemctl try-restart apt-daily-upgrade.timer || echo "Can't reload the upgrade timer" >&2
+  timer_at "$UPGRADES" 02:30 && changed=1
+  timer_at "$AUTOUPDATE" 02:00 && changed=1
+  [ "$changed" = 1 ] || return 0
+  systemctl daemon-reload && systemctl try-restart apt-daily-upgrade.timer tvlink-autoupdate.timer ||
+    echo "Can't reload the update timers" >&2
   echo "OS updates: ${UPDATE_DAY:-every night} at 02:30"
 }
 
-# One alert to ALERT_URL: JSON, the line as text (Slack, ntfy) and content (Discord). The URL goes to curl in a config
-# on stdin, never on a command line, which any user can read. Fails with the reason in alert_err.
+# AUTO_UPDATE=1 (tvlink-autoupdate.timer, 02:00 on UPDATE_DAY): main, once every check GitHub ran on it passed,
+# installed as tvlink update main does: a failed install puts the old version back, and tvlink watch alerts. Skipped
+# until main moves: the commit this unit is on, the one it was rolled back from (release.prev), and one that failed to
+# install. Its start, or its failure to start, is alerted too. Off, or under the read-only root: nothing.
+autoupdate() {
+  local main prev runs ok tried=${RELEASE%/*}/autoupdate-tried
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink autoupdate"
+  [ "$AUTO_UPDATE" = 1 ] || { echo "Auto-update is off (AUTO_UPDATE=0)"; return 0; }
+  ! overlay_on || { echo "Auto-update skipped: the read-only root is on"; return 0; }
+  main=$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API") ||
+    autoupdate_fail "can't ask GitHub where main is"
+  [[ $main =~ ^[0-9a-f]{40}$ ]] || autoupdate_fail "GitHub did not say where main is"
+  [[ $main != "$VERSION"* ]] || { echo "Auto-update: up to date at ${main:0:7}"; return 0; }
+  prev=$(cat "$RELEASE.prev/commit" 2>/dev/null)
+  [[ -z $prev || $main != "$prev"* ]] ||
+    { echo "Auto-update: this unit went back from ${main:0:7}: waiting for main to move"; return 0; }
+  [[ $(cat "$tried" 2>/dev/null) != "$main" ]] || ! grep -q ' failed' "$LAST_INSTALL" 2>/dev/null ||
+    { echo "Auto-update: ${main:0:7} failed to install: waiting for main to move"; return 0; }
+  runs=$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github+json' \
+    "${MAIN_API%/main}/$main/check-runs?per_page=100") || autoupdate_fail "can't ask GitHub for ${main:0:7}'s checks"
+  # every check finished and passed (or skipped), and at least one ran: a commit CI has not seen yet waits
+  ok=$(python3 -I -c 'import json, sys
+r = json.load(sys.stdin).get("check_runs") or []
+print(int(bool(r) and all(c.get("status") == "completed" and c.get("conclusion") in ("success", "skipped", "neutral")
+                          for c in r)))' <<<"$runs" 2>/dev/null) || ok=0
+  [ "$ok" = 1 ] || { echo "Auto-update: ${main:0:7} has not passed its checks yet: not installed"; return 0; }
+  echo "$main" >"$tried"
+  # update asks GitHub where main is only when checked is blank (dynamic scope): one API call fewer (60 an hour)
+  (checked=$main && update main "$main") || autoupdate_fail "${main:0:7} did not start: journalctl -u tvlink-autoupdate"
+  [ -z "$ALERT_URL" ] || alert_send update info on "auto-update from $VERSION to ${main:0:7}: installing" ||
+    echo "Alert failed: $alert_err" >&2
+}
+autoupdate_fail() {
+  [ -z "$ALERT_URL" ] || alert_send update warning on "auto-update: $1" || echo "Alert failed: $alert_err" >&2
+  die "Auto-update: $1"
+}
+
 alert_send() { # event severity state text
   local t u json
   alert_err=''
@@ -1531,7 +1582,7 @@ set_check() {
       IR_TX_PIN | IR_RX_PIN) [[ $value =~ ^([2-9]|1[0-9]|2[0-7])$ || ($key == IR_RX_PIN && -z $value) ]] ||
         die "$key is a GPIO from 2 to 27 (BCM number); IR_RX_PIN may be blank: no receiver"
         if [ "$key" = IR_TX_PIN ]; then tx=$value; else rx=$value; fi ;;
-      HDMI_FORCE_HOTPLUG | USB_CONTENT | LAST_GOOD | HOTSPOT | SCREEN_SHIFT) [[ $value =~ ^[01]$ ]] ||
+      HDMI_FORCE_HOTPLUG | USB_CONTENT | LAST_GOOD | HOTSPOT | SCREEN_SHIFT | AUTO_UPDATE) [[ $value =~ ^[01]$ ]] ||
         die "$key is 0 or 1" ;;
       HOTSPOT_MIN) [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || die "HOTSPOT_MIN is 1 to 9999 minutes" ;;
       CONTENT_URL) [[ -z $value || $value =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
@@ -1629,7 +1680,7 @@ set_conf() {
       HOTSPOT*) hs=1 ;;
       NTP_SERVER) ntp=1 ;;
       UPDATE_DAY) upday=1 ;;
-      ALERT_URL) ;; # tvlink watch reads it each run
+      ALERT_URL | AUTO_UPDATE) ;; # tvlink watch and tvlink autoupdate read them each run
       *) power=1 ;;
     esac
   done
@@ -1691,6 +1742,7 @@ case $1 in
   rollback) rollback "${2:-}" ;;
   ntp) ntp ;;
   updateday) updateday ;;
+  autoupdate) autoupdate ;;
   watch) watch ;;
   alert) # a test alert to ALERT_URL
     [ "${2:-}" = test ] || die "Usage: sudo tvlink alert test"

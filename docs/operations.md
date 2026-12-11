@@ -143,8 +143,8 @@ There are no releases: `main` is always the version to install, and it changes o
 CI ([CONTRIBUTING](../CONTRIBUTING.md); a maintainer can still merge what CI passed). To update tvlink
 itself, install it again the way it was installed ([setup](setup.md#provisioning-a-unit)): the one-line installer on
 the unit, or a new copy of the folder and its install.sh. Either restarts the services; reboot only if it says
-`Reboot to apply`. Fixes never reach a unit by themselves: watch the repo's security advisories
-([SECURITY.md](../SECURITY.md#for-operators)) and update when one is published.
+`Reboot to apply`. Fixes reach a unit by themselves only with `AUTO_UPDATE=1` (below): otherwise watch the repo's
+security advisories ([SECURITY.md](../SECURITY.md#for-operators)) and update when one is published.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/seslhq/tvlink/main/get.sh | sudo bash
@@ -190,6 +190,15 @@ Either way the install is safe to cut short:
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
   whether it worked or was put back (`Last install: 2026-12-08 10:15 AEDT installed 66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.
+
+**Auto-update** (`AUTO_UPDATE=1`, Settings, Maintenance): at 02:00 (within 15 min) on `UPDATE_DAY`, or every night
+on canary units, the unit asks GitHub where `main` is and installs it as `tvlink update main` does, once every check
+GitHub ran on that commit finished and passed; a commit CI has not run on yet waits for the next night. The install is
+undone by itself as above when it fails, and `tvlink doctor` and the failed-install alert say so; each start, or a
+start that fails, sends an alert too (`ALERT_URL`). A commit that failed to install, or that the unit was rolled back
+from (Roll Back), is not tried again until `main` moves on. It skips a unit under the read-only root. By hand:
+`sudo tvlink autoupdate`, and `journalctl -u tvlink-autoupdate`. It trusts what lands on `main` as the Update page
+does: for a fleet where every unit must run the same reviewed commit, leave it off and update by commit.
 
 Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) is the commit, eg
 `66cd5b5`; install.sh run from a clone or copied folder shows `dev`, as it can't know which commit it is.

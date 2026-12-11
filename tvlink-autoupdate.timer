@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+# The day comes from UPDATE_DAY, as a drop-in tvlink updateday writes; without one, every night.
+[Unit]
+Description=tvlink auto-update from main
+
+[Timer]
+OnCalendar=*-*-* 02:00
+RandomizedDelaySec=15m
+
+[Install]
+WantedBy=timers.target

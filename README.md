@@ -71,6 +71,7 @@ TV  <── HDMI + CEC ──  Raspberry Pi 5, Raspberry Pi OS Lite (Trixie)
                          tvlink-usb@.service      optional USB stick with a tvlink folder, mounted read-only
                          tvlink-reboot.timer      nightly reboot, gated on the page answering
                          tvlink-lastgood.timer    optional hourly copy of the last good screen
+                         tvlink-autoupdate.timer  optional auto-update from main (AUTO_UPDATE)
                          /boot/firmware           tvlink.conf and the local content folder (FAT: any PC can edit it)
 ```
 

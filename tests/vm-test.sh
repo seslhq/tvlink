@@ -123,6 +123,7 @@ web() { # [curl options...] path: the HTTP code; body in $c/body, cookies in $c/
   curl -s -o "$c/body" -w '%{http_code}' -b "$c/jar" -c "$c/jar" "${@:1:$#-1}" "http://127.0.0.1${!#}"
 }
 csrf() { sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$c/body" | head -n 1; }
+settled() { within "$1" no pgrep -f 'tvlink set' >/dev/null; } # seconds: a change answered early is done
 field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$c/body" "$1"; }
 # The test's special case: the console password set as root, as anyone with root on a unit could, to one the claim
 # page refuses (the customer standard: NIST SP 800-63B-4), so the checks log in with the plain word
@@ -506,6 +507,8 @@ cmdlines "$c/cmdlines" &
 sampler=$!
 sleep 1
 check "API sets a Wi-Fi password" test "$(web -H "X-CSRF-Token: $t" --data-binary @"$c/psk.json" /api/settings)" = 200
+check "... answered before the network restarts, still applying" grep -q 'Still applying' "$c/body"
+check "... then done" settled 120
 kill "$sampler" && wait "$sampler" 2>/dev/null
 check "... through tvlink set --stdin" grep -q 'tvlink set --stdin' "$c/cmdlines"
 check "... the password on no command line meanwhile (sudo, systemd-run, tvlink, nmcli)" \
@@ -591,6 +594,11 @@ check "... Update Day saved from the form, the first of a name winning (as a swi
   -d "csrf=$(csrf)&UPDATE_DAY=Wed&UPDATE_DAY=Fri" /settings)" = 303
 check "... OS updates weekly on it" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$UPGRADES"
 check "... and systemd has it" grep -q 'OnCalendar=Wed' <(systemctl show -p TimersCalendar apt-daily-upgrade.timer)
+check "... and the auto-update at 02:00 that day" grep -q 'OnCalendar=Wed \*-\*-\* 02:00' \
+  <(systemctl show -p TimersCalendar tvlink-autoupdate.timer)
+check "auto-update: its timer on" test "$(systemctl is-enabled tvlink-autoupdate.timer)" = enabled
+out=$(systemctl start tvlink-autoupdate.service && journalctl -q -u tvlink-autoupdate -n 5)
+check "... and off unless AUTO_UPDATE=1" says 'Auto-update is off'
 web /settings >/dev/null
 web -d "csrf=$(csrf)&UPDATE_DAY=" /settings >/dev/null
 check "... blank: every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$UPGRADES"
@@ -659,6 +667,8 @@ check "a malformed token is refused" test "$(web -H "X-CSRF-Token: $t" -d '{"TUN
   /api/settings)/$(field key)" = 400/TUNNEL_TOKEN
 check "set through the console API (as Settings does)" test "$(web -H "X-CSRF-Token: $t" \
   -d "{\"TUNNEL_TOKEN\": \"$fake\"}" --max-time 720 /api/settings)" = 200
+check "... answered in 3 s, before the tunnel restarts: still applying" grep -q 'Still applying' "$c/body"
+check "... then done, cloudflared installed first" settled 700
 check "... cloudflared installed from Cloudflare's repo" grep -q pkg.cloudflare.com <(apt-cache policy cloudflared)
 check "... (so signed by the key tvlink pins), the repo pinned to it alone" \
   grep -q -- '-1 https://pkg.cloudflare.com/' <(apt-cache policy)

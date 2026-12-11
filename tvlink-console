@@ -1817,7 +1817,7 @@ GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD"), ()),
           ("TV Power", ("POWER_METHOD", "POWER_MODE", "IR_CODES", "TV_ON", "TV_OFF", "IDLE_MIN"),
            ("MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
           ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL"), ()),
-          ("Maintenance", ("UPDATE_DAY", "BROWSER_RESTART"), ("NTP_SERVER",)),
+          ("Maintenance", ("UPDATE_DAY", "AUTO_UPDATE", "BROWSER_RESTART"), ("NTP_SERVER",)),
           ("Wi-Fi", ("WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ("WIFI_COUNTRY",)),
           ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN"), ()))
 NOTES = {"Board": "The TV shows the board while it answers. Otherwise it plays local content, and failing that the "

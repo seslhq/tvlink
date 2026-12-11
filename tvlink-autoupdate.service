@@ -1,0 +1,12 @@
+# tvlink auto-update (AUTO_UPDATE=1): installs main once GitHub's checks on it passed (tvlink-autoupdate.timer, 02:00 on
+# UPDATE_DAY). Root, unsandboxed: it starts the install as tvlink update does, a transient unit of its own.
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
+[Unit]
+Description=tvlink auto-update from main
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tvlink autoupdate
