@@ -2886,7 +2886,8 @@ def main():
 
 def test():
     import tempfile
-    global STATE, RUN, SUDO, THERMAL, HWMON, github, schema
+    global STATE, RUN, SUDO, THERMAL, HWMON, github, schema, overlay_on
+    host_ro, overlay_on = overlay_on, lambda: False  # the host's root may be overlayfs (CI's container is)
     assert re.fullmatch(r"tvlink/\S+ \(\+https://github\.com/seslhq/tvlink\)", UA) and "unknown" not in UA, UA
     main, calls, real = "5b5154c" + "0" * 33, [], (github, schema)  # the Update page's check, GitHub stubbed
     github = lambda url: calls.append(url) or ({"ahead_by": 4} if "/compare/" in url else {"sha": main, "commit": {
@@ -3235,7 +3236,7 @@ def test():
     with tempfile.NamedTemporaryFile("w") as m:  # the read-only root, as overlayroot mounts it
         m.write("/dev/mmcblk0p2 /media/root-ro ext4 ro 0 0\noverlayroot / overlay rw,lowerdir=/media/root-ro 0 0\n")
         m.flush()
-        assert overlay_on(m.name) and not overlay_on("/nonexistent")
+        assert host_ro(m.name) and not host_ro("/nonexistent")
     # The journal gets server errors only, not a line a request
     logged, h = [], Handler.__new__(Handler)
     h.requestline, h.log_message = "GET / HTTP/1.1", lambda *args: logged.append(args)
