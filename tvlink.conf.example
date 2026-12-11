@@ -52,6 +52,8 @@ HDMI_FORCE_HOTPLUG=0
 # Corner of the status badge: bottom-right, bottom-left, top-right, top-left, or off (the setup hotspot's details
 # and the last good screen's date still show, bottom-right).
 OVERLAY_CORNER=bottom-right
+# 1 = against burn-in on OLED TVs: the page moves up to 3 px every 3 min and a steady Live badge dims. 0 = off.
+SCREEN_SHIFT=1
 
 # More local content, played ahead of the tvlink folder above, first one with files wins:
 #   USB_CONTENT=1  a USB stick (FAT or exFAT) with a tvlink folder at its root, read-only, while it is plugged in

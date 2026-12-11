@@ -199,8 +199,10 @@
   }
 
   // Called by status.js. A slow board must not be restarted by the next poll: hand over at most every 30 s.
-  let away = 0;
+  let away = 0, shifted = false;
   window.tvlink = s => {
+    shifted = s.shift === true;
+    orbit();
     // The setup hotspot (HOTSPOT=1) over whatever shows: the unit has had no network for a while.
     $("hotspot").hidden = !s.hotspot?.ssid;
     if (s.hotspot?.ssid) ["ssid", "password", "url"].forEach(k => { $(`hs-${k}`).textContent = s.hotspot[k]; });
@@ -231,9 +233,17 @@
     $("main").style.transform = $("foot").style.transform = `translate(${r()}px, ${r()}px)`;
   };
 
+  // SCREEN_SHIFT=1, against OLED burn-in: the whole page a few px along a ring every 3 min, as on the live page
+  const ORBIT = [[0, -3], [2, -2], [3, 0], [2, 2], [0, 3], [-2, 2], [-3, 0], [-2, -2]];
+  function orbit() {
+    const [x, y] = ORBIT[Math.floor(Date.now() / 180000) % 8];
+    document.documentElement.style.translate = shifted ? `${x}px ${y}px` : "";
+  }
+
   tvlink({state: "starting"});
   tick(); poll();
   setInterval(tick, 10000);
+  setInterval(orbit, 60000);
   setInterval(poll, 3000);
   setInterval(shift, 300000);
 </script>

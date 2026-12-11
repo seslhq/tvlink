@@ -79,7 +79,11 @@ Set once in each TV's menu, and photograph the settings for the site record:
 - Power state after a power cut: on, or last state.
 - Picture size: Just Scan, Screen Fit or 1:1 (overscan off), so nothing at the edges is cut off.
 - Energy saving on, backlight about 60%, store or demo mode off, on-screen notifications off.
-- An air gap behind the TV, and the Pi out of the TV's exhaust. Buy LCD, not OLED (burn-in).
+- An air gap behind the TV, and the Pi out of the TV's exhaust. Buy LCD, not OLED (burn-in), where you can.
+- On an OLED: keep the TV's own pixel shift, pixel refresh and logo (static area) dimming on, turn OLED light down
+  for signage, and check the TV really goes to standby every day (`tvlink status` says `standby` off-hours): the
+  panel runs its compensation in standby, and tvlink alerts when standby fails for 30 min. tvlink moves the page a
+  few pixels too (`SCREEN_SHIFT`, [the screen](configuration.md#the-screen)).
 
 Some TVs drop HDMI hotplug in standby. The Pi then has no CEC address, and only a wake can still get through:
 `tvlink on` sends it from the unregistered address. If the picture comes back at the wrong mode after a wake, the
