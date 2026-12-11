@@ -48,7 +48,7 @@ apt_new=$apt_conf.dpkg-tvlink
 drop_ins=(/etc/systemd/system/apt-daily{,-upgrade}.service.d/tvlink.conf)
 version() { /usr/local/bin/tvlink show 2>/dev/null | sed -n 's/^VERSION=//p'; }
 result() { # line: when and how it went, for tvlink doctor
-  printf '%s %s\n' "$(date '+%F %H:%M')" "$1" >"$RESULT.tmp" && sync "$RESULT.tmp" && mv -f "$RESULT.tmp" "$RESULT"
+  printf '%s %s\n' "$(date '+%F %H:%M %Z')" "$1" >"$RESULT.tmp" && sync "$RESULT.tmp" && mv -f "$RESULT.tmp" "$RESULT"
 }
 # An update takes effect now; a first install starts at the next boot, except the console, so it can be claimed now.
 restart() {

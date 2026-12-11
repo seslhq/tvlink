@@ -52,3 +52,9 @@ jobs:
           for f in tvlink-agent tvlink-content tvlink-hotspot; do
             diff <(sed -n '/^def read_conf/,/^$/p' tvlink-power) <(sed -n '/^def read_conf/,/^$/p' "$f") || exit 1
           done
+      - name: stamp the same in every program that shows a time
+        shell: bash
+        run: |
+          for f in tvlink-agent tvlink-console tvlink-content; do
+            diff <(sed -n '/^def stamp/,/^$/p' tvlink-power) <(sed -n '/^def stamp/,/^$/p' "$f") || exit 1
+          done

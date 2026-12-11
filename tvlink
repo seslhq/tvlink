@@ -315,6 +315,7 @@ keys() {
 # group (the console) only, from the status loop's umask and the folder's mode.
 STATUS=${TVLINK_STATUS:-/run/tvlink/status.js} # (the CLI test widens it)
 CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
+stamp() { date "$@" '+%F %H:%M %Z'; } # [date options]: a time as people read it, with its zone, eg 14:17 AEDT
 put_status() { # state [http code] [files json] [source]
   local claim='' last=0 hs=null ssid psk at link moves=false
   read -r claim 2>/dev/null <"$CLAIM"
@@ -330,7 +331,8 @@ put_status() { # state [http code] [files json] [source]
     printf '"files":[%s],"source":"%s","secs":%d,"fit":"%s","claim":"%s","last":%d,"corner":"%s","hotspot":%s,' \
       "${3:-}" "${4:-}" "$SLIDE_SECONDS" "${FIT//[^a-z]/}" "${claim//[^A-Z0-9-]/}" "$last" \
       "${OVERLAY_CORNER//[^a-z-]/}" "$hs" >>"$STATUS.tmp" &&
-    printf '"link":"%s","shift":%s})\n' "$link" "$moves" >>"$STATUS.tmp" &&
+    printf '"link":"%s","shift":%s,"tz":"%s"})\n' "$link" "$moves" "$(date +%Z | tr -cd 'A-Za-z0-9+-')" \
+      >>"$STATUS.tmp" &&
     mv "$STATUS.tmp" "$STATUS"
 }
 
@@ -718,7 +720,7 @@ doctor() {
     "kiosk restarts this boot $(systemctl show -p NRestarts --value tvlink 2>/dev/null)," \
     "next reboot $(systemctl show -p NextElapseUSecRealtime --value tvlink-reboot.timer 2>/dev/null)"
   echo "Clock synced: $(timedatectl show -p NTPSynchronized --value 2>/dev/null)," \
-    "RTC $(date -d "@$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)" '+%F %T' 2>/dev/null)"
+    "RTC $(stamp -d "@$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)" 2>/dev/null)"
   pi_heat
   echo "Pi heat: $heat_text; $(vcgencmd get_throttled 2>/dev/null || echo 'throttled unknown')"
   echo "Alerts: $(if [ -n "$ALERT_URL" ]; then board_host "$ALERT_URL"; else echo none; fi)"
@@ -900,7 +902,7 @@ updates() {
     ! overlay_on || printf ' (the read-only root is on: turn it off for a night of updates)'
   fi
   echo
-  [ ! -e "$PAUSED" ] || echo "Updates paused since $(date -r "$PAUSED" '+%F %H:%M'): resume with tvlink updates resume"
+  [ ! -e "$PAUSED" ] || echo "Updates paused since $(stamp -r "$PAUSED"): resume with tvlink updates resume"
   held=$(apt-mark showhold 2>/dev/null | paste -sd' ' -)
   [ -z "$held" ] || echo "Held back: $held$(! overlay_on || echo ' (one held since the read-only root went on goes at' \
     'the next reboot)')"
@@ -998,7 +1000,7 @@ lastgood() {
   if install -m 640 -g kiosk /dev/null "$LAST.tmp" && # its mode before any byte goes in
     runuser -u kiosk -- timeout 10 setsid -w head -c 8M -- "$src" >"$LAST.tmp" 2>/dev/null &&
     [ "$(od -An -tx1 -N3 "$LAST.tmp" | tr -d ' \n')" = ffd8ff ] && touch -d "@$t" "$LAST.tmp" && settle "$LAST"; then
-    echo "Last good screen kept, from $(date -d "@$t" '+%F %H:%M')"
+    echo "Last good screen kept, from $(stamp -d "@$t")"
   else
     rm -f "$LAST.tmp"
     echo "No usable screenshot from the kiosk" >&2
@@ -1342,6 +1344,7 @@ watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), 
   else alert standby 0 "back to normal: the TV answers power commands again"
   fi
   line=$(head -n 1 "$LAST_INSTALL" 2>/dev/null) && read -r day hm how <<<"$line"
+  [[ $how =~ ^([A-Z+-][A-Za-z0-9+-]*)\ (.*) ]] && hm+=" ${BASH_REMATCH[1]}" how=${BASH_REMATCH[2]} # its zone, eg AEDT
   if [[ $how == *failed* ]]; then alert update 2 "install at $day $hm $how" "$line"
   elif [ -n "$how" ]; then alert update 0 "back to normal: install at $day $hm $how"
   fi

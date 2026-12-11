@@ -47,7 +47,8 @@ nothing from it.
 - Wi-Fi changing at a site: add the new network as the second one before the switch, and the Pi moves over by
   itself. The password on stdin, so sudo's log and other accounts never see it:
   `read -rs p && printf 'WIFI2_SSID=New network\nWIFI2_PSK=%s\n' "$p" | sudo tvlink set --stdin` (paste, then Enter).
-- Time zone: `sudo timedatectl set-timezone <zone>`, then `sudo systemctl restart tvlink tvlink-power`.
+- Time zone: `sudo timedatectl set-timezone <zone>`, then `sudo systemctl restart tvlink tvlink-power`. Every time
+  tvlink shows (the badge, the splash, the console, `tvlink doctor`, alerts) carries the zone's code, eg `14:17 AEDT`.
 - Restart with the console's Reboot, `sudo tvlink reboot` or `sudo reboot` only. Never `poweroff` or `halt`: the Pi
   then needs someone on site to cycle its power. `sudo reboot` counts as a power cut, so `manual` modes wake the TV
   after it.
@@ -187,7 +188,7 @@ Either way the install is safe to cut short:
   download; rolling back again returns to the newer one. A unit updated from a release older than this keeps none
   until its next install.
 - **The result.** `tvlink doctor` (and the console's Status page) shows the last install: when, the version, and
-  whether it worked or was put back (`Last install: 2026-12-08 10:15 installed 66cd5b5`). The console restarts
+  whether it worked or was put back (`Last install: 2026-12-08 10:15 AEDT installed 66cd5b5`). The console restarts
   at the end of a good install, so its Update page only says the install started.
 
 Installed either way, the version (`tvlink doctor`, the console, the fleet and the splash) is the commit, eg

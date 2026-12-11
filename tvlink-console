@@ -175,7 +175,7 @@ class Tokens(Store):
             if name in tokens:
                 raise ValueError(f"A token named {name} already exists")
             token = "tvl_" + secrets.token_urlsafe(32)
-            tokens[name] = {"sha256": token_hash(token), "created": time.strftime("%Y-%m-%d %H:%M")}
+            tokens[name] = {"sha256": token_hash(token), "created": stamp(time.time())}
             write_file(self.path, json.dumps(tokens, indent=1))
         return token
 
@@ -698,7 +698,7 @@ def check_main():
         d = github(MAIN_API)
         main, c = d["sha"], d["commit"]
         when = datetime.datetime.fromisoformat(c["committer"]["date"]).astimezone()
-        found = {"main": main, "date": when.strftime("%Y-%m-%d %H:%M %Z"), "subject": c["message"].splitlines()[0]}
+        found = {"main": main, "date": stamp(when.timestamp()), "subject": c["message"].splitlines()[0]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as err:
         return {"error": f"Can't ask GitHub where main is: {err}"}
     if not re.fullmatch(r"[0-9a-f]{40}", str(main)):
@@ -1052,7 +1052,7 @@ def badge(s):
         return "bad", "Unreachable"
     level, said = s.get("badge_level"), s.get("badge")
     if level in ("live", "warn", "bad") and said:
-        return level, "Live" if level == "live" else re.sub(r",? (showing )?[0-9:-]+$", "", said)
+        return level, "Live" if level == "live" else re.sub(r",? (showing )?[0-9:-]+( [A-Za-z0-9+-]+)?$", "", said)
     state, code, board = s.get("state"), s.get("code") or "", s.get("host")
     if state == "ready":
         return "live", "Live"
@@ -1068,6 +1068,11 @@ def badge(s):
 def cap(text):
     """First letter up, the rest as it is (str.capitalize lowers it: MB, Tue)."""
     return text[:1].upper() + text[1:]
+
+
+def stamp(t, fmt="%Y-%m-%d %H:%M"):
+    """A time as people read it: in the unit's time zone with its code, eg 2026-12-11 14:17 AEDT."""
+    return time.strftime(f"{fmt} %Z", time.localtime(t))
 
 
 def ago(t, now=None):
@@ -1650,7 +1655,7 @@ class Handler(BaseHTTPRequestHandler):
             level, label = badge(s)
         shot = (f'<img src="{self.base}/screenshot.jpg?{s["screenshot"]}" alt="What the TV shows">' if s["screenshot"]
                 else '<div class="noshot">No Screenshot Yet</div>')
-        taken = time.strftime("Taken %H:%M:%S", time.localtime(s["screenshot"])) if s["screenshot"] else ""
+        taken = "Taken " + stamp(s["screenshot"], "%H:%M:%S") if s["screenshot"] else ""
         tv = f'{s["tv"].capitalize()} ({METHODS.get(s.get("method"), METHODS["cec"])[0]})'  # eg Unknown (Infrared)
         rows = [("Screen", f'<span class="pill {level}">{e(label)}</span>'), ("Board", e(s["host"] or "None")),
                 ("TV", e(tv)), ("Override", e(cap(s.get("override", "")))),
@@ -2761,6 +2766,8 @@ def test_fleet():
     assert tv("live", "Wired 10:42") == ("live", "Live")
     assert tv("warn", "Clock not set") == ("warn", "Clock not set") and tv("warn", "Cached --:--") == ("warn", "Cached")
     assert tv("bad", "Offline, showing 10:30") == ("bad", "Offline") and tv("", "") == ("live", "Live")
+    assert tv("warn", "Cached 10:30 AEDT") == ("warn", "Cached")  # with the zone code, letters or an offset
+    assert tv("bad", "Offline, showing 10:30 +0530") == ("bad", "Offline")
     assert cap("on until Tue 10 Nov 07:00") == "On until Tue 10 Nov 07:00" and cap("") == ""
     assert ago(1000, 1030) == "Just now" and ago(1000, 1000 + 3700) == "1 h 1 min ago"
 
