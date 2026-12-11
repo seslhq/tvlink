@@ -193,16 +193,10 @@ sync
 udevadm control --reload
 [ -e "$CONF" ] || install -m 644 tvlink.conf.example "$CONF"
 install -d "$BOOT/tvlink" # local content, see SOURCE
-settings=$(TVLINK_CONF="$CONF" ./tvlink show)
 
-# Upgrades install at 02:30 so the 03:30 reboot loads them. Canary units (UPDATE_DAY blank) every day; the rest only
-# on UPDATE_DAY, days later, leaving time to hold a bad package (apt-mark hold). They then install whatever is newest
-# that night: the canaries warn, they don't pin the versions the rest get. No mid-day catch-up after a cut.
-UPDATE_DAY=$(sed -n 's/^UPDATE_DAY=//p' <<<"$settings")
-mkdir -p /etc/systemd/system/apt-daily-upgrade.timer.d /etc/systemd/system.conf.d /etc/NetworkManager/conf.d \
-  /etc/chromium/policies/managed /etc/systemd/journald.conf.d
-printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\nPersistent=false\n' \
-  "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
+TVLINK_CONF="$CONF" ./tvlink updateday >/dev/null # UPDATE_DAY: when OS upgrades install
+mkdir -p /etc/systemd/system.conf.d /etc/NetworkManager/conf.d /etc/chromium/policies/managed \
+  /etc/systemd/journald.conf.d
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf
 # The journal on the card, so the boot before (eg the night before the 03:30 reboot, or a crash) can still be read:

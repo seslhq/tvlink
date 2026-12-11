@@ -1,9 +1,10 @@
-# tvlink boot files and time servers from tvlink.conf, at each boot: a tvlink.conf edited on another computer reaches
-# cmdline.txt and config.txt (HDMI and IR settings, in force from the next boot, as with tvlink set) and timesyncd.
+# tvlink boot files, time servers and update day from tvlink.conf, at each boot: a tvlink.conf edited on another
+# computer reaches cmdline.txt and config.txt (HDMI and IR settings, in force from the next boot, as with tvlink set),
+# timesyncd and the upgrade timer; so does a change made while the read-only root was on.
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 [Unit]
-Description=tvlink boot files and time servers from tvlink.conf
+Description=tvlink boot files, time servers and update day from tvlink.conf
 RequiresMountsFor=/boot/firmware
 Before=tvlink.service
 
@@ -12,7 +13,8 @@ Type=oneshot
 # Leading -: a boot partition that can't be written must not stop the time servers
 ExecStart=-/usr/local/bin/tvlink boot
 ExecStart=/usr/local/bin/tvlink ntp
-# Root, in a sandbox: it writes only the boot files, timesyncd's drop-in and its lock in /run.
+ExecStart=-/usr/local/bin/tvlink updateday
+# Root, in a sandbox: it writes only the boot files, timesyncd's and the upgrade timer's drop-ins and its lock in /run.
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/boot/firmware /etc/systemd /run
