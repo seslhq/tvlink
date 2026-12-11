@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Settings Save Themselves
+
+`4d7d1b2`, 2026-12-11
+
+Each setting saves as it changes, so there is no Save button to press.
+
+- Improved: **Settings** save as they change: a switch at once, a list or time a moment later, a text field once you
+  leave it or press Enter. A note in the corner says it saved, or why not; *Clear* on a secret asks first.
+
 ## A Tidier Settings Page
 
 `a041f5e`, 2026-12-11
