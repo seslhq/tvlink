@@ -204,9 +204,14 @@ printf '[Timer]\nOnCalendar=\nOnCalendar=%s*-*-* 02:30\nRandomizedDelaySec=15m\n
   "${UPDATE_DAY:+$UPDATE_DAY }" >/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
 printf '[Manager]\nRuntimeWatchdogSec=15\nRebootWatchdogSec=10min\n' >/etc/systemd/system.conf.d/tvlink.conf
-# The journal in RAM, as Pi OS keeps it (plain Debian keeps it on the card, a line at a time), 32 MB at most. Applies
-# from the next boot.
-printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=32M\n' >/etc/systemd/journald.conf.d/tvlink.conf
+# The journal on the card, so the boot before (eg the night before the 03:30 reboot, or a crash) can still be read:
+# 48 MB and 2 weeks at most. With the read-only root it lands in RAM, as before. journald restarts only on a change.
+journal=$'[Journal]\nStorage=persistent\nSystemMaxUse=48M\nSystemMaxFileSize=8M\nMaxRetentionSec=2week\n'
+journal+=$'RuntimeMaxUse=32M\n'
+if [ "$(cat /etc/systemd/journald.conf.d/tvlink.conf 2>/dev/null)"$'\n' != "$journal" ]; then
+  printf %s "$journal" >/etc/systemd/journald.conf.d/tvlink.conf
+  if systemctl restart systemd-journald; then journalctl --flush || true; fi
+fi
 # Wi-Fi power save causes most Pi signage drop-outs: off, in raspi-config's own file.
 printf '[connection]\nwifi.powersave = 2\n' >/etc/NetworkManager/conf.d/default-wifi-powersave-off.conf
 # A keyboard plugged into the Pi can't open DevTools, browser pages or file dialogs, and pages can't download;
