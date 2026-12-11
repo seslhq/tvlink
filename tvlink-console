@@ -1339,6 +1339,149 @@ header .unit a { color: inherit; text-decoration: none; }
 .units img { aspect-ratio: 16 / 9; object-fit: cover; background: #000; } .units dl { font-size: .9rem; }
 .units .stale img { opacity: .5; }
 @media (max-width: 40rem) { header { padding: .75rem; } nav { flex-basis: 100%; } main { padding: 1rem .75rem; } }
+.note { display: none; } .autosaving .note { display: block; margin: 0 0 1rem; } .autosaving .save { display: none; }
+.toast { position: fixed; right: 1rem; bottom: 1rem; max-width: min(28rem, calc(100% - 2rem)); padding: .6rem .9rem;
+  background: var(--panel); border: 1px solid var(--live); border-radius: .4rem; opacity: 0; translate: 0 .5rem;
+  transition: opacity .2s, translate .2s; pointer-events: none; } .toast.on { opacity: 1; translate: 0; }
+.toast.bad { border-color: var(--bad); }
+"""
+
+JS = """"use strict";
+// Settings save as they change: a switch at once; a list or time a moment after its last change (arrow keys step
+// through a list, a time changes part by part); a text field once left or on Enter (before, it may be half typed).
+// One save at a time, in order, each with the value it had when it changed; Clear asks first. The form's Save is
+// the fallback without this script.
+(() => {
+  const form = document.querySelector("form[data-autosave]");
+  if (!form) return;
+  form.classList.add("autosaving");
+  const csrf = form.elements.csrf.value, saved = new Map(), waits = new Map(), queued = new Map();
+  const toast = Object.assign(document.createElement("div"), {className: "toast"});
+  toast.setAttribute("role", "status");
+  document.body.append(toast);
+  let hide, chain = Promise.resolve();
+  const say = (text, bad, busy) => { // busy: until the answer, which a new board link may take a minute to give
+    toast.textContent = text;
+    toast.classList.toggle("bad", !!bad);
+    toast.classList.add("on");
+    clearTimeout(hide);
+    if (!busy) hide = setTimeout(() => toast.classList.remove("on"), bad ? 10000 : 4000);
+  };
+  const clearing = el => el.name.startsWith("clear_");
+  const keyOf = el => clearing(el) ? el.name.slice(6) : el.name;
+  const value = el => el.type === "checkbox" ? (clearing(el) ? (el.checked ? "on" : "") : el.checked ? "1" : "0")
+    : el.value;
+  const label = el => {
+    const key = keyOf(el);
+    const l = form.querySelector(`label[for="${CSS.escape(key)}"]`) || document.getElementById(key)?.closest("label");
+    return (l?.textContent || key).trim();
+  };
+  const fields = () => [...form.elements].filter(el => el.name && el.name !== "csrf" && el.type !== "hidden" &&
+    el.type !== "submit");
+  // as the server sent them: a browser may restore other values after a reload, which are not saved yet
+  const sent = el => el.type === "checkbox" ? (el.defaultChecked ? (clearing(el) ? "on" : "1") : clearing(el) ? "" :
+    "0") : el.tagName === "SELECT" ? ([...el.options].find(o => o.defaultSelected) || el.options[0])?.value ?? "" :
+    el.type === "password" ? "" : el.defaultValue;
+  for (const el of fields()) saved.set(el, sent(el));
+  const mark = (el, error) => { // the field's error under it, as the page shows one after a Save
+    const key = keyOf(el), input = document.getElementById(key) || el;
+    let p = document.getElementById(`${key}-error`);
+    if (!error) {
+      p?.remove();
+      input.removeAttribute("aria-invalid");
+      return;
+    }
+    if (!p) {
+      p = Object.assign(document.createElement("p"), {className: "error", id: `${key}-error`});
+      const at = input.closest(".field")?.querySelector(".hint");
+      at ? at.before(p) : input.closest(".field")?.append(p);
+      const ids = (input.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+      if (!ids.includes(p.id)) input.setAttribute("aria-describedby", [p.id, ...ids].join(" "));
+    }
+    p.textContent = error;
+    input.setAttribute("aria-invalid", "true");
+  };
+  const post = (el, v) => fetch(form.action, {method: "POST", keepalive: true, headers: {Accept: "application/json"},
+    body: new URLSearchParams({csrf, autosave: "1", [el.name]: v})});
+  const send = async (el, v) => {
+    if (queued.get(el) === v) queued.delete(el);
+    if (saved.get(el) === v) return mark(el, ""); // back to what the unit has: nothing to save, nor wrong
+    const name = label(el);
+    say(`Saving ${name}...`, false, true);
+    let r;
+    try {
+      const res = await post(el, v);
+      r = (res.headers.get("Content-Type") || "").startsWith("application/json") ? await res.json() :
+        {ok: false, message: res.redirected || res.status === 403 ? "logged out or the page expired: reload it" :
+          `HTTP ${res.status}`};
+    } catch {
+      r = {ok: false, message: "can't reach the console"};
+    }
+    if (!r.ok) {
+      mark(el, r.message);
+      return say(`${name} not saved: ${r.message}`, true);
+    }
+    mark(el, "");
+    saved.set(el, v);
+    if (el.type === "password" && el.value === v) { // write-only: the field empties, and now says it is set
+      el.value = "";
+      el.placeholder = "(set)";
+      saved.set(el, "");
+    } else if (clearing(el)) {
+      saved.set(el, "");
+      const secret = document.getElementById(keyOf(el));
+      if (secret) secret.placeholder = "(not set)";
+      el.closest("label")?.remove();
+    }
+    say(`${name}: ${r.message}`);
+  };
+  const save = el => { // the value now, not when its turn comes: the field may be edited again meanwhile
+    clearTimeout(waits.get(el));
+    waits.delete(el);
+    const v = value(el);
+    if (el.type === "time" && el.validity.badInput) return; // part typed: not a time yet, nor blank
+    if (clearing(el) && !v) return;
+    if (clearing(el) && !confirm(`Clear ${label(el)}? It is removed from the unit at once.`)) {
+      el.checked = false;
+      return;
+    }
+    queued.set(el, v);
+    chain = chain.then(() => send(el, v));
+  };
+  const later = (el, ms) => {
+    clearTimeout(waits.get(el));
+    waits.set(el, setTimeout(() => save(el), ms));
+  };
+  form.addEventListener("change", ev => {
+    const el = ev.target;
+    if (!saved.has(el)) return;
+    if (el.type === "time" || el.tagName === "SELECT") return later(el, 1500);
+    save(el);
+  });
+  form.addEventListener("focusout", ev => waits.has(ev.target) && save(ev.target));
+  form.addEventListener("submit", ev => { // Enter in a field: save it, don't send the whole form
+    ev.preventDefault();
+    if (saved.has(document.activeElement)) save(document.activeElement);
+  });
+  // Send Test Alert (its own form): once a new Alert URL is saved, so the test goes to it
+  document.getElementById("alert-test")?.addEventListener("submit", ev => {
+    ev.preventDefault();
+    const test = ev.target;
+    chain.then(() => {
+      test.append(Object.assign(document.createElement("input"), {type: "hidden", name: "alert", value: "test"}));
+      test.submit();
+    });
+  });
+  // Leaving the page: what waits, is queued behind a slow save, or is typed in the field still in use goes now, each
+  // its own request (the unit's lock keeps them one at a time); a request already sent finishes by itself
+  addEventListener("pagehide", () => {
+    for (const el of waits.keys()) save(el);
+    const now = document.activeElement;
+    if (saved.has(now) && now.type !== "checkbox" && value(now) !== saved.get(now)) save(now);
+    for (const [el, v] of queued) post(el, v).catch(() => {});
+    queued.clear();
+  });
+})();
 """
 
 
@@ -1414,7 +1557,7 @@ GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD")),
           ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN")))
 
 
-def settings_form(keys, sess, action, form=None, error="", error_at=None, extra=""):
+def settings_form(keys, sess, action, form=None, error="", error_at=None, extra="", autosave=False):
     form, by = form or {}, {k["key"]: k for k in keys}
     known = {key for _, ks in GROUPS for key in ks}
     groups = [(t, [by[key] for key in ks if key in by]) for t, ks in GROUPS]
@@ -1424,8 +1567,10 @@ def settings_form(keys, sess, action, form=None, error="", error_at=None, extra=
         + "".join(field(k, form.get(k["key"]) if k["type"] != "secret" else None,
                         error if k["key"] == error_at else "") for k in ks) + "</div></fieldset>"
         for t, ks in groups if ks)
-    return (f'<form method="post" action="{action}" class="settings">{csrf_input(sess)}{sets}{extra}'
-            f'<div class="save"><button>Save</button></div></form>')
+    note = ('<p class="note">Each change saves as you make it: a text field once you leave it or press Enter.</p>'
+            if autosave else "")  # shown by console.js, which saves them; without it, Save
+    return (f'<form method="post" action="{action}" class="settings"{" data-autosave" * autosave}>'
+            f'{csrf_input(sess)}{note}{sets}{extra}<div class="save"><button>Save</button></div></form>')
 
 
 def page_keys(sch, wifi):
@@ -1483,7 +1628,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
+                         "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; "
+                         "img-src 'self'; form-action 'self'; "
                          "frame-ancestors 'none'; base-uri 'none'")
         sess = getattr(self, "sess", None)
         if sess and sess["auth"]:
@@ -1513,7 +1659,8 @@ class Handler(BaseHTTPRequestHandler):
         flash = f'<div class="flash{" bad" if bad else ""}" role="status">{e(flash)}</div>' if flash else ""
         return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
                 f'<meta name="viewport" content="width=device-width, initial-scale=1">'
-                f'<title>{e(title)} · {e(self.name)}</title><link rel="stylesheet" href="/console.css"></head><body>'
+                f'<title>{e(title)} · {e(self.name)}</title><link rel="stylesheet" href="/console.css">'
+                f'<script src="/console.js" defer></script></head><body>'
                 f'<header><span class="unit">{MARK}{label}</span>{nav}</header>'
                 f'<main><h1>{e(title)}</h1>{flash}{body}</main></body></html>')
 
@@ -1614,6 +1761,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(403, "From another site: refused\n", "text/plain; charset=utf-8")
             if path == "/console.css":
                 return self.reply(200, CSS, "text/css; charset=utf-8")
+            if path == "/console.js":
+                return self.reply(200, JS, "text/javascript; charset=utf-8")
             if path.startswith("/api/") and not FLEET:
                 return self.api(method, path, query)
             return self.pages(method, path)
@@ -1808,6 +1957,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.flash_back(self.base + path, msg, not ok)
         sch = self.unit.schema()
         keys = page_keys(sch, wifi)
+        if method == "POST" and form.get("autosave") == "1" and not wifi:  # console.js: one field, answered in JSON
+            names = {re.sub(r"^clear_", "", k) for k in form if k not in ("csrf", "autosave")}
+            if lost := names - {k["key"] for k in keys}:  # eg the settings could not be read: not saved, so say so
+                return self.json(400, {"ok": False, "message": sch.get("error") or f"No such setting here: "
+                                       f"{', '.join(sorted(lost))}", "key": None})
+            ok, msg, at = self.unit.save(form_changes(keys, form))
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg, "key": at})
         flash, bad, error, at = "", False, "", None
         if method == "POST":
             ok, msg, at = self.unit.save(form_changes(keys, form))
@@ -1842,7 +1998,7 @@ class Handler(BaseHTTPRequestHandler):
             intro = "<p>Saved to tvlink.conf on the SD card; the parts that use a setting restart by themselves.</p>"
         if sch.get("error"):
             flash, bad = sch["error"], True
-        form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra)
+        form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra, not wifi)
         if any(k["key"] == "ALERT_URL" for k in keys):  # the Send Test Alert button's form
             form_html += (f'<form id="alert-test" method="post" action="{self.base}{path}">{csrf_input(self.sess)}'
                           '</form>')
@@ -2839,6 +2995,20 @@ def test_api():
             assert call("POST", "/settings", "alert=test", Cookie=session, Content_Type=form)[0] == 403
             code, _, h = call("POST", "/settings", f"csrf={hx}&alert=test", Cookie=session, Content_Type=form)
             assert code == 303 and h["Location"] == "/settings" and calls() == ["tvlink alert test"]
+            # Autosave (console.js, allowed by the CSP): one field posted, answered in JSON; the Network page has none
+            code, page, h = call("POST", "/settings", f"csrf={hx}&autosave=1", Cookie=session, Content_Type=form)
+            assert code == 200 and json.loads(page)["ok"] is True and h["Content-Type"] == "application/json", page
+            code, page, h = call("POST", "/settings", f"csrf={hx}&autosave=1&clear_NOPE=on", Cookie=session,
+                                 Content_Type=form)  # not on the page (here: no settings read): not "saved"
+            assert code == 400 and json.loads(page)["ok"] is False and calls() == [], page
+            code, page, _ = call("POST", "/wifi", f"csrf={hx}&autosave=1", Cookie=session, Content_Type=form)
+            assert code == 303, (code, page)
+            code, page, h = call("GET", "/console.js")
+            assert code == 200 and "data-autosave" in page and h["Content-Type"].startswith("text/javascript")
+            assert "script-src 'self'; connect-src 'self'" in h["Content-Security-Policy"]
+            code, page, _ = call("GET", "/settings", Cookie=session)
+            assert 'data-autosave>' in page and '<script src="/console.js" defer>' in page, page
+            assert "data-autosave" not in call("GET", "/wifi", Cookie=session)[1]
             code, page, _ = call("GET", "/", Cookie=session)
             assert code == 200 and "<dt>Pi Heat</dt>" in page, page
             calls()

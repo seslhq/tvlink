@@ -37,12 +37,12 @@ unless you show a cheap way to close it. The reasons behind each choice are in [
 **On the network (LAN or setup hotspot).** Stopped by: claim mode until a password is set, with a code shown on the
 TV that works for an hour from the console's start; PBKDF2 password hashes; a login limit per address (per /64 for
 IPv6) that others' guesses can't turn against a browser that has logged in before; CSRF tokens and an `Origin`
-check on every change; `HttpOnly`, `SameSite=Strict` cookies; a strict CSP and `nosniff`; `Host` checked against the
-unit's names and addresses (DNS rebinding gets `421`); connection and request-time limits; a sudo list with secrets
-on stdin and no shell; `Cf-Connecting-IP` believed only from cloudflared's own user. Left: the console is plain HTTP,
-so someone listening while you log in takes the password and with it root (the login and claim pages say so; use the
-tunnel, or `TVLINK_CONSOLE_ADDR=127.0.0.1`); a unit left unclaimed can be claimed by anyone who sees its TV in the
-first hour after a console start.
+check on every change; `HttpOnly`, `SameSite=Strict` cookies; a strict CSP (the console's own script and styles
+only) and `nosniff`; `Host` checked against the unit's names and addresses (DNS rebinding gets `421`); connection and
+request-time limits; a sudo list with secrets on stdin and no shell; `Cf-Connecting-IP` believed only from
+cloudflared's own user. Left: the console is plain HTTP, so someone listening while you log in takes the password
+and with it root (the login and claim pages say so; use the tunnel, or `TVLINK_CONSOLE_ADDR=127.0.0.1`); a unit left
+unclaimed can be claimed by anyone who sees its TV in the first hour after a console start.
 
 **Whoever controls the board page.** Stopped by: Chromium's sandbox; DevTools on a pipe, not a port; the badge and
 identify in a JavaScript world of their own with a closed shadow root, so the page can't read the hotspot password or

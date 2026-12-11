@@ -558,6 +558,16 @@ check "... and systemd has it" grep -q 'OnCalendar=Wed' <(systemctl show -p Time
 web /settings >/dev/null
 web -d "csrf=$(csrf)&UPDATE_DAY=" /settings >/dev/null
 check "... blank: every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$upgrades"
+web /settings >/dev/null
+t=$(csrf)
+check "Autosave: one field, answered in JSON" test "$(web -d "csrf=$t&autosave=1&UPDATE_DAY=Tue" /settings)/$(field \
+  ok)" = 200/True
+check "... saved" grep -qx 'OnCalendar=Tue \*-\*-\* 02:30' "$upgrades"
+check "... a wrong value: its key and why" test "$(web -d "csrf=$t&autosave=1&UPDATE_DAY=x" /settings)/$(field \
+  key)" = 400/UPDATE_DAY
+web -d "csrf=$t&autosave=1&UPDATE_DAY=" /settings >/dev/null
+check "... its script, allowed by the page's policy" test "$(web -D "$c/hdr" /console.js)/$(grep -ci \
+  "^content-security-policy:.*script-src 'self'" "$c/hdr")" = 200/1
 out=$(tvlink doctor)
 check "... tvlink doctor names its host alone" test "$(grep -c '^Alerts: 127\.0\.0\.1' <<<"$out")/$(grep -cF "$key" \
   <<<"$out")" = 1/0
