@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Updates Itself Overnight
+
+`402ba12`, 2026-12-11
+
+A unit can install tvlink's newest version by itself, on its update day, once every check on it has passed.
+
+- New: **Auto-update** (`AUTO_UPDATE`, Settings, *Maintenance*) installs `main` at 02:00 on `UPDATE_DAY`, alerting
+  as it starts; a version that failed or was rolled back is skipped until a newer one comes.
+
 ## Managed From Anywhere
 
 `bec76b8`, 2026-12-11
