@@ -20,6 +20,17 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Hour Meters
+
+`fb6ea5a`, 2026-12-11
+
+Each unit counts its hours like an engine's hour meter, and knows which TV it is plugged into.
+
+- New: **Run Hours** and **TV On Hours** on *Status*, the fleet's cards and `/api/status`, kept on the SD card
+  through reboots and the read-only root.
+- New: **TV Model** and *Earlier TVs* on *Status*, from the TV's EDID (maker, model, serial), with an alert when
+  another TV is plugged in.
+
 ## Back to the Board
 
 `42fb33e`, 2026-12-11
