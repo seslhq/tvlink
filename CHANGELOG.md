@@ -20,6 +20,16 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Remote on Actions
+
+`f1fbde4`, 2026-12-12
+
+The TV can be switched to the board, or worked like its own remote, from the console's Actions page.
+
+- New: **Show This Unit** on *Actions* (CEC) switches the TV to the board at once, from any other input.
+- New: a **Remote** on *Actions* with infrared: arrows, *OK*, *Back*, *Home*, *Menu*, volume, *Mute* and *Input*,
+  built in for Samsung, LG, Sony and Toshiba, or learned from the TV's remote (`tvlink ir learn KEY`).
+
 ## Hour Meters
 
 `fb6ea5a`, 2026-12-11
