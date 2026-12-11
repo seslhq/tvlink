@@ -4,7 +4,7 @@
 #        tvlink update COMMIT SHA256|main [COMMIT], tvlink updates [pause|resume], tvlink hold|unhold PACKAGE...
 #        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off, tvlink edid capture|clear
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
-#        tvlink overlay on|off|status
+#        tvlink overlay on|off|status, tvlink alert test
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
 #        set --stdin, wake, watch, rollback show; install.sh and tvlink-boot boot, ntp and tunnel repo)
 # SPDX-License-Identifier: Apache-2.0
@@ -18,9 +18,9 @@ CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the C
 KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
 KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER WIFI_COUNTRY WIFI1_SSID WIFI1_PSK WIFI2_SSID WIFI2_PSK"
 KEYS+=" HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD BROWSER_RESTART"
-KEYS+=" NTP_SERVER"
+KEYS+=" NTP_SERVER ALERT_URL"
 # shellcheck disable=SC2034
-WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN='' NTP_SERVER=''
+WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN='' NTP_SERVER='' ALERT_URL=''
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
 TUNNEL=${TVLINK_TUNNEL:-/etc/tvlink/tunnel-token} # (the CLI test widens it)
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
@@ -53,7 +53,10 @@ LAST=/var/lib/tvlink/last.jpg # the last good screen (LAST_GOOD=1): root's copy 
 HOTSPOT_STATE=/run/tvlink-hotspot/state # the setup hotspot's name, password, address
 NET_RUN=${TVLINK_RUN:-/run} # tvlink net: Wi-Fi profiles in RAM and what it loaded (the CLI test widens it)
 LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; install.sh takes it too
-LAST_INSTALL=/var/lib/tvlink/last-install # install.sh's result: when, what, and how it went
+LAST_INSTALL=${TVLINK_LAST_INSTALL:-/var/lib/tvlink/last-install} # install.sh's result: when, what, how it went
+THERMAL=${TVLINK_THERMAL:-/sys/class/thermal/thermal_zone0/temp} # the Pi's temperature, millidegrees C (none in a VM)
+HWMON=${TVLINK_HWMON:-/sys/class/hwmon} # the Active Cooler's fan (pwmfan) and the undervoltage alarm (rpi_volt)
+ALERT_RE=$'^https?://[^[:space:][:cntrl:]"\'\\\\]+$' # ALERT_URL: no space, quote or backslash (curl's config)
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
 MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overlay_on
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
@@ -105,6 +108,7 @@ LAST_GOOD|0 1|Last Good Screen|1: keep an hourly screenshot of the live page, sh
 network and no local content.
 BROWSER_RESTART|time|Browser Restart|Restart the browser daily at HH:MM, eg 04:00. Blank: never.
 NTP_SERVER|text|NTP Server|Time servers, eg ntp.example.com, where public ones are blocked. Blank: Debian defaults.
+ALERT_URL|secret|Alert URL|Webhook for alerts (Slack, Discord, ntfy, ...): JSON POST with text. Blank: none.
 '
 SPEC=${SPEC//$'\\\n'/} SPEC=${SPEC/|BRANDS /|$IR_BRANDS } # lines ending in \ go on; the built-in brands
 
@@ -225,6 +229,8 @@ check_conf() {
   [[ $HOTSPOT_MIN =~ ^[1-9][0-9]{0,3}$ ]] || HOTSPOT_MIN=5
   [[ $NTP_SERVER =~ ^([A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)*)?$ ]] ||
     { echo "NTP_SERVER ignored: not names or addresses separated by spaces" >&2; NTP_SERVER=''; }
+  [[ -z $ALERT_URL || $ALERT_URL =~ $ALERT_RE ]] ||
+    { echo "ALERT_URL ignored: not an http(s) link without spaces, quotes or backslashes" >&2; ALERT_URL=''; }
 }
 check_conf
 
@@ -233,15 +239,15 @@ show() {
   local k
   echo "VERSION=$VERSION"
   for k in $KEYS UPDATE_DAY; do
-    if [[ $k == *_PSK && -n ${!k} ]]; then echo "$k=(set)"; else printf '%s=%s\n' "$k" "${!k}"; fi
+    if [[ $k =~ _PSK$|^ALERT_URL$ && -n ${!k} ]]; then echo "$k=(set)"; else printf '%s=%s\n' "$k" "${!k}"; fi
   done
 }
 
 HTTP_NOTE="Note: BOARD_URL is plain http, so anyone on the network path can change what the screen shows and read\
  the link's key. Use https unless the board is on a network you trust"
 
-# BOARD_URL's host, without scheme, path or user.
-board_host() { local h=${BOARD_URL#*://}; h=${h%%[/?#]*}; echo "${h##*@}"; }
+# A link's host (BOARD_URL's by default), without scheme, path or user.
+board_host() { local h=${1-$BOARD_URL}; h=${h#*://}; h=${h%%[/?#]*}; echo "${h##*@}"; }
 
 # Whether root last asked for the HDMI signal off.
 signal_off() { [ "$(head -c 3 "$SIGNAL" 2>/dev/null)" = off ]; }
@@ -418,6 +424,7 @@ browser() {
   SIGNAL=/dev/null set_mode
   # A TV in standby or off at start (no HDMI_FORCE_HOTPLUG) leaves no output, and Chromium does not start without one:
   # wait for it here, not in a restart every 35 s at full CPU. None in the VM: no HDMI connectors there.
+  # shellcheck disable=SC2206 # DRM is a glob: each connector's status
   local hdmi=($DRM/status) said=
   while [ -e "${hdmi[0]}" ] && ! grep -qx connected "${hdmi[@]}"; do
     [ -n "$said" ] || echo "No TV on HDMI (off or in standby): waiting for one before starting the browser"
@@ -704,7 +711,9 @@ doctor() {
     "next reboot $(systemctl show -p NextElapseUSecRealtime --value tvlink-reboot.timer 2>/dev/null)"
   echo "Clock synced: $(timedatectl show -p NTPSynchronized --value 2>/dev/null)," \
     "RTC $(date -d "@$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)" '+%F %T' 2>/dev/null)"
-  echo "Power and heat: $(vcgencmd get_throttled 2>/dev/null) $(vcgencmd measure_temp 2>/dev/null)"
+  pi_heat
+  echo "Pi heat: $heat_text; $(vcgencmd get_throttled 2>/dev/null || echo 'throttled unknown')"
+  echo "Alerts: $(if [ -n "$ALERT_URL" ]; then board_host "$ALERT_URL"; else echo none; fi)"
   echo "Memory: $(free -m 2>/dev/null | awk '/^Mem:/ {print $7 " MB free of " $2}')," \
     "swap $(free -m 2>/dev/null | awk '/^Swap:/ {print $3 " MB used"}')"
   echo "Disk free: boot $(df -h --output=avail /boot/firmware 2>/dev/null | tail -1)," \
@@ -735,6 +744,31 @@ doctor() {
   echo "Rollback to: $(rollback show)"
   updates
   echo "Versions: $(dpkg-query -W -f '${Package} ${Version}, ' cage chromium wlr-randr v4l-utils 2>/dev/null)"
+}
+
+# The Pi's heat from sysfs, as any user: t10 (tenths of a degree C) and temp (eg 52.1), fan (rpm), uv (1: undervoltage
+# now, 0), each blank when unknown (eg in a VM); heat (ok, hot, throttling, critical or unknown) and heat_text, as the
+# console words it, eg "79.0 °C, hot, fan 3200 rpm".
+pi_heat() {
+  local m h name
+  t10='' temp='' fan='' uv='' heat=unknown
+  if read -r m 2>/dev/null <"$THERMAL" && [[ $m =~ ^[0-9]{1,7}$ ]]; then
+    t10=$(((10#$m + 50) / 100)) && temp=$((t10 / 10)).$((t10 % 10)) heat=ok
+    ((t10 < 750)) || heat=hot
+    ((t10 < 800)) || heat=throttling
+    ((t10 < 850)) || heat=critical
+  fi
+  for h in "$HWMON"/*; do
+    read -r name 2>/dev/null <"$h/name" || continue
+    case $name in
+      pwmfan) read -r fan 2>/dev/null <"$h/fan1_input"; [[ $fan =~ ^[0-9]{1,6}$ ]] || fan='' ;;
+      rpi_volt) read -r uv 2>/dev/null <"$h/in0_lcrit_alarm"; [[ $uv =~ ^[01]$ ]] || uv='' ;;
+    esac
+  done
+  heat_text=${temp:-Unknown}${temp:+ °C}
+  case $heat in hot | throttling | critical) heat_text+=", $heat" ;; esac
+  heat_text+=${fan:+, fan $fan rpm}
+  [ "$uv" != 1 ] || heat_text+=", undervoltage"
 }
 
 # off, connected or not connected. No root needed: whether the token file exists, and cloudflared's ready check.
@@ -1221,11 +1255,86 @@ ntp() {
   if [ -n "$NTP_SERVER" ]; then echo "NTP: $NTP_SERVER"; else echo "NTP: Debian's servers"; fi
 }
 
+# One alert to ALERT_URL: JSON, the line as text (Slack, ntfy) and content (Discord). The URL goes to curl in a config
+# on stdin, never on a command line, which any user can read. Fails with the reason in alert_err.
+alert_send() { # event severity state text
+  local t u json
+  alert_err=''
+  u=$(hostname) && js "$u: $4" t && js "$u" u
+  json="{\"text\":$t,\"content\":$t,\"unit\":$u,\"event\":$(js "$1"),\"severity\":\"$2\",\"state\":\"$3\","
+  json+="\"version\":$(js "$VERSION"),\"time\":\"$(date -Iseconds)\"}"
+  alert_err=$(curl -sS -f -m 15 --proto =http,https -o /dev/null -H 'Content-Type: application/json' \
+    --data-binary "$json" -K - <<<"url = \"$ALERT_URL\""$'\n'globoff 2>&1) && return 0 # globoff: {} and [] as typed
+  alert_err=${alert_err##*$'\n'} && alert_err=${alert_err#curl: } # curl's last word; the host only, never the URL
+  alert_err=${alert_err//"$ALERT_URL"/$(board_host "$ALERT_URL")}
+  alert_err=${alert_err:-no answer}
+  return 1
+}
+
+# An event for tvlink watch's alerts, kept in $a/alert-EVENT (rank, when sent, key) while it is on. Sent when it turns
+# on, its rank rises or its key changes, again after a day while it stays on, and once when it clears (rank 0) for three
+# runs in a row (15 min, no flapping; counted in alert-EVENT.off). A send that fails changes nothing, so the next run
+# tries again. Rank 3 is critical, 1 and 2 warning.
+alert() { # event rank text [key]
+  local f=$a/alert-$1 was='' at=0 key='' k4 off now sev=warning state=on
+  read -r was at key 2>/dev/null <"$f"
+  [[ $was =~ ^[1-3]$ && $at =~ ^[0-9]+$ ]] || was='' at=0
+  read -r k4 <<<"${4:-}" # trimmed as read trims the stored key
+  now=$(date +%s)
+  if (($2 == 0)); then
+    [ -n "$was" ] || { rm -f "$f.off"; return 0; }
+    read -r off 2>/dev/null <"$f.off"
+    [[ $off =~ ^[0-9]+$ ]] || off=0
+    echo $((++off)) >"$f.off"
+    ((off >= 3)) || return 0
+    sev=info state=off
+  else
+    rm -f "$f.off"
+    [ -n "$was" ] && (($2 <= was && now - at < 86400)) && [ "$k4" = "$key" ] && return 0
+  fi
+  (($2 < 3)) || sev=critical
+  if alert_send "$1" "$sev" "$state" "$3"; then
+    echo "Alert sent: $3"
+    if [ "$state" = off ]; then rm -f "$f" "$f.off"; else echo "$2 $now $k4" >"$f"; fi
+  else
+    echo "Alert failed ($3): $alert_err"
+  fi
+}
+
+# tvlink watch's alerts: the Pi's heat and power, a kiosk in a restart loop, a tunnel down, a failed install.
+watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), kiosk restarts since the last run
+  local thr rank=0 words=(normal hot throttling critical) line day hm how a=${TVLINK_ALERTS:-/var/lib/tvlink/alerts}
+  mkdir -p "$a" || return 1 # on the card, so a clear outlives a reboot (in RAM with the overlay on)
+  pi_heat
+  thr=$(timeout 5 vcgencmd get_throttled 2>/dev/null) && thr=${thr#*=} # eg throttled=0x50005; root only on a Pi 5
+  [[ $thr =~ ^0x[0-9a-fA-F]{1,8}$ ]] || thr=''
+  case $heat in hot) rank=1 ;; throttling) rank=2 ;; critical) rank=3 ;; esac
+  ((rank > 1 || !(${thr:-0} & 0xe))) || rank=2 # the firmware capping or throttling now, at any temperature
+  if ((rank)); then alert heat "$rank" "Pi ${temp:+at $temp °C, }${words[rank]}"
+  elif [ -n "$t10" ] && ((t10 < 700)); then alert heat 0 "back to normal: Pi at $temp °C" # 5 below hot: no flap
+  fi
+  if [ "$uv" = 1 ] || ((${thr:-0} & 1)); then alert power 2 "undervoltage: check the power supply and its cable"
+  elif [ -n "$uv$thr" ]; then alert power 0 "back to normal: no undervoltage"
+  fi
+  if (($2 >= 3)); then alert kiosk 2 "the kiosk restarted $2 times in 5 min: tvlink logs kiosk"
+  else alert kiosk 0 "back to normal: the kiosk is running"
+  fi
+  case $1 in
+    1) alert tunnel 2 "the tunnel has not connected for two checks" ;;
+    0) alert tunnel 0 "back to normal: the tunnel is $([ -s "$TUNNEL" ] && echo connected || echo off)" ;;
+  esac
+  line=$(head -n 1 "$LAST_INSTALL" 2>/dev/null) && read -r day hm how <<<"$line"
+  if [[ $how == *failed* ]]; then alert update 2 "install at $day $hm $how" "$line"
+  elif [ -n "$how" ]; then alert update 0 "back to normal: install at $day $hm $how"
+  fi
+}
+
 # tvlink-watch.timer, every 5 min. A console or tunnel that runs but no longer answers is restarted after two misses in
 # a row (Restart= acts only when a process exits). A kiosk that keeps failing (10 restarts in 5 min, twice in a row, eg
-# a GPU fault) reboots the unit, once a day at most.
+# a GPU fault) reboots the unit, once a day at most. With ALERT_URL, alerts (watch_alerts) after the restarts, in a
+# subshell: a failure there stops no other duty.
 watch() {
-  local d=${TVLINK_WATCH:-/run/tvlink-watch} n prev
+  local d=${TVLINK_WATCH:-/run/tvlink-watch} n prev tunnel=0 loop=0
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink watch"
   mkdir -p "$d" || exit 1
   # unit, then a check: a miss counted, the unit restarted at the second in a row; an answer clears the count
@@ -1247,8 +1356,15 @@ watch() {
     echo "The tunnel has not connected for two checks: restarting it"
     systemctl restart tvlink-tunnel
   fi
+  # the alert's own count: a token set and not connected, whether cloudflared runs, restarts or has stopped
+  tunnel_ok() { [ "$(tunnel_state)" != "not connected" ]; }
+  if missed tunnel-alert tunnel_ok; then tunnel=1
+  elif [ -e "$d/tunnel-alert" ]; then tunnel=- # one miss so far
+  fi
   n=$(systemctl show -p NRestarts --value tvlink 2>/dev/null) prev=$(cat "$d/restarts" 2>/dev/null)
   echo "${n:-0}" >"$d/restarts"
+  [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] && loop=$((n - prev))
+  [ -z "$ALERT_URL" ] || (watch_alerts "$tunnel" "$loop")
   [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] || return 0
   missed kiosk test $((n - prev)) -lt 10 || return 0
   if [ -n "$(find "$KIOSK_REBOOT" -mmin -1200 2>/dev/null)" ] || installing; then
@@ -1413,6 +1529,8 @@ set_conf() {
         die "TUNNEL_TOKEN is the tunnel's token from Cloudflare (eyJ...), or blank to turn the tunnel off" ;;
       NTP_SERVER) [[ $value =~ ^([A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)*)?$ ]] ||
         die "NTP_SERVER is time servers by name or address, separated by spaces, or blank for Debian's" ;;
+      ALERT_URL) [[ -z $value || $value =~ $ALERT_RE ]] ||
+        die "ALERT_URL is an http(s) link without spaces, quotes or backslashes, eg https://example.com/hook" ;;
     esac
   done
   [ "$tx" != "$rx" ] || die "IR_TX_PIN and IR_RX_PIN can't be the same GPIO"
@@ -1420,7 +1538,7 @@ set_conf() {
   [[ $method != ir || $mode != *motion || ($pin != "$tx" && $pin != "$rx") ]] ||
     die "MOTION_PIN can't be IR_TX_PIN or IR_RX_PIN with POWER_METHOD=ir (now $tx and ${rx:-none})"
   for kv in "$@"; do # sudo logs its command line, and others can read it while this runs
-    [[ $via = stdin || ! ${kv%%=*} =~ ^(TUNNEL_TOKEN|WIFI[12]_PSK)$ || -z ${kv#*=} ]] ||
+    [[ $via = stdin || ! ${kv%%=*} =~ ^(TUNNEL_TOKEN|WIFI[12]_PSK|ALERT_URL)$ || -z ${kv#*=} ]] ||
       echo "${kv%%=*} was on the command line, which sudo logs: next time, put it on stdin (tvlink set --stdin)" >&2
   done
   touch "$CONF" || die "Can't write $CONF"
@@ -1431,7 +1549,7 @@ set_conf() {
     if [ "$key" = TUNNEL_TOKEN ]; then tunnel=$value && continue; fi # not in the conf: below
     [[ $key != WIFI* ]] || wifi+=("$key=${!key}")
     conf_put "$key" "$value"
-    if [[ $key == *_PSK && -n $value ]]; then echo "$key=(set)"; else echo "$key=$value"; fi
+    if [[ $key =~ _PSK$|^ALERT_URL$ && -n $value ]]; then echo "$key=(set)"; else echo "$key=$value"; fi
     case $key in
       # A new link alone, with the kiosk up: swapped in without a restart (board_switch)
       BOARD_URL) [ "$value" != "$BOARD_URL" ] || continue # unchanged: nothing to do
@@ -1447,6 +1565,7 @@ set_conf() {
       WIFI*) net=1 ;;
       HOTSPOT*) hs=1 ;;
       NTP_SERVER) ntp=1 ;;
+      ALERT_URL) ;; # tvlink watch reads it each run
       *) power=1 ;;
     esac
   done
@@ -1506,6 +1625,12 @@ case $1 in
   rollback) rollback "${2:-}" ;;
   ntp) ntp ;;
   watch) watch ;;
+  alert) # a test alert to ALERT_URL
+    [ "${2:-}" = test ] || die "Usage: sudo tvlink alert test"
+    [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink alert test"
+    [ -n "$ALERT_URL" ] || die "No ALERT_URL set"
+    alert_send test info test "test alert from tvlink" || die "Alert failed: $alert_err"
+    echo "Alert sent" ;;
   console) console "${2:-}" "${3:-}" ;;
   tunnel) # tunnel repo: install.sh refreshes Cloudflare's source on a unit with a tunnel
     if [ "${2:-}" = repo ]; then

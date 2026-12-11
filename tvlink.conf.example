@@ -87,6 +87,13 @@ HOTSPOT_MIN=5
 # console, or on stdin (never on the command line, which sudo logs), which keep it root-only on the unit:
 # read -rs t && printf 'TUNNEL_TOKEN=%s\n' "$t" | sudo tvlink set --stdin
 
+# Alerts (tvlink watch, every 5 min): a JSON POST with text to this webhook (Slack, Discord, ntfy, ...) when the Pi
+# runs hot or throttles, the power is too weak, the kiosk keeps restarting, the tunnel is down or an install fails;
+# again daily while it lasts, and once when it clears. Blank: none. Anyone with the card can read it, as the Wi-Fi
+# passwords; set it in the console, or on stdin, never on the command line: sudo logs it.
+# read -rs u && printf 'ALERT_URL=%s\n' "$u" | sudo tvlink set --stdin && sudo tvlink alert test
+ALERT_URL=
+
 # Blank: install upgrades every night (canary units). Mon, Tue, Wed, Thu, Fri, Sat or Sun, spelled exactly so: weekly,
 # days after the canaries, with whatever is newest that night (canaries warn, they don't pin versions: hold a bad
 # package by hand, sudo apt-mark hold <package>); anything else counts as blank. Edit here, then rerun install.sh:

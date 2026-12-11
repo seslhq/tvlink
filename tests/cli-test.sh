@@ -565,6 +565,131 @@ for r in 'a/../b' 'a//b' 'a/.b' 'a/' 'a/-b' 'a b'; do
 done
 out=$(TL_FILE=$t/a.tar.gz get --force "$c1"); check "... a commit installs, with its commit" says "^installed $c1$"
 
+echo "== Heat and alerts"
+# Stand-ins: the Pi's sysfs files here; curl notes its arguments and stdin (its config) and fails with $TL_CURL set;
+# vcgencmd says $TL_THR; systemctl gives $TL_RESTARTS kiosk restarts and an active tunnel with $TL_TUN set.
+# Alert state in $t/al/alerts.
+mkdir -p "$t/al/bin" "$t/al/hwmon/hwmon0" "$t/al/hwmon/hwmon1" "$t/al/watch"
+echo pwmfan >"$t/al/hwmon/hwmon0/name" && echo 3200 >"$t/al/hwmon/hwmon0/fan1_input"
+echo rpi_volt >"$t/al/hwmon/hwmon1/name" && echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
+# shellcheck disable=SC2016 # the stubs' own $
+{ printf '#!/bin/sh\ncase "$*" in *20241/ready*) [ -n "$TL_READY" ]; exit ;; esac\n' # cloudflared up with $TL_READY
+  printf 'printf "%%s\\n" "$@" >>"%s/al/curl.args"\n' "$t"
+  printf 'cat >>"%s/al/curl.in"\n[ -z "$TL_CURL" ] || { echo "curl: (22) error: 500" >&2; exit 22; }\n' "$t"
+} >"$t/al/bin/curl"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ -n "$TL_THR" ] && echo "throttled=$TL_THR"\n' >"$t/al/bin/vcgencmd"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncase "$*" in *"is-active tvlink-tunnel") [ -n "$TL_TUN" ] ;; *is-active*) exit 3 ;;
+  *NRestarts*) echo "$TL_RESTARTS" ;; esac\n' >"$t/al/bin/systemctl"
+printf '#!/bin/sh\necho unit-01\n' >"$t/al/bin/hostname"
+chmod 755 "$t"/al/bin/*
+url=https://hooks.example.com/services/T0/B0/s3cr3t
+printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf"
+export TVLINK_THERMAL=$t/al/temp TVLINK_HWMON=$t/al/hwmon TVLINK_LAST_INSTALL=$t/al/last-install TL_CURL='' TL_THR=''
+export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts
+al() { PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" "$@" 2>&1; }
+sent() { cat "$t/al/curl.in" 2>/dev/null; : >"$t/al/curl.in"; } # what curl was given since the last look
+# The last JSON body curl was given: its fields, as Python reads them
+body() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.argv[2])' "$(grep -A1 -x -- \
+  --data-binary "$t/al/curl.args" | tail -n 1)" "$1"; }
+temp() { echo "$1" >"$TVLINK_THERMAL"; }
+out=$(TVLINK_HWMON=$t/none tl doctor); check "doctor: no thermal zone or fan (a VM): heat unknown" \
+  says '^Pi heat: Unknown; '
+check "... no ALERT_URL: none" says '^Alerts: none$'
+temp 79040
+out=$(al doctor); check "doctor: heat as the console words it" says '^Pi heat: 79.0 °C, hot, fan 3200 rpm; '
+check "... alerts to the host alone" says '^Alerts: hooks.example.com$'
+temp 50700 && echo 1 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
+out=$(al doctor); check "... undervoltage" says '^Pi heat: 50.7 °C, fan 3200 rpm, undervoltage; '
+echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
+out=$(TVLINK_CONF=$t/none tl alert test); check "alert test: no ALERT_URL" says '^No ALERT_URL set$'
+check "... fails" no env TVLINK_CONF="$t/none" "$PWD/tvlink" alert test 2>/dev/null
+out=$(al alert test); check "alert test: sent" says '^Alert sent$'
+check "... the URL never on curl's command line" no grep -q s3cr3t "$t/al/curl.args"
+check "... in its config on stdin" grep -qxF "url = \"$url\"" <(sent)
+check "... as JSON: text, content, unit, event, severity, state" body 'assert d["text"] == d["content"] == "unit-01: \
+test alert from tvlink" and (d["unit"], d["event"], d["severity"], d["state"]) == ("unit-01", "test", "info", "test")'
+check "... version and time with its offset" \
+  body 'import re; assert d["version"] and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d", d["time"])'
+check "... curl fails on HTTP errors" grep -qx -- -f "$t/al/curl.args"
+check "... in 15 s" grep -qx -- 15 "$t/al/curl.args"
+check "... http(s) only" grep -qx -- =http,https "$t/al/curl.args"
+out=$(TL_CURL=22 al alert test); check "... a failed send says why" says '^Alert failed: (22) error: 500$'
+check "... and fails" no env TL_CURL=22 PATH="$t/al/bin:$PATH" TVLINK_CONF="$t/al/conf" "$PWD/tvlink" alert test \
+  2>/dev/null
+# ALERT_URL: a secret like the Wi-Fi passwords, on stdin only
+out=$(tl set "ALERT_URL=$url"); check "ALERT_URL as an argument: warned (sudo logs it)" says 'ALERT_URL was on the'
+check "... never echoed" no says s3cr3t
+check "... nor shown" setting 'ALERT_URL=(set)'
+out=$(printf 'ALERT_URL=%s\n' "$url" | tl set --stdin); check "... on stdin: no warning" no says 'sudo logs'
+out=$("$PWD/tvlink" keys --json 2>/dev/null)
+check "... keys --json: a secret, set, no value" json "assert [(k['type'], k['value'], k['set']) for k in d['keys'] \
+if k['key'] == 'ALERT_URL'] == [('secret', '', True)]"
+for v in ftp://example.com/x 'https://example.com/a b' 'https://example.com/"' "https://example.com/'" \
+  'https://example.com/\x' example.com; do
+  out=$(printf 'ALERT_URL=%s\n' "$v" | tl set --stdin); check "... $v refused" says '^ALERT_URL is an http(s) link'
+done
+printf 'ALERT_URL="https://example.com/a b"\n' >>"$TVLINK_CONF"
+out=$(tl show); check "... a bad hand edit: blank" setting ALERT_URL=
+check "... with a note" says '^ALERT_URL ignored'
+tl set ALERT_URL= >/dev/null
+# tvlink watch: each event on, not again, risen, cleared; a failed send tried again
+watch() { al watch >"$t/al/watch.out"; out=$(cat "$t/al/watch.out"); }
+temp 50000 && sent >/dev/null && watch
+check "watch: all well, nothing sent" test -z "$(sent)"
+temp 76000 && TL_CURL=22 watch; check "... hot, the send fails: logged" says '^Alert failed (Pi at 76.0'
+check "... no state" test ! -e "$t/al/alerts/alert-heat"
+watch; check "... tried again: sent" says '^Alert sent: Pi at 76.0 °C, hot$'
+check "... as a warning that is on" body 'assert (d["event"], d["severity"], d["state"]) == ("heat", "warning", "on")'
+sent >/dev/null && watch; check "... still hot: not again" test -z "$(sent)"
+temp 81200 && watch; check "... hotter: sent again" says '^Alert sent: Pi at 81.2 °C, throttling$'
+temp 85000 && watch; check "... critical" body 'assert (d["severity"], d["text"]) == ("critical", "unit-01: Pi at \
+85.0 °C, critical")'
+temp 77000 && sent >/dev/null && watch; check "... cooler but still on: nothing" test -z "$(sent)"
+temp 72000 && watch; check "... just below hot: no clear yet (no flapping)" test -z "$(sent)"
+echo "1 0" >"$t/al/alerts/alert-heat" && temp 76000 && watch; check "... a day on: sent again" says '^Alert sent: Pi at'
+temp 61000 && sent >/dev/null && watch && watch; check "... cool for 10 min: no clear yet" test -z "$(sent)"
+TL_CURL=22 watch; check "... 15 min: a clear that fails: logged" says '^Alert failed (back to normal: Pi at 61.0'
+check "... the state kept" test -s "$t/al/alerts/alert-heat"
+watch; check "... tried again: back to normal" says '^Alert sent: back to normal: Pi at 61.0 °C$'
+check "... as off" body 'assert (d["state"], d["severity"]) == ("off", "info")'
+check "... the state gone" test ! -e "$t/al/alerts/alert-heat" -a ! -e "$t/al/alerts/alert-heat.off"
+TL_THR=0x20002 watch; check "... the firmware capping, cool: throttling" says '^Alert sent: Pi at 61.0 °C, throttling$'
+TL_THR=0x0 watch && TL_THR=0x0 watch && TL_THR=0x0 watch && sent >/dev/null
+TL_THR=0x50001 watch; check "power: undervoltage now" says '^Alert sent: undervoltage'
+sent >/dev/null && TL_THR=0x50000 watch && TL_THR=0x1 watch && TL_THR=0x0 watch
+check "... on and off (load spikes): no flapping" test -z "$(sent)"
+TL_THR=0x0 watch && TL_THR=0x50000 watch; check "... 15 min off: back to normal" \
+  says '^Alert sent: back to normal: no undervoltage$'
+TL_RESTARTS=4 watch; check "kiosk: 4 restarts since the last run: a loop" says 'kiosk restarted 4 times'
+TL_RESTARTS=5 watch && TL_RESTARTS=5 watch && TL_RESTARTS=5 watch
+check "... 15 min quiet: back to normal" says 'back to normal: the kiosk is running'
+printf 'x\n' >"$t/al/token"
+TL_TUN=1 TVLINK_TUNNEL=$t/al/token watch; check "tunnel: one miss, no alert" no says tunnel
+TL_TUN=1 TVLINK_TUNNEL=$t/al/token watch; check "... two in a row: sent" says 'tunnel has not connected'
+TL_TUN=1 TVLINK_TUNNEL=$t/al/token watch; check "... a miss after the restart: still on, quiet" no says tunnel
+for i in 1 2 3; do TL_READY=1 TVLINK_TUNNEL=$t/al/token watch; done
+check "... up for 15 min: back to normal" says 'back to normal: the tunnel is connected'
+TVLINK_TUNNEL=$t/al/token watch && TVLINK_TUNNEL=$t/al/token watch
+check "... cloudflared not running (auto-restart, failed): sent" says 'tunnel has not connected'
+for i in 1 2 3; do TVLINK_TUNNEL=$t/none watch; done; check "... token gone: back to normal" says 'the tunnel is off'
+echo '2026-01-02 02:30 failed, put back 0.1.0' >"$TVLINK_LAST_INSTALL" && watch
+check "update: a failed install sent" says '^Alert sent: install at 2026-01-02 02:30 failed, put back 0.1.0$'
+watch; check "... once" no says Alert
+echo '2026-01-03 02:30 failed before changing tvlink' >"$TVLINK_LAST_INSTALL" && watch
+check "... another failure: sent" says '^Alert sent: install at 2026-01-03'
+echo '2026-01-03 03:30 failed, put back ' >"$TVLINK_LAST_INSTALL" && watch
+check "... a trailing space (no version): sent" says '^Alert sent: install at 2026-01-03 03:30 failed, put back$'
+watch; check "... once" no says Alert
+echo '2026-01-04 02:30 installed 0.1.1' >"$TVLINK_LAST_INSTALL" && watch && watch && watch
+check "... installed: back to normal" says '^Alert sent: back to normal: install at 2026-01-04 02:30 installed 0.1.1$'
+check "watch: the URL never in its log" no grep -rq s3cr3t "$t/al/watch.out" "$t/al/curl.args"
+sent >/dev/null && temp 90000
+PATH=$t/al/bin:$PATH TVLINK_CONF=$t/none TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
+check "... no ALERT_URL: nothing sent" test -z "$(sent)"
+unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS
+
 echo "== Units and sudoers"
 if command -v systemd-analyze >/dev/null && command -v visudo >/dev/null; then
   check "the sudoers file parses" visudo -cqf tvlink-console.sudoers
