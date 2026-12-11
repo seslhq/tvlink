@@ -42,8 +42,8 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
 
 ## Claim it and add units
 
-1. Open it, enter the claim code and choose its password (at least 10 characters). The code works for an hour after
-   the fleet console starts; for a new one, `sudo systemctl restart tvlink-fleet`. Forgotten later:
+1. Open it, enter the claim code and choose its password (as a unit's: [console](console.md)). The code works for an
+   hour after the fleet console starts; for a new one, `sudo systemctl restart tvlink-fleet`. Forgotten later:
    `sudo rm /var/lib/tvlink-fleet/password`, `sudo systemctl restart tvlink-fleet`, and claim it again.
 2. In the fleet console, Units, New Unit: a name (eg `tv-lobby-01`), the unit's address (its tunnel's hostname, eg
    `https://tv-lobby-01.example.com`, or `http://tv-lobby-01.local` on the same network, with Plain HTTP ticked), the

@@ -8,7 +8,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 # The values the checks share
-PASSWORD=password12 # the console's, set at the claim (10 characters at least)
+PASSWORD=password # the console's for logins: set as root (weak_password), as the claim page refuses it
+CLAIM_PASSWORD=vm-claim-pass-phrase # one the claim page takes: NIST's 15 characters at least, nothing common
 CONF=/boot/firmware/tvlink.conf CONFIG_TXT=/boot/firmware/config.txt CMDLINE=/boot/firmware/cmdline.txt
 STATUS=/run/tvlink/status.js SCREEN=/run/tvlink/screen.jpg LAST=/var/lib/tvlink/last.jpg # the splash's, screenshots
 UPGRADES=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf # UPDATE_DAY's timer
@@ -123,11 +124,22 @@ web() { # [curl options...] path: the HTTP code; body in $c/body, cookies in $c/
 }
 csrf() { sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' "$c/body" | head -n 1; }
 field() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$c/body" "$1"; }
+# The test's special case: the console password set as root, as anyone with root on a unit could, to one the claim
+# page refuses (the customer standard: NIST SP 800-63B-4), so the checks log in with the plain word
+weak_password() {
+  python3 -B -c 'import importlib.machinery as m, importlib.util as u, sys
+loader = m.SourceFileLoader("console", "/usr/local/bin/tvlink-console")
+c = u.module_from_spec(u.spec_from_loader("console", loader))
+loader.exec_module(c)
+print(c.hash_password(sys.argv[1], 1000))' "$PASSWORD" >"$c/password" &&
+    install -o tvlink-console -g tvlink-console -m 600 "$c/password" /var/lib/tvlink-console/password
+}
 login() { # a console session, claiming it first on a new unit; t is its CSRF token
   if [ ! -e /var/lib/tvlink-console/password ]; then
     web /claim >/dev/null
-    web -d "csrf=$(csrf)" -d "code=$(tvlink console claim | sed -n 's/.*Code: //p')" -d password="$PASSWORD" \
-      -d repeat="$PASSWORD" /claim >/dev/null
+    web -d "csrf=$(csrf)" -d "code=$(tvlink console claim | sed -n 's/.*Code: //p')" \
+      -d password="$CLAIM_PASSWORD" -d repeat="$CLAIM_PASSWORD" /claim >/dev/null
+    weak_password
   fi
   command rm -f "$c/jar"
   web /login >/dev/null && web -d "csrf=$(csrf)" -d password="$PASSWORD" /login >/dev/null
@@ -419,11 +431,16 @@ check "... status.js too, in a folder others can't open" test "$(stat -c '%U %G 
 check "... and the link, for the splash footer" grep -q '"link":"Wired"' "$STATUS"
 check "claim mode: pages lead to the claim page" test "$(web /settings)" = 303
 web /claim >/dev/null
-check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password="$PASSWORD" \
-  -d repeat="$PASSWORD" /claim)" = 400
-check "claiming sets a password" test "$(web -d "csrf=$(csrf)" -d "code=$code" -d password="$PASSWORD" \
-  -d repeat="$PASSWORD" /claim)" = 303
+check "claim refuses a wrong code" test "$(web -d "csrf=$(csrf)" -d code=ZZZ-ZZ -d password="$CLAIM_PASSWORD" \
+  -d repeat="$CLAIM_PASSWORD" /claim)" = 400
+check "... and a short password: NIST's 15 characters at least" test "$(web -d "csrf=$(csrf)" -d "code=$code" \
+  -d password="$PASSWORD" -d repeat="$PASSWORD" /claim)/$(grep -c 'Use at least 15 characters' "$c/body")" = 400/1
+check "... and a common one" test "$(web -d "csrf=$(csrf)" -d "code=$code" -d password=password1234567 \
+  -d repeat=password1234567 /claim)/$(grep -c 'Too easy to guess' "$c/body")" = 400/1
+check "claiming sets a password" test "$(web -d "csrf=$(csrf)" -d "code=$code" -d password="$CLAIM_PASSWORD" \
+  -d repeat="$CLAIM_PASSWORD" /claim)" = 303
 check "password stored as a PBKDF2 hash" grep -q '^pbkdf2_sha256[$]600000[$]' /var/lib/tvlink-console/password
+weak_password
 check "claimed: no claim code to print" quiet test "$(tvlink console claim >/dev/null 2>&1; echo $?)" = 1
 rm -f "$c/jar"
 web /login >/dev/null
@@ -685,7 +702,7 @@ check "fleet: on loopback only" quiet test "$(ss -Htln 'sport = :8081' | awk '{p
 check "fleet: claim code readable by root only" test "$(stat -c %a /run/tvlink-fleet/claim)" = 600
 fweb /claim >/dev/null
 check "fleet: claimed with its code" test "$(fweb -d "csrf=$(csrf)" -d "code=$(cat /run/tvlink-fleet/claim)" \
-  -d password=vm-fleet-password -d repeat=vm-fleet-password /claim)" = 303
+  -d password="$CLAIM_PASSWORD" -d repeat="$CLAIM_PASSWORD" /claim)" = 303
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-fleet >/dev/null
 web -H "X-CSRF-Token: $t" -d "{\"name\": \"vm-fleet\", \"password\": \"$PASSWORD\"}" /api/tokens >/dev/null
 token=$(field token)
@@ -706,7 +723,7 @@ check "fleet: adds the unit with its console password" test "$(fweb -d "csrf=$f"
 check "... the unit's Status page through it" test "$(fweb /u/vm-unit2/)" = 200
 web /api/tokens >/dev/null
 check "... with the token it made on the unit" grep -qF "\"name\": \"$fname\"" "$c/body"
-check "... but not the password" no grep -q "$PASSWORD" "$UNITS"
+check "... but not the password" no grep -qF ": \"$PASSWORD\"" "$UNITS"
 fweb -d "csrf=$f" -d remove=vm-unit2 /units >/dev/null
 web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null
 fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" -d plain=on \
