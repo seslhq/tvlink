@@ -547,12 +547,14 @@ out=$(net); check "... unchanged: left alone, no wait" no grep -qE 'load|nm-onli
 # ready check), only while $t/up is there: each removes it unless TL_KEEP is set. Anything else curl fails.
 mkdir "$t/flap"
 # shellcheck disable=SC2016 # the stubs' own $
+# With a count in $t/looks instead, ip gives a route that many times. systemctl notes its arguments.
 printf '#!/bin/sh
-[ -e "%s/up" ] || exit 0
-[ -n "$TL_KEEP" ] || rm -f "%s/up"
+if [ ! -e "%s/up" ]; then n=$(cat "%s/looks" 2>/dev/null) && [ "$n" -gt 0 ] && echo $((n - 1)) >"%s/looks" || exit 0
+elif [ -z "$TL_KEEP" ]; then rm -f "%s/up"; fi
 echo "default via 192.0.2.1 dev wlan0"
 ' \
-  "$t" "$t" >"$t/flap/ip"
+  "$t" "$t" "$t" "$t" >"$t/flap/ip"
+printf '#!/bin/sh\necho "$*" >>"%s/sys.log"\n' "$t" >"$t/flap/systemctl"
 # shellcheck disable=SC2016
 printf '#!/bin/sh
 case "$*" in *20241/ready*) ;; *) exit 22 ;; esac
@@ -561,7 +563,7 @@ case "$*" in *20241/ready*) ;; *) exit 22 ;; esac
 ' "$t" "$t" >"$t/flap/curl"
 : >"$t/flap/cloudflared"
 chmod 755 "$t"/flap/*
-flap() { PATH=$t/flap:$PATH TVLINK_WAIT=2 TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
+flap() { PATH=$t/flap:$PATH TVLINK_WAIT=${TVLINK_WAIT:-2} TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
 tl set WIFI1_SSID=Office >/dev/null
 touch "$t/up"
 out=$(flap set WIFI1_SSID=Typo); check "Wi-Fi changed, the unit unreachable after: the old network back" \
@@ -571,6 +573,16 @@ touch "$t/up"
 out=$(TL_KEEP=1 flap set WIFI1_SSID=New); check "... reachable after: kept" setting WIFI1_SSID=New
 rm -f "$t/up"
 out=$(flap set WIFI1_SSID=Other); check "... unreachable before (eg the setup hotspot): kept" setting WIFI1_SSID=Other
+: >"$t/sys.log"
+echo 3 >"$t/looks" && out=$(TVLINK_WAIT=10 flap set WIFI1_SSID=Flaky)
+check "... up for a moment, then gone: the old network back" setting WIFI1_SSID=Other
+check "... and the setup hotspot let go of the radio" \
+  test "$(grep -E 'tvlink-(net|hotspot)' "$t/sys.log" | tail -n 2 | paste -sd' ' -)" = \
+  "restart tvlink-net try-restart tvlink-hotspot"
+touch "$t/up"
+PATH=$t/flap:$PATH TVLINK_WAIT=4 "$PWD/tvlink" set WIFI1_SSID=Cut >/dev/null 2>&1 &
+sleep 1 && kill -HUP $! && wait $!
+check "... the shell that set it cut off (a hangup): the old network back still" setting WIFI1_SSID=Other
 token=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(printf '%032d' 0)" |
   base64 | tr -d '\n')
 mkdir "$t/tunnel" && printf 'old\n' >"$t/tunnel/token"
