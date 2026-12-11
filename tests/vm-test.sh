@@ -352,6 +352,16 @@ tvlink set WIFI_COUNTRY=AU WIFI1_SSID=tvlink-open WIFI1_PSK= WIFI2_SSID=tvlink-h
   >/dev/null
 check "joins WIFI1 (open)" within 60 on_wifi tvlink-wifi1
 check "country AU" grep -q 'country AU' <(iw reg get)
+# The console's Network page, as its own user: what it is on, and a profile not tvlink's (Imager's) as tried last
+cw() { runuser -u tvlink-console -- python3 -c 'import json, runpy, sys
+print(json.dumps(runpy.run_path(sys.argv[1])["wifi"]()))' /usr/local/bin/tvlink-console; }
+nmcli connection add save no type wifi con-name preconfigured ifname wlan0 ssid tvlink:imager >/dev/null # not in range
+nmcli connection add save no type wifi con-name preconfigured ifname wlan0 ssid tvlink-off autoconnect no \
+  >/dev/null 2>&1 # the same name: told apart by UUID
+check "the console sees the network it is on" grep -qF '{"ssid": "tvlink-open", "signal": ' <(cw)
+check "... marked as joined" grep -qE '"tvlink-open", [^}]*"active": true' <(cw)
+check "... and Imager's network, by name, not one never joined by itself" grep -qF '"saved": ["tvlink:imager"]' <(cw)
+nmcli connection delete preconfigured preconfigured >/dev/null
 uuid=$(nmcli -g connection.uuid connection show tvlink-wifi1)
 systemctl restart tvlink-net
 check "a rerun leaves the open network up" test "$(nmcli -g connection.uuid connection show tvlink-wifi1)" = "$uuid"

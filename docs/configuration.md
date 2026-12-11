@@ -52,9 +52,9 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `HDMI_FORCE_HOTPLUG` | `0` | `1`: HDMI0 counts as connected while the TV is off, on another input or unplugged (`vc4.force_hotplug=1` on the kernel command line). Reboot to apply. |
 | `OVERLAY_CORNER` | `bottom-right` | Corner of the status badge: `bottom-right`, `bottom-left`, `top-right`, `top-left` or `off`. `off` hides the badge, but not the setup hotspot's details while offline (`HOTSPOT=1`) or the date on the last good screen (`LAST_GOOD=1`): those show bottom-right. |
 | `SCREEN_SHIFT` | `1` | `1`: the page moves up to 3 px every 3 min and a steady badge dims, against burn-in on OLED TVs ([below](#the-screen)). `0`: off, eg for a page whose edge pixels matter. |
-| `WIFI_COUNTRY` | (blank) | Wi-Fi country code, eg `AU`. Blank keeps the one set in Imager. |
-| `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network (up to 32 bytes) and its password: 8 to 63 bytes, or the raw key as 64 hex digits; blank: an open network. Hidden networks work. |
-| `WIFI2_SSID`, `WIFI2_PSK` | (blank) | A second network, eg the next one when a site changes its Wi-Fi. |
+| `WIFI_COUNTRY` | (blank) | Wi-Fi country code, eg `AU`: the channels and power the radio may use there (a wrong one can hide a network on a channel it doesn't allow). Blank keeps the one set in Imager. |
+| `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network (up to 32 bytes) and its password: 8 to 63 bytes, or the raw key as 64 hex digits; blank: an open network. Hidden networks work. Tried first. |
+| `WIFI2_SSID`, `WIFI2_PSK` | (blank) | A second network, tried when the first is out of range, eg the next one when a site changes its Wi-Fi. A network set in Imager is tried after both. |
 | `HOTSPOT` | `0` | `1`: after `HOTSPOT_MIN` minutes with no network, a Wi-Fi hotspot to reach the console from a phone ([below](#setup-hotspot)). |
 | `HOTSPOT_MIN` | `5` | Minutes with no network before the setup hotspot starts. |
 | `USB_CONTENT` | `0` | `1`: a USB stick with a `tvlink` folder plays as local content while it is in ([below](#local-content)). |

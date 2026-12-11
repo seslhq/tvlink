@@ -626,23 +626,39 @@ def content_label(s):
     return f"{where}, {n} file{'' if n == 1 else 's'}" if where and n else "None"
 
 
-def networks():
-    """Visible Wi-Fi networks, strongest first: [{ssid, signal, security}]. From the last scan: no root needed."""
+def nmcli(*args):
+    """nmcli's terse output, or "" (no root needed)."""
     try:
-        out = subprocess.run(["nmcli", "-g", "SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", "no"],
-                             capture_output=True, text=True, errors="replace", timeout=20).stdout
+        return subprocess.run(["nmcli", *args], capture_output=True, text=True, errors="replace", timeout=20).stdout
     except (OSError, subprocess.TimeoutExpired):
-        return []
-    best = {}
-    for line in out.splitlines():
+        return ""
+
+
+def wifi():
+    """networks: visible ones, strongest first [{ssid, signal, security, active}], from the last scan. saved: the
+    names of Wi-Fi profiles not tvlink's that NetworkManager joins by itself, eg Imager's, tried after tvlink's."""
+    best, own = {}, (hotspot() or {}).get("ssid")
+    for line in nmcli("-g", "ACTIVE,SIGNAL,SECURITY,SSID", "device", "wifi", "list", "--rescan", "no").splitlines():
         try:
-            signal, security, ssid = line.split(":", 2)  # SSID last: only it can hold an (escaped) colon
+            active, signal, security, ssid = line.split(":", 3)  # SSID last: only it can hold an (escaped) colon
             ssid = re.sub(r"\\(.)", r"\1", ssid)
+            if ssid == own:  # the setup hotspot itself, which NetworkManager lists as joined
+                continue
             if ssid and int(signal) > best.get(ssid, {}).get("signal", -1):
-                best[ssid] = {"ssid": ssid, "signal": int(signal), "security": security or "Open"}
+                best[ssid] = {"ssid": ssid, "signal": int(signal), "security": security or "Open",
+                              "active": active == "yes" or best.get(ssid, {}).get("active", False)}
+            elif ssid and active == "yes":
+                best[ssid]["active"] = True
         except ValueError:
             pass
-    return sorted(best.values(), key=lambda n: -n["signal"])
+    saved = []
+    for line in nmcli("-t", "-f", "TYPE,AUTOCONNECT,UUID,NAME", "connection", "show").splitlines():
+        kind, auto, uuid, name = (line.split(":", 3) + ["", "", ""])[:4]  # by UUID: names can repeat
+        if kind == "802-11-wireless" and auto == "yes" and not name.startswith("tvlink-"):
+            ssid = nmcli("-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid).strip()
+            if ssid := re.sub(r"\\(.)", r"\1", ssid):
+                saved.append(ssid)
+    return {"networks": sorted(best.values(), key=lambda n: -n["signal"]), "saved": saved}
 
 
 def logs(which=LOGS):
@@ -758,7 +774,7 @@ def updates(what, package=""):
 # What the pages show and do, for this unit; in fleet mode a Remote with the same calls, through the unit's API.
 LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=save, action=action,
                               screen=screen, logs=logs,
-                              networks=networks, update=update, override=override,
+                              wifi=wifi, update=update, override=override,
                               overlay=overlay, rollback=rollback, updates=updates, check=check_main,
                               update_main=update_main, alert_test=alert_test)
 
@@ -1116,11 +1132,13 @@ class Remote:
         code, r = self.json("GET", "/api/logs")
         return {w: text(r.get(w)) for w in which}
 
-    def networks(self):
-        nets = self.json("GET", "/api/wifi")[1].get("networks")
-        return [{"ssid": text(n.get("ssid")), "signal": number(n.get("signal"), 100),
-                 "security": text(n.get("security"))} for n in (nets if isinstance(nets, list) else [])
-                if isinstance(n, dict)]
+    def wifi(self):
+        r = self.json("GET", "/api/wifi")[1]
+        nets, saved = r.get("networks"), r.get("saved")  # saved and active: not from a unit before them
+        return {"networks": [{"ssid": text(n.get("ssid")), "signal": number(n.get("signal"), 100),
+                              "security": text(n.get("security")), "active": n.get("active") is True}
+                             for n in (nets if isinstance(nets, list) else []) if isinstance(n, dict)],
+                "saved": [text(n) for n in (saved if isinstance(saved, list) else []) if isinstance(n, str)]}
 
     def screen(self):
         """(JPEG, time) of the unit's last screenshot, fetched once per screenshot; the last one we have when it is
@@ -1345,8 +1363,10 @@ h1 { font-size: 1.5rem; margin: 0 0 1rem; } h2 { font-size: 1.1rem; margin: 2rem
 p, .hint { color: var(--muted); } .hint { font-size: .8rem; line-height: 1.4; margin: .3rem 0 0; }
 a { color: var(--paper); }
 section, .card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; }
+section + form { margin-top: 1rem; }
 .grid { display: grid; gap: 1rem 1.25rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-  align-items: start; }
+  align-items: start; } .grid.two { grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  max-width: 44rem; } /* a name beside its password */
 dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1rem; margin: 0; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 figure { margin: 0; } figure img { width: 100%; display: block; border-radius: .4rem; background: #000; }
@@ -1707,7 +1727,7 @@ GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD"), ()),
            ("MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
           ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL"), ()),
           ("Maintenance", ("UPDATE_DAY", "BROWSER_RESTART"), ("NTP_SERVER",)),
-          ("Wi-Fi", ("WIFI_COUNTRY", "WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ()),
+          ("Wi-Fi", ("WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ("WIFI_COUNTRY",)),
           ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN"), ()))
 NOTES = {"Board": "The TV shows the board while it answers. Otherwise it plays local content, and failing that the "
                   "last good screen (marked Offline).",
@@ -1730,7 +1750,7 @@ def settings_form(keys, sess, action, form=None, error="", error_at=None, extra=
         f'<fieldset class="card"><legend>{t}</legend>'
         + (f'<p class="now">{now}</p>' if t == "Board" and now else "")
         + (f'<p class="hint group">{NOTES[t]}</p>' if t in NOTES else "")
-        + f'<div class="grid">{show(ks)}</div>'
+        + f'<div class="grid{" two" * (t == "Wi-Fi")}">{show(ks)}</div>'
         + (f'<details class="more"{" open" * any(k["key"] == error_at for k in more)}>'
            f'<summary aria-label="More {t} settings">More</summary>'
            f'<div class="grid">{show(more)}</div></details>' if more else "")
@@ -1740,6 +1760,20 @@ def settings_form(keys, sess, action, form=None, error="", error_at=None, extra=
             if autosave else "")  # shown by console.js, which saves them; without it, Save
     return (f'<form method="post" action="{action}" class="settings"{" data-autosave" * autosave}>'
             f'{csrf_input(sess)}{note}{sets}{extra}<div class="save"><button>Save</button></div></form>')
+
+
+def wifi_changes(keys, changes):
+    """A network's password goes with it (the Network page): a network blanked takes its password along; a new name
+    needs its own, else the old network's would be tried on it. (changes, error, key)."""
+    have = {k["key"]: k for k in keys}
+    for n in "12":
+        ssid, psk = f"WIFI{n}_SSID", f"WIFI{n}_PSK"
+        if ssid not in changes or psk in changes or not have.get(psk, {}).get("set"):
+            continue
+        if changes[ssid]:
+            return changes, "A new network needs its own password: enter it, or tick Clear for an open one.", psk
+        changes = {**changes, psk: ""}
+    return changes, "", None
 
 
 def page_keys(sch, wifi):
@@ -2127,6 +2161,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.flash_back(self.base + path, msg, not ok)
         sch = self.unit.schema()
         keys = page_keys(sch, wifi)
+        if wifi and method == "POST" and form.get("remove") in ("1", "2"):  # a saved network's Remove, confirmed
+            n = form["remove"]
+            name = setting(sch, f"WIFI{n}_SSID")
+            ok, msg, _ = self.unit.save({f"WIFI{n}_SSID": "", f"WIFI{n}_PSK": ""})
+            return self.flash_back(self.base + path, f"Removed {name or 'the network'}." if ok else msg, not ok)
         if method == "POST" and form.get("autosave") == "1" and not wifi:  # console.js: one field, answered in JSON
             names = {re.sub(r"^clear_", "", k) for k in form if k not in ("csrf", "autosave")}
             if lost := names - {k["key"] for k in keys}:  # eg the settings could not be read: not saved, so say so
@@ -2136,7 +2175,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200 if ok else 400, {"ok": ok, "message": msg, "key": at})
         flash, bad, error, at = "", False, "", None
         if method == "POST":
-            ok, msg, at = self.unit.save(form_changes(keys, form))
+            changes, msg, at = wifi_changes(keys, form_changes(keys, form)) if wifi else (form_changes(keys, form),
+                                                                                         "", None)
+            ok, msg, at = self.unit.save(changes) if not msg else (False, msg, at)
             if ok:
                 return self.flash_back(self.base + path, msg)
             if at:
@@ -2149,14 +2190,34 @@ class Handler(BaseHTTPRequestHandler):
             form = None
         extra, body = "", ""
         if wifi:
-            nets = self.unit.networks()
+            w = self.unit.wifi()
+            nets, on = w["networks"], {n["ssid"] for n in w["networks"] if n["active"]}
+            mark = lambda name: '<span class="pill live">Connected</span>' if name in on else ""
             extra = '<datalist id="ssids">' + "".join(f'<option value="{e(n["ssid"])}">' for n in nets) + "</datalist>"
-            rows = "".join(f'<tr><td>{e(n["ssid"])}</td><td>{e(str(n["signal"]))}%</td><td>{e(n["security"])}</td></tr>'
-                           for n in nets) or '<tr><td colspan="3">None Seen</td></tr>'
+            rows = "".join(f'<tr><td>{e(n["ssid"])} {mark(n["ssid"])}</td><td>{e(str(n["signal"]))}%</td>'
+                           f'<td>{e(n["security"])}</td></tr>' for n in nets) or (
+                               '<tr><td colspan="3">None Seen</td></tr>')
             body = (f'<h2>Visible Networks</h2><section><table><thead><tr><th>Network</th><th>Signal</th>'
                     f'<th>Security</th></tr></thead><tbody>{rows}</tbody></table></section>')
-            intro = ("<p>Up to two networks, besides the one set in Imager. Changes apply at once; a unit on Wi-Fi "
-                     "may drop off for a moment.</p>")
+            saved = ""
+            for n in "12":
+                if name := setting(sch, f"WIFI{n}_SSID"):
+                    order = "Next" if saved else "First"
+                    away = (" The unit is on it now: it moves to another saved network in range; with none, it can't "
+                            "be reached, and after 2 min this one comes back.") if name in on else ""
+                    pw = "Set" if any(k["key"] == f"WIFI{n}_PSK" and k.get("set") for k in keys) else "None (open)"
+                    saved += (f'<tr><td>{order}</td><td>{e(name)} {mark(name)}</td><td>{pw}</td><td>'
+                              + self.confirm("Remove", f"Remove {e(name)}?{away}", self.base + path, "remove", n,
+                                             cls="quiet") + "</td></tr>")
+            last = "Last" if saved else "First"
+            saved += "".join(f'<tr><td>{last}</td><td>{e(name)} {mark(name)}</td><td>Set in Imager</td><td></td></tr>'
+                             for name in w["saved"])
+            table = ("<h2>Saved Networks</h2><section><table><thead><tr><th>Tried</th><th>Network</th>"
+                     "<th>Password</th><th></th></tr></thead><tbody>"
+                     + (saved or '<tr><td colspan="4">None: add one below, or use Ethernet</td></tr>')
+                     + "</tbody></table></section>")
+            intro = ("<p>The unit joins the first of these in range. Changes apply at once; a unit on Wi-Fi may drop "
+                     "off for a moment.</p>")
             hs = self.unit.status(brief=True).get("hotspot")
             if isinstance(hs, dict):
                 intro += (f'<section><p>The setup hotspot is on: network <strong>{e(hs.get("ssid", ""))}</strong>, '
@@ -2164,6 +2225,7 @@ class Handler(BaseHTTPRequestHandler):
                           f'{e(hs.get("url", ""))}. Saving a network stops it while the unit tries to join; if it '
                           f"can't, the hotspot comes back within {e(setting(sch, 'HOTSPOT_MIN') or '5')} minutes with "
                           f"a new password on the TV.</p></section>")
+            intro += table
         else:
             intro = "<p>Saved to tvlink.conf on the SD card; the parts that use a setting restart by themselves.</p>"
         if sch.get("error"):
@@ -2523,7 +2585,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(400, {"error": f"part is one of {', '.join(LOGS)}"})
             return self.json(200, logs((which,) if which else LOGS))
         if route == ("GET", "/api/wifi"):
-            return self.json(200, {"networks": networks()})
+            return self.json(200, wifi())
         if route == ("POST", "/api/override"):
             ok, msg = override(data.get("override"), data.get("for", ""), data.get("until", ""))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
@@ -2865,6 +2927,14 @@ def test():
     assert form_changes(keys, {**form, "clear_WIFI1_PSK": "on"})["WIFI1_PSK"] == ""
     assert form_changes(keys, {**form, "WIFI1_PSK": "new-pass-1"})["WIFI1_PSK"] == "new-pass-1"
     assert error_key("WIFI1_PSK is 8 to 63 characters", ["WIFI1_SSID", "WIFI1_PSK"]) == "WIFI1_PSK"
+    # A network's password goes with it: blanked, both go; a new name with a password saved needs its own
+    psk = [{"key": "WIFI1_PSK", "type": "secret", "set": True}, {"key": "WIFI2_PSK", "type": "secret"}]
+    assert wifi_changes(psk, {"WIFI1_SSID": ""}) == ({"WIFI1_SSID": "", "WIFI1_PSK": ""}, "", None)
+    assert wifi_changes(psk, {"WIFI1_SSID": "New"})[2] == "WIFI1_PSK"
+    assert wifi_changes(psk, {"WIFI1_SSID": "New", "WIFI1_PSK": ""}) == ({"WIFI1_SSID": "New", "WIFI1_PSK": ""}, "",
+                                                                         None)  # Clear ticked: open
+    assert wifi_changes(psk, {"WIFI2_SSID": "New"}) == ({"WIFI2_SSID": "New"}, "", None)  # none saved: nothing to go
+    assert wifi_changes(psk, {"WIFI_COUNTRY": "AU"}) == ({"WIFI_COUNTRY": "AU"}, "", None)
     assert error_key("Unknown setting: FOO=1 (keys: ...)", ["FOO"]) == "FOO" and error_key("Can't write", ["A"]) is None
     assert power_method({"keys": [{"key": "POWER_METHOD", "value": "ir"}]}) == "ir" and power_method({}) == "cec"
     assert set(METHODS) == {"cec", "ir", "signal", "none"}  # as tvlink's POWER_METHOD choices
@@ -3232,6 +3302,36 @@ def test_api():
             code, page, _ = call("GET", "/settings", Cookie=session)
             assert 'data-autosave>' in page and '<script src="/console.js" defer>' in page, page
             assert "data-autosave" not in call("GET", "/wifi", Cookie=session)[1]
+            # The Network page: saved networks in the order tried, the one it is on marked, Remove asking first
+            unit = LOCAL.schema, LOCAL.wifi
+            try:
+                LOCAL.schema = lambda: {"version": "x", "keys": [
+                    {"key": "WIFI1_SSID", "type": "text", "label": "Network 1", "value": "Office"},
+                    {"key": "WIFI1_PSK", "type": "secret", "label": "Password 1", "value": "", "set": True},
+                    {"key": "WIFI2_SSID", "type": "text", "label": "Network 2", "value": "Lab"},
+                    {"key": "WIFI2_PSK", "type": "secret", "label": "Password 2", "value": ""}]}
+                LOCAL.wifi = lambda: {"networks": [{"ssid": "Office", "signal": 70, "security": "WPA2",
+                                                    "active": True}], "saved": ["Old <net>"]}
+                page = call("GET", "/wifi", Cookie=session)[1]
+                assert "after 2 min this one comes back" in page
+                assert '<td>First</td><td>Office <span class="pill live">Connected</span></td><td>Set</td>' in page
+                assert '<td>Next</td><td>Lab </td><td>None (open)</td>' in page, page
+                assert "<td>Last</td><td>Old &lt;net&gt; </td><td>Set in Imager</td>" in page
+                assert page.count("The unit is on it now") == 1 and page.count('name="remove" value=') == 2
+                assert page.index("Saved Networks") < page.index('<form method="post" action="/wifi" class=')
+                calls()
+                code, page, h = call("POST", "/wifi", f"csrf={hx}&remove=1", Cookie=session, Content_Type=form)
+                assert code == 303 and calls() == ["tvlink set --stdin"], (code, page)
+                code, page, _ = call("POST", "/wifi", f"csrf={hx}&WIFI1_SSID=Cafe&WIFI1_PSK=", Cookie=session,
+                                     Content_Type=form)
+                assert code == 400 and "needs its own password" in page and "tvlink set --stdin" not in calls()
+                assert 'id="WIFI1_PSK-error"' in page
+                sch = LOCAL.schema()
+                LOCAL.schema = lambda: {**sch, "keys": sch["keys"][2:]}  # Network 2 only: first, Imager's next
+                page = call("GET", "/wifi", Cookie=session)[1]
+                assert "<td>First</td><td>Lab " in page and "<td>Last</td><td>Old" in page, page
+            finally:
+                LOCAL.schema, LOCAL.wifi = unit
             code, page, _ = call("GET", "/", Cookie=session)
             assert code == 200 and "<dt>Pi Heat</dt>" in page, page
             calls()
@@ -3362,7 +3462,8 @@ def test_fleet():
                                     "text": "<script>"}},
             "api/settings": {"version": 1, "error": {}, "keys": [5, {"key": "<b>"}, {"key": "FIT", "type": 3,
                                                                                       "choices": "ab", "value": [1]}]},
-            "api/wifi": {"networks": [{"ssid": 1, "signal": "<h1>", "security": None}, "x"]},
+            "api/wifi": {"networks": [{"ssid": 1, "signal": "<h1>", "security": None, "active": 1}, "x"],
+                         "saved": ["<i>", 3, None]},
             "api/deep": b'{"a":' + b"[" * 100000 + b"]" * 100000 + b"}"}  # json raises RecursionError, not ValueError
 
     class Unit(BaseHTTPRequestHandler):
@@ -3482,7 +3583,7 @@ def test_fleet():
     sch = ev.schema()
     assert sch["version"] == "" and "error" not in sch and [k["key"] for k in sch["keys"]] == ["FIT"]
     assert sch["keys"][0]["type"] == "text" and sch["keys"][0]["value"] == "" and 'name="FIT"' in field(sch["keys"][0])
-    assert ev.networks() == [{"ssid": "", "signal": 0, "security": ""}]
+    assert ev.wifi() == {"networks": [{"ssid": "", "signal": 0, "security": "", "active": False}], "saved": ["<i>"]}
     assert ev.action("reload") == (False, "") and ev.save({"FIT": "x"}) == (False, "", None)
     try:  # nested too deep to parse: not a tvlink console, so a 502 page rather than a 500
         ev.json("GET", "/api/deep")
