@@ -23,6 +23,7 @@ POLL = 300  # seconds between power checks during on-time
 # tmpfs: this boot's post-power-cut window, so a restart (tvlink set, a hung tvlink) resumes it: when it ends
 # (monotonic), 0 when there is none, inf while a manual wake waits for the clock
 STARTED = "/run/tvlink-power"
+STANDBY = "/run/tvlink-power-standby"  # when a standby first failed, until a send gets through: tvlink watch alerts
 PLANNED = "/boot/firmware/.tvlink-planned-reboot"  # left by the nightly reboot and tvlink reboot
 SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd creates it once NTP has synced this boot
 RTC = "/sys/class/rtc/rtc0/since_epoch"  # Pi 5 RTC: kept across a warm reboot, across a power cut only with a battery
@@ -275,6 +276,20 @@ def override(args, path=None):
     return f"Override: TV {args[0]} until {when(end)}"
 
 
+def standby_mark(action, out):
+    """STANDBY: the time of the first failed standby, kept through more failures; gone once any send gets through."""
+    try:
+        if out is not None:
+            if os.path.exists(STANDBY):
+                os.remove(STANDBY)
+        elif action == "off" and not os.path.exists(STANDBY):
+            with open(STANDBY + ".tmp", "w") as f:
+                f.write(f"{int(time.time())}\n")
+            os.replace(STANDBY + ".tmp", STANDBY)
+    except OSError as e:
+        print(f"Can't update {STANDBY}: {e}", flush=True)
+
+
 def tv(action):
     """tvlink on|off|wake|status. status: on, standby, off (signal) or unknown. on, off and wake: the output (also to
     the journal), or None when it did not get through (an error, eg CEC busy or IR can't send, or no CEC adapter
@@ -300,6 +315,7 @@ class Power:
         self.trusted = clock()
         self.prev, self.next_check, self.motion_at, self.state, self.held = None, 0.0, None, None, None
         self.answered = self.silent = self.woke = False
+        self.unsure = False  # a standby since the restart, the TV maybe off already (no CEC answer): no STANDBY mark
         self.retry = None  # a send that failed: (action, when to send it again, failures before)
         self.cut_try = 0.0  # manual modes: the next post-cut wake
         self.hold_until = mono() + CUT  # ... how long it may wait for the clock to judge an off override
@@ -312,6 +328,8 @@ class Power:
     def send(self, action, now):
         """tvlink on, off or wake; one that fails is sent again after the next of RETRY's waits."""
         out = self.tv(action)
+        if out is not None or not self.unsure:
+            standby_mark(action, out)
         if out is not None:
             self.retry = None
             return out
@@ -339,6 +357,7 @@ class Power:
             self.held = o and o[0]
             if not o and self.mode.startswith("manual"):  # its failed on, off or wake is not a manual mode's to resend
                 self.retry = None  # (manual+motion keeps only an arrival's wake, sent again while they stay)
+                standby_mark("none", "")  # nor its failed standby: no alert for it
         age = None if self.motion_at is None else now - self.motion_at
         want = wanted(self.mode, self.wall(), self.on, self.off, age, self.idle, self.held, self.trusted)
         if self.retry and (self.retry[0] == "off") != (want is False):
@@ -352,12 +371,15 @@ class Power:
         if self.cut_end == INF:  # held in a manual mode (or before a restart in a mode with hours): the window starts
             self.set_cut(now + CUT)
         if self.prev is None:  # first tick: wake in on-hours, one standby in off-hours (a restart must not leave it on)
-            self.prev = not want
+            self.prev = self.unsure = not want
+        elif want:
+            self.unsure = False
         action = step(want, self.prev, now >= self.next_check, now < self.cut_end)
         nxt = None
         if action in ("check", "settle"):
             seen = self.tv("status")
             self.answered = self.answered or seen == "on"
+            self.unsure = self.unsure and seen != "on"
             if seen != self.state:
                 self.state = seen
                 print(f"TV reports {seen}", flush=True)
@@ -413,8 +435,11 @@ def main():
     cut_end = after_power_cut(time.monotonic())  # even with none: the planned-reboot marker is this boot's
     if method == "none":
         print("POWER_METHOD=none: not controlling the TV", flush=True)
+        standby_mark("none", "")  # an earlier method's failed standby is not this one's to alert on
         return
     mode, on, off, idle, pin = settings(conf)
+    if mode.startswith("manual"):
+        standby_mark("none", "")  # an earlier mode's failed standby: manual modes send none of their own
     pir = None
     if mode in ("motion", "manual+motion"):
         ir = (conf.get("IR_TX_PIN"), conf.get("IR_RX_PIN")) if method == "ir" else ()
@@ -449,7 +474,9 @@ def main():
 def test():
     import contextlib
     import io
-    global STARTED, PLANNED, SYNCED, RTC, CLI, LOCK_WAIT
+    global STARTED, PLANNED, SYNCED, RTC, CLI, LOCK_WAIT, STANDBY
+    scratch = tempfile.TemporaryDirectory()  # the sims' failed standbys mark here, never in /run
+    STANDBY = os.path.join(scratch.name, "standby")
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
         cli = os.path.join(tmp, "tvlink")
         with open(cli, "w") as f:
@@ -561,6 +588,37 @@ def test():
     times = [t for t, a in sent if a == "on!"]
     assert [b - a for a, b in zip(times, times[1:])] == [30, 120, 300, 900] + [3600] * 15, times
     assert times[-1] < 19 * 3600 and (19 * 3600, "off!") in sent  # 22:00: on is no longer wanted
+    # A standby that fails marks when, for tvlink watch's alert: kept through more failures, gone once a send gets
+    # through; a marker that can't be written is noted, never a crash
+    replies = {}
+    if os.path.exists(STANDBY):
+        os.remove(STANDBY)  # the sims' own
+    p = Power("schedule", six, ten, 900, 0.0, tv=replies.get, clock=lambda: True, mono=lambda: 0, mark=lambda e: None)
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        p.send("on", 0)
+        assert not os.path.exists(STANDBY)  # a failed wake: not a standby
+        p.send("off", 0)
+        with open(STANDBY) as f:
+            assert abs(int(f.read()) - time.time()) < 60
+        with open(STANDBY, "w") as f:
+            f.write("1000\n")
+        p.send("off", 30)
+        with open(STANDBY) as f:
+            assert f.read() == "1000\n"
+        replies["on"] = "/dev/cec0: TV woken"
+        p.send("on", 60)
+        assert not os.path.exists(STANDBY)
+        STANDBY = os.path.join(scratch.name, "gone", "standby")
+        p.send("off", 90)
+    assert f"Can't update {STANDBY}" in log.getvalue(), log.getvalue()
+    STANDBY = os.path.join(scratch.name, "standby")
+    # ... but not the restart's standby (eg the nightly reboot in off-hours): the TV may be off already, not answering
+    sim("schedule", hours=2, fails=range(99))
+    assert not os.path.exists(STANDBY)
+    sent = sim("schedule", hours=20, fails=range(2, 99))[0]  # the 22:00 standby after on-hours: marked
+    assert sent[:3] == [(0, "off"), (3 * 3600, "on"), (19 * 3600, "off!")] and os.path.exists(STANDBY), sent
+    sim("manual", hours=1, fails=range(99), override=lambda t: t < 600 and ("off", 1e12))  # gone with the override
+    assert not os.path.exists(STANDBY)
     # A CEC TV that answered, then misses a check while on: checked again 30 s later, nothing sent if it answers then;
     # two misses in a row: woken without claiming its input, as it may be on and silent. Never answered: nothing.
     calls = iter(["on", "unknown", "on", "unknown", "unknown"])
@@ -830,6 +888,7 @@ def test():
             assert (got.get("POWER_MODE"), got.get("TV_ON"), got.get("TV_OFF")) == want, (text, got)
             assert got["POWER_METHOD"] == "cec", got
             assert not any(c < " " or c == "\x7f" for v in got.values() for c in v), got  # dropped: the default
+    scratch.cleanup()
     print("ok")
 
 
