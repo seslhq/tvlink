@@ -605,6 +605,14 @@ def status(brief=False):
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None}
 
 
+def on_screen():
+    """What the TV shows, for the settings page: from status.js and the badge only (no CEC, no doctor), as fast."""
+    s = read_status()
+    level, said = tv_badge()
+    return {"state": s.get("state", ""), "code": s.get("code", ""), "host": s.get("host", ""), "badge": said,
+            "badge_level": level, "content": content_label(s)}
+
+
 def hotspot(path=None):
     """The setup hotspot while it is up: {ssid, password, url}; else None."""
     lines = (read_file(path or HOTSPOT) or "").splitlines()
@@ -748,7 +756,8 @@ def updates(what, package=""):
 
 
 # What the pages show and do, for this unit; in fleet mode a Remote with the same calls, through the unit's API.
-LOCAL = types.SimpleNamespace(status=status, schema=schema, save=save, action=action, screen=screen, logs=logs,
+LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=save, action=action,
+                              screen=screen, logs=logs,
                               networks=networks, update=update, override=override,
                               overlay=overlay, rollback=rollback, updates=updates, check=check_main,
                               update_main=update_main, alert_test=alert_test)
@@ -1041,6 +1050,11 @@ class Remote:
         SEEN[self.name] = {"time": time.time(), "status": s}
         return s
 
+    def on_screen(self):
+        """As the fleet's last look found it, if within 2 min (no request of its own), else None: old may mislead."""
+        seen = SEEN.get(self.name) or {}
+        return seen.get("status") if time.time() - seen.get("time", 0) < 120 else None
+
     def schema(self):
         code, s = self.json("GET", "/api/settings")
         if code != 200 or not isinstance(s.get("keys"), list):
@@ -1161,6 +1175,16 @@ def badge(s):
     if state == "folder":
         return "live", "Local Content"
     return "warn", STATES.get(state, state or "Unknown")
+
+
+def now_line(s):
+    """On screen: Live example.com; Local Content USB stick, 3 files; Offline example.com. s: on_screen()'s."""
+    if not s:
+        return ""
+    level, label = badge(s)
+    detail = s.get("content", "") if s.get("state") == "folder" and not s.get("host") else s.get("host", "")
+    return (f'On screen: <span class="pill {level}">{e(label)}</span>'
+            + (f' <span class="secret">{e(detail)}</span>' if detail and detail != "None" else ""))
 
 
 def cap(text):
@@ -1318,10 +1342,11 @@ nav a:hover, nav a[aria-current] { color: var(--paper); background: var(--panel)
 nav form { margin-left: auto; }
 main { max-width: 60rem; margin: 0 auto; padding: 1.25rem; }
 h1 { font-size: 1.5rem; margin: 0 0 1rem; } h2 { font-size: 1.1rem; margin: 2rem 0 .75rem; }
-p, .hint { color: var(--muted); } .hint { font-size: .85rem; margin: .25rem 0 0; }
+p, .hint { color: var(--muted); } .hint { font-size: .8rem; line-height: 1.4; margin: .3rem 0 0; }
 a { color: var(--paper); }
 section, .card { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: 1rem; }
-.grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); align-items: start; }
+.grid { display: grid; gap: 1rem 1.25rem; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  align-items: start; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: .4rem 1rem; margin: 0; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 figure { margin: 0; } figure img { width: 100%; display: block; border-radius: .4rem; background: #000; }
@@ -1337,17 +1362,28 @@ fieldset { margin: 0 0 1rem; min-width: 0; } legend { float: left; width: 100%; 
   font-size: 1.1rem; font-weight: 600; } fieldset .grid { clear: both; } fieldset .field { margin-bottom: 0; }
 .save { position: sticky; bottom: 0; padding: .75rem 0; background: var(--ink); }
 html { scroll-padding-bottom: 5rem; } /* a field scrolled to by Tab or an error: not under the Save bar */
-.toggle { display: flex; align-items: center; gap: .6rem; cursor: pointer; } .toggle input { appearance: none;
+/* a switch: its label above as any field's, in a row as tall as an input, saying On or Off */
+.switch { display: flex; align-items: center; gap: .6rem; min-height: 2.625rem; } .switch input { appearance: none;
   flex: none; width: 2.6rem; height: 1.5rem; padding: 0; margin: 0; border-radius: 1rem; background: var(--line);
   border: 1px solid var(--muted); position: relative; cursor: pointer; }
-.toggle input::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.05rem; height: 1.05rem;
+.switch input::before { content: ""; position: absolute; top: .15rem; left: .15rem; width: 1.05rem; height: 1.05rem;
   border-radius: 50%; background: var(--paper); transition: transform .15s; }
-.toggle input:checked { background: var(--live); border-color: var(--live); }
-.toggle input:checked::before { transform: translateX(1.1rem); }
-@media (forced-colors: active) { .toggle input::before { background: CanvasText; }
-  .toggle input:checked { background: Highlight; } }
+.switch input:checked { background: var(--live); border-color: var(--live); }
+.switch input:checked::before { transform: translateX(1.1rem); }
+.switch .state { margin: 0; font-weight: 400; color: var(--muted); cursor: pointer; } .switch .state::after {
+  content: "Off"; } .switch input:checked + .state::after { content: "On"; }
+@media (forced-colors: active) { .switch input::before { background: CanvasText; }
+  .switch input:checked { background: Highlight; } }
+.field.wide { grid-column: 1 / -1; } .wide input:not([type=checkbox]) { font-family: ui-monospace, monospace; }
+.field.na > :not(.na-note):not(.error) { opacity: .5; } .na-note { display: none; } .na .na-note { display: block; }
+.tag { margin-left: .5rem; padding: .05rem .4rem; border: 1px solid var(--line); border-radius: .3rem;
+  font-size: .7rem; font-weight: 400; color: var(--muted); vertical-align: .1rem; }
+.now { margin: 0 0 .75rem; clear: both; } .now .secret { color: var(--paper); overflow-wrap: anywhere; }
+.hint.group { clear: both; margin: 0 0 1rem; }
+details.more { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: .75rem; }
+details.more summary { cursor: pointer; color: var(--muted); margin-bottom: .75rem; }
 input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--muted);
-  border-radius: .4rem; padding: .5rem .6rem; }
+  border-radius: .4rem; padding: .5rem .6rem; } select, input:not([type=checkbox]) { min-height: 2.625rem; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid var(--paper);
   outline-offset: 1px; }
 .check { display: inline-flex; align-items: center; gap: .4rem; font-weight: 400; color: var(--muted);
@@ -1420,7 +1456,7 @@ JS = """"use strict";
   const label = el => {
     const key = keyOf(el);
     const l = form.querySelector(`label[for="${CSS.escape(key)}"]`) || document.getElementById(key)?.closest("label");
-    return (l?.textContent || key).trim();
+    return (l?.firstChild?.nodeType === 3 ? l.firstChild.nodeValue : l?.textContent || key).trim(); // not its tag
   };
   const fields = () => [...form.elements].filter(el => el.name && el.name !== "csrf" && el.type !== "hidden" &&
     el.type !== "submit");
@@ -1446,6 +1482,7 @@ JS = """"use strict";
     }
     p.textContent = error;
     input.setAttribute("aria-invalid", "true");
+    input.closest("details")?.setAttribute("open", ""); // under More: shown
   };
   const post = (el, v) => fetch(form.action, {method: "POST", keepalive: true, headers: {Accept: "application/json"},
     body: new URLSearchParams({csrf, autosave: "1", [el.name]: v})});
@@ -1528,6 +1565,32 @@ JS = """"use strict";
     queued.clear();
   });
 })();
+// A setting that matters only with others (data-when, as WHEN in tvlink-console): dimmed while they say no
+(() => {
+  const deps = [...document.querySelectorAll(".field[data-when]")];
+  if (!deps.length) return;
+  const now = key => { // null: not on this page, so it doesn't count
+    const el = document.getElementById(key);
+    return !el ? null : el.type === "checkbox" ? (el.checked ? "1" : "0") : el.value;
+  };
+  const fits = (v, w) => w === "!" ? v !== "" : w.startsWith("!") ? v !== w.slice(1) : v === w;
+  const update = () => {
+    for (const f of deps) {
+      const na = !Object.entries(JSON.parse(f.dataset.when)).every(([k, ws]) => {
+        const v = now(k);
+        return v === null || ws.some(w => fits(v, w));
+      });
+      f.classList.toggle("na", na); // and the note described only while it shows
+      const input = f.querySelector("input[id], select[id]"), id = `${input.id}-na`;
+      const ids = (input.getAttribute("aria-describedby") || "").split(" ").filter(i => i && i !== id);
+      if (na) ids.unshift(id);
+      ids.length ? input.setAttribute("aria-describedby", ids.join(" ")) : input.removeAttribute("aria-describedby");
+    }
+  };
+  document.addEventListener("input", update);
+  document.addEventListener("change", update);
+  update(); // values a browser restored on reload fire no event
+})();
 """
 
 
@@ -1535,28 +1598,74 @@ def csrf_input(sess):
     return f'<input type="hidden" name="csrf" value="{e(sess["csrf"])}">'
 
 
-def field(k, value=None, error=""):
-    """One settings input from the schema; value: what was just posted, to show it again with its error."""
+# How some settings show on the settings pages. LISTS: a text setting offered as a list (any other value it has stays
+# in it; more through tvlink set). LABELS: a choice's words. WIDE: across the section, to read the whole link.
+LISTS = {"RESOLUTION": ("1920x1080@60", "1280x720@60", "3840x2160@30", "auto")}
+LABELS = {"SOURCE": {"auto": "Board, else local content", "folder": "Local content only"},
+          "RESOLUTION": {"1920x1080@60": "1920x1080, 60 Hz (recommended)", "1280x720@60": "1280x720, 60 Hz",
+                         "3840x2160@30": "3840x2160 (4K), 30 Hz", "auto": "Auto: the TV's own"},
+          "POWER_METHOD": {"cec": "HDMI-CEC", "ir": "Infrared", "signal": "HDMI signal", "none": "None"}}
+WIDE = {"BOARD_URL", "CONTENT_URL", "ALERT_URL", "TUNNEL_TOKEN"}
+# A setting that matters only with others: {other: values it needs}; "!x": any but x; "!": not blank. Dimmed, not
+# hidden, while they say no (console.js follows changes), and still saved: a later change may bring it back. One
+# reason each: Power Mode dims with Power Method none, so its hours need not say so too.
+WHEN = {"SOURCE": {"BOARD_URL": ["!"]}, "LAST_GOOD": {"BOARD_URL": ["!"], "SOURCE": ["auto"]},
+        "CONTENT_SYNC_MIN": {"CONTENT_URL": ["!"]}, "POWER_MODE": {"POWER_METHOD": ["!none"]},
+        **dict.fromkeys(("TV_ON", "TV_OFF"), {"POWER_MODE": ["schedule", "motion"]}),
+        **dict.fromkeys(("IDLE_MIN", "MOTION_PIN"), {"POWER_MODE": ["motion", "manual+motion"]}),
+        **dict.fromkeys(("IR_CODES", "IR_TX_PIN", "IR_RX_PIN"), {"POWER_METHOD": ["ir"]}),
+        "HOTSPOT_MIN": {"HOTSPOT": ["1"]}}
+REBOOT = re.compile(r"\s*(A change needs a reboot|Reboot to apply)\.")
+
+
+def fits(value, want):
+    return value != "" if want == "!" else value != want[1:] if want.startswith("!") else value == want
+
+
+def applies(key, values):
+    """Whether a setting matters with these values (key: value); one not given (not on this page) doesn't count."""
+    return all(o not in values or any(fits(values[o], w) for w in ws) for o, ws in WHEN.get(key, {}).items())
+
+
+def field(k, value=None, error="", values=None, labels=None):
+    """One settings input from the schema; value: what was just posted, to show it again with its error. values: every
+    setting's (to dim one that doesn't matter now, WHEN); labels: their labels, to say which it needs."""
     key, kind = k["key"], k["type"]
     value = k.get("value", "") if value is None else value
-    hint = k.get("hint", "") + (f' Default: {k["default"]}.' if k.get("default") and kind != "secret" else "")
-    ids = " ".join(i for i, on in ((f"{key}-error", error), (f"{key}-hint", hint)) if on)
+    hint, reboot = REBOOT.subn("", k.get("hint", ""))
+    if k.get("default") and kind != "secret" and value != k["default"]:  # only once changed: what it was
+        hint += f' Default: {LABELS.get(key, {}).get(k["default"], k["default"])}.'
+    hint = hint.strip()
+    need = WHEN.get(key)
+    na = need and values is not None and not applies(key, values)
+    ids = " ".join(i for i, on in ((f"{key}-error", error), (f"{key}-na", na), (f"{key}-hint", hint)) if on)
     attrs = f'name="{e(key)}" id="{e(key)}"' + (' aria-invalid="true"' if error else "") + (
         f' aria-describedby="{e(ids)}"' if ids else "")
+    cls = "field" + " wide" * (key in WIDE) + " na" * bool(na)
+    div = f'<div class="{cls}"' + (f' data-when="{e(json.dumps(need, separators=(",", ":")))}"' if need else "") + ">"
+    word = lambda o, v: LABELS.get(o, {}).get(v) or {"0": "Off", "1": "On"}.get(v, v)
+    words = lambda o, ws: f'{(labels or {}).get(o, o)} ' + " or ".join(
+        "set" if w == "!" else f"not {word(o, w[1:])}" if w.startswith("!") else word(o, w) for w in ws)
+    note = (f'<p class="hint na-note" id="{e(key)}-na">Not used now: needs '
+            f'{" and ".join(words(o, ws) for o, ws in need.items())}.</p>'
+            if need else "")
+    tag = ' <span class="tag">Reboot to apply</span>' if reboot else ""
+    label = f'<label for="{e(key)}">{e(k["label"])}{tag}</label>'
+    err = f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else ""
     if kind == "choice" and sorted(k.get("choices", [])) == ["0", "1"] and value in ("0", "1"):  # a switch
         # unticked sends only the hidden 0; ticked sends 1 first, and the first of a name wins (Handler.form)
         on = " checked" if value == "1" else ""
         hint = hint.replace("Default: 1.", "Default: On.").replace("Default: 0.", "Default: Off.")
-        return (f'<div class="field"><label class="toggle"><input type="checkbox" role="switch" {attrs} value="1"'
-                f'{on}><span>{e(k["label"])}</span></label><input type="hidden" name="{e(key)}" value="0">'
-                + (f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else "")
-                + f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p></div>')
-    if kind == "choice":
-        options = list(k.get("choices", []))
+        return (f'{div}{label}<div class="switch"><input type="checkbox" role="switch" {attrs} value="1"{on}>'
+                f'<label for="{e(key)}" class="state" aria-hidden="true"></label></div>'
+                f'<input type="hidden" name="{e(key)}" value="0">{err}{note}'
+                f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p></div>')
+    if kind == "choice" or key in LISTS:
+        options = list(k.get("choices") or LISTS.get(key, ()))
         if value not in options:
             options.insert(0, value)
-        opts = "".join(f'<option value="{e(c)}"{" selected" if c == value else ""}>{e(c) or "(Blank)"}</option>'
-                       for c in options)
+        opts = "".join(f'<option value="{e(c)}"{" selected" if c == value else ""}>'
+                       f'{e(LABELS.get(key, {}).get(c, c) or "(Blank)")}</option>' for c in options)
         inp = f"<select {attrs}>{opts}</select>"
     elif kind == "secret":  # write-only: never sent to the browser
         inp = (f'<input type="password" {attrs} autocomplete="new-password" '
@@ -1569,11 +1678,9 @@ def field(k, value=None, error=""):
         # a time picker only for a value it can show: one it can't would post back blank, eg always on
         typ = "time" if kind == "time" and re.fullmatch(r"(\d\d:\d\d)?", value) else "text"
         inp = f'<input type="{typ}" {attrs} value="{e(value)}"{mode.get(kind, "")}{lst} autocomplete="off">'
-    err = f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else ""
     test = ('<button class="quiet" form="alert-test" name="alert" value="test">Send Test Alert</button>'
             if key == "ALERT_URL" else "")  # its own form (settings_page), so Enter in a field still saves
-    return (f'<div class="field"><label for="{e(key)}">{e(k["label"])}</label>{inp}{err}'
-            f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p>{test}</div>')
+    return f'{div}{label}{inp}{err}{note}<p class="hint" id="{e(key)}-hint">{e(hint)}</p>{test}</div>'
 
 
 def form_changes(keys, form):
@@ -1591,28 +1698,44 @@ def form_changes(keys, form):
     return changes
 
 
-# The settings pages' sections, in order; a key not here (eg a newer unit's, in the fleet) goes under Other.
-GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD")),
-          ("Local Content", ("SLIDE_SECONDS", "FIT", "USB_CONTENT", "CONTENT_URL", "CONTENT_SYNC_MIN")),
-          ("Screen", ("RESOLUTION", "HDMI_FORCE_HOTPLUG", "OVERLAY_CORNER", "SCREEN_SHIFT")),
-          ("TV Power", ("POWER_MODE", "TV_ON", "TV_OFF", "IDLE_MIN", "MOTION_PIN", "POWER_METHOD", "IR_CODES",
-                        "IR_TX_PIN", "IR_RX_PIN")),
-          ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL")),
-          ("Maintenance", ("BROWSER_RESTART", "UPDATE_DAY", "NTP_SERVER")),
-          ("Wi-Fi", ("WIFI_COUNTRY", "WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK")),
-          ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN")))
+# The settings pages' sections, in order: what most need, then under More what few change; a key not here (eg a newer
+# unit's, in the fleet) goes under Other. A note says how a section's settings work together.
+GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD"), ()),
+          ("Local Content", ("SLIDE_SECONDS", "FIT", "USB_CONTENT", "CONTENT_URL", "CONTENT_SYNC_MIN"), ()),
+          ("Screen", ("RESOLUTION", "OVERLAY_CORNER"), ("SCREEN_SHIFT", "HDMI_FORCE_HOTPLUG")),
+          ("TV Power", ("POWER_METHOD", "POWER_MODE", "IR_CODES", "TV_ON", "TV_OFF", "IDLE_MIN"),
+           ("MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
+          ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL"), ()),
+          ("Maintenance", ("UPDATE_DAY", "BROWSER_RESTART"), ("NTP_SERVER",)),
+          ("Wi-Fi", ("WIFI_COUNTRY", "WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ()),
+          ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN"), ()))
+NOTES = {"Board": "The TV shows the board while it answers. Otherwise it plays local content, and failing that the "
+                  "last good screen (marked Offline).",
+         "Local Content": "Images and videos from the first of these with files: a USB stick, the files synced from "
+                          "Content URL, then the SD card's tvlink folder. Never mixed."}
 
 
-def settings_form(keys, sess, action, form=None, error="", error_at=None, extra="", autosave=False):
+def settings_form(keys, sess, action, form=None, error="", error_at=None, extra="", autosave=False, now=""):
+    """now: what the TV shows, at the top of Board."""
     form, by = form or {}, {k["key"]: k for k in keys}
-    known = {key for _, ks in GROUPS for key in ks}
-    groups = [(t, [by[key] for key in ks if key in by]) for t, ks in GROUPS]
-    groups.append(("Other", [k for k in keys if k["key"] not in known]))
+    values = {k["key"]: form.get(k["key"], k.get("value", "")) for k in keys if k["type"] != "secret"}
+    labels = {k["key"]: k["label"] for k in keys}
+    known = {key for _, ks, more in GROUPS for key in ks + more}
+    groups = [(t, [by[key] for key in ks if key in by], [by[key] for key in more if key in by])
+              for t, ks, more in GROUPS]
+    groups.append(("Other", [k for k in keys if k["key"] not in known], []))
+    show = lambda ks: "".join(field(k, form.get(k["key"]) if k["type"] != "secret" else None,
+                                    error if k["key"] == error_at else "", values, labels) for k in ks)
     sets = "".join(
-        f'<fieldset class="card"><legend>{t}</legend><div class="grid">'
-        + "".join(field(k, form.get(k["key"]) if k["type"] != "secret" else None,
-                        error if k["key"] == error_at else "") for k in ks) + "</div></fieldset>"
-        for t, ks in groups if ks)
+        f'<fieldset class="card"><legend>{t}</legend>'
+        + (f'<p class="now">{now}</p>' if t == "Board" and now else "")
+        + (f'<p class="hint group">{NOTES[t]}</p>' if t in NOTES else "")
+        + f'<div class="grid">{show(ks)}</div>'
+        + (f'<details class="more"{" open" * any(k["key"] == error_at for k in more)}>'
+           f'<summary aria-label="More {t} settings">More</summary>'
+           f'<div class="grid">{show(more)}</div></details>' if more else "")
+        + "</fieldset>"
+        for t, ks, more in groups if ks or more)
     note = ('<p class="note">Each change saves as you make it: a text field once you leave it or press Enter.</p>'
             if autosave else "")  # shown by console.js, which saves them; without it, Save
     return (f'<form method="post" action="{action}" class="settings"{" data-autosave" * autosave}>'
@@ -2045,7 +2168,8 @@ class Handler(BaseHTTPRequestHandler):
             intro = "<p>Saved to tvlink.conf on the SD card; the parts that use a setting restart by themselves.</p>"
         if sch.get("error"):
             flash, bad = sch["error"], True
-        form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra, not wifi)
+        form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra, not wifi,
+                                  "" if wifi else now_line(self.unit.on_screen()))
         if any(k["key"] == "ALERT_URL" for k in keys):  # the Send Test Alert button's form
             form_html += (f'<form id="alert-test" method="post" action="{self.base}{path}">{csrf_input(self.sess)}'
                           '</form>')
@@ -2691,6 +2815,44 @@ def test():
     assert re.findall(r"<legend>([^<]*)", out) == ["Board", "TV Power", "Wi-Fi", "Other"], out
     assert out.index('name="BOARD_URL"') < out.index('name="LAST_GOOD"') < out.index('name="POWER_MODE"')
     assert out.count("<button>Save</button>") == 1
+    # A choice's words; a text setting offered as a list, its own value kept; a link across the section; the default
+    # only once changed; a reboot as a tag; under More what few change, open for its error
+    src = {"key": "SOURCE", "type": "choice", "label": "Source", "hint": "", "value": "auto", "default": "auto",
+           "choices": ["auto", "folder"]}
+    assert '<option value="folder">Local content only</option>' in field(src) and "Default" not in field(src)
+    assert "Default: Board, else local content." in field({**src, "value": "folder"})
+    res = {"key": "RESOLUTION", "type": "text", "label": "Resolution", "hint": "", "value": "1920x1080@60",
+           "default": "1920x1080@60"}
+    assert '<option value="1920x1080@60" selected>1920x1080, 60 Hz (recommended)</option>' in field(res)
+    assert '<option value="1024x768" selected>1024x768</option>' in field({**res, "value": "1024x768"})
+    assert '<div class="field wide">' in field(keys[1]) and '<div class="field">' in field(keys[3])
+    pin = {"key": "IR_TX_PIN", "type": "number", "label": "IR Transmitter Pin", "value": "18", "default": "18",
+           "hint": "GPIO (BCM number) driving the IR LED. A change needs a reboot."}
+    assert 'IR Transmitter Pin <span class="tag">Reboot to apply</span></label>' in field(pin)
+    assert "reboot" not in field(pin)
+    method = {"key": "POWER_METHOD", "type": "choice", "label": "Power Method", "hint": "", "value": "cec",
+              "default": "cec", "choices": ["cec", "ir", "none"]}
+    out = settings_form([method, keys[0], pin], {"csrf": "x"}, "/settings")
+    assert '<details class="more"><summary aria-label="More TV Power settings">More</summary>' in out
+    assert out.index("<details") < out.index("IR_TX_PIN")
+    assert '<details class="more" open>' in settings_form([pin], {"csrf": "x"}, "/s", error="x", error_at="IR_TX_PIN")
+    # Dimmed while the settings it needs say no, saying which; data-when for console.js to follow changes
+    assert '<div class="field na" data-when="{&quot;POWER_METHOD&quot;:[&quot;ir&quot;]}">' in out, out
+    assert "Not used now: needs Power Method Infrared." in out and 'describedby="IR_TX_PIN-na IR_TX_PIN-hint"' in out
+    hot = {"key": "HOTSPOT_MIN", "type": "number", "label": "Hotspot Minutes", "hint": "", "value": "5", "default": "5"}
+    assert "needs Setup Hotspot On." in field(hot, values={"HOTSPOT": "0"}, labels={"HOTSPOT": "Setup Hotspot"})
+    assert '<div class="field" data-when="{&quot;POWER_METHOD&quot;:[&quot;!none&quot;]}">' in out  # Power Mode
+    out = settings_form([{**method, "value": "none"}, keys[0]], {"csrf": "x"}, "/settings")
+    assert '<div class="field na"' in out and "needs Power Method not None." in out
+    assert applies("TV_ON", {"POWER_MODE": "motion"}) and not applies("TV_ON", {"POWER_MODE": "always"})
+    assert not applies("LAST_GOOD", {"BOARD_URL": "https://b.example", "SOURCE": "folder"})
+    assert applies("TV_ON", {}) and not applies("SOURCE", {"BOARD_URL": ""}) and applies("FIT", {"BOARD_URL": ""})
+    # What the TV shows, at the top of Board
+    assert now_line(None) == "" and settings_form(keys, {"csrf": "x"}, "/s", now="On screen").count("On screen") == 1
+    assert now_line({"state": "ready", "host": "board.example"}) == (
+        'On screen: <span class="pill live">Live</span> <span class="secret">board.example</span>')
+    assert "Local Content</span> <span class=\"secret\">USB stick, 2 files" in now_line(
+        {"state": "folder", "host": "", "content": "USB stick, 2 files"})
     form = {"POWER_MODE": "always", "BOARD_URL": 'https://e.example/"<', "WIFI1_PSK": "", "NEW_KEY": "x"}
     assert form_changes(keys, form) == {"POWER_MODE": "always"}
     # The override's default end, the next TV On or TV Off, only where tvlink-power runs on-hours

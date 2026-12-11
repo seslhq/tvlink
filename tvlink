@@ -91,7 +91,8 @@ signal: the HDMI signal off and on. none: never touch the TV.
 IR_CODES|BRANDS learned|IR Codes|Built-in power codes for a TV brand, or learned: recorded with tvlink ir learn.
 IR_TX_PIN|number|IR Transmitter Pin|GPIO (BCM number) driving the IR LED. A change needs a reboot.
 IR_RX_PIN|number|IR Receiver Pin|GPIO (BCM number) of the IR receiver, to learn codes. Blank: none. Reboot to apply.
-RESOLUTION|text|Resolution|HDMI mode, eg 1920x1080@60. auto: the mode the TV prefers.
+RESOLUTION|text|Resolution|The HDMI mode. 1920x1080@60 suits pages and keeps the Pi cool; auto: the mode the TV \
+wants, 4K on a 4K TV.
 HDMI_FORCE_HOTPLUG|0 1|Force HDMI Hotplug|HDMI0 stays connected while the TV is off or on another input. Reboot \
 to apply.
 OVERLAY_CORNER|bottom-right bottom-left top-right top-left off|Badge Corner|Corner of the status badge.

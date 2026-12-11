@@ -572,8 +572,11 @@ check "... Settings offers Send Test Alert" grep -q 'Send Test Alert' "$c/body"
 check "Settings: in sections, Maintenance last" test "$(grep -o '<legend>[^<]*' "$c/body" | tail -n 1)" = \
   '<legend>Maintenance'
 check "... a switch for 0 or 1, off sent as 0" grep -qE \
-  'role="switch" name="LAST_GOOD"[^>]*value="1"><span>Last Good Screen</span></label><input type="hidden" '\
-'name="LAST_GOOD" value="0">' "$c/body"
+  '<label for="LAST_GOOD">Last Good Screen</label><div class="switch"><input type="checkbox" role="switch" '\
+'name="LAST_GOOD"[^>]*value="1">.*<input type="hidden" name="LAST_GOOD" value="0">' "$c/body"
+check "... what the TV shows, at the top" grep -q '<p class="now">On screen: <span class="pill' "$c/body"
+check "... Resolution as a list" grep -q '<option value="1920x1080@60" selected>1920x1080, 60 Hz (recommended)' \
+  "$c/body"
 check "... Update Day saved from the form, the first of a name winning (as a switch needs)" test "$(web \
   -d "csrf=$(csrf)&UPDATE_DAY=Wed&UPDATE_DAY=Fri" /settings)" = 303
 check "... OS updates weekly on it" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$UPGRADES"
