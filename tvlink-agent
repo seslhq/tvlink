@@ -54,11 +54,20 @@ OVERLAY = r"""(() => {
       border-radius: 1em; }
     i { width: .7em; height: .7em; border-radius: 50%; background: #2FD07A; }
     .warn { background: #F5A524; color: #0E1116; } .warn i { background: #0E1116; }
-    .bad { background: #F04438; color: #0E1116; } .bad i { background: #0E1116; }`;
-  let host, box, text, last;
+    .bad { background: #F04438; color: #0E1116; } .bad i { background: #0E1116; }
+    .dim { opacity: .45; transition: opacity .6s; }`;
+  // Against OLED burn-in (s.shift): the page, badge with it, a few px along a ring every 3 min; a steady badge dims
+  const ORBIT = [[0, -3], [2, -2], [3, 0], [2, 2], [0, 3], [-2, 2], [-3, 0], [-2, -2]];
+  let host, box, text, last, level, since = 0;
   window.__tvlinkOverlay = s => {
     last = s;
+    if (s.level !== level) [level, since] = [s.level, Date.now()];
     if (!document.body) return;
+    const [x, y] = ORBIT[Math.floor(Date.now() / 180000) % 8];
+    // Not on a page that scrolls: a translated root takes its fixed parts (and the badge) along when it scrolls
+    const html = document.documentElement, still = !scrollX && !scrollY && html.scrollHeight <= innerHeight + 6 &&
+      html.scrollWidth <= innerWidth + 6;
+    html.style.translate = s.shift && still ? `${x}px ${y}px` : "";  // not transform: the page's own stays
     if (!host || !host.isConnected) {
       host = document.createElement("tvlink-overlay");
       const root = host.attachShadow({mode: "closed"});
@@ -73,10 +82,11 @@ OVERLAY = r"""(() => {
     const [v, h] = s.corner === "off" ? ["top", "left"] : s.corner.split("-");
     host.style.cssText = `position: fixed; ${v}: 24px; ${h}: 24px; z-index: 2147483647; pointer-events: none;` +
       (s.corner === "off" ? " display: none;" : "");
-    box.className = s.level;
+    box.className = s.level + (s.shift && s.level === "live" && Date.now() - since >= 60000 ? " dim" : "");
     text.textContent = s.text;
   };
   document.addEventListener("DOMContentLoaded", () => last && window.__tvlinkOverlay(last));
+  setInterval(() => last && window.__tvlinkOverlay(last), 60000);  // keeps moving while updates pause
 })();"""
 
 
@@ -542,7 +552,7 @@ def main(argv):
 
 
 def run(argv, conf, splash, memo):
-    corner = conf.get("OVERLAY_CORNER") or "bottom-right"
+    corner, shift = conf.get("OVERLAY_CORNER") or "bottom-right", conf.get("SCREEN_SHIFT") != "0"
     keep, restart_at = conf.get("LAST_GOOD") == "1", next_restart(conf.get("BROWSER_RESTART"), time.time())
     browser = Browser(argv)
     try:
@@ -709,7 +719,7 @@ def run(argv, conf, splash, memo):
             except OSError as e:
                 print(f"Can't save the badge: {e}", flush=True)
             setup = setup_text(status) if level == "bad" else ""  # offline long enough: how to set it up
-            state = json.dumps({"level": level, "text": text + setup,
+            state = json.dumps({"level": level, "text": text + setup, "shift": shift,
                                 "corner": "bottom-right" if setup and corner == "off" else corner})
             try:
                 browser.run(f"window.__tvlinkOverlay?.({state})", session)
@@ -718,7 +728,7 @@ def run(argv, conf, splash, memo):
         if (keep and now >= next_shot and now - live_at >= SETTLE and href.startswith("http") and page_status < 400
                 and not hung and not dark() and badge(status, last_ok, "", page_status, clock_ok())[0] == "live"):
             next_shot, next_push = now + SHOT_EVERY, 0.0  # the badge back right after
-            hide = json.dumps({"level": "live", "text": "", "corner": "off"})
+            hide = json.dumps({"level": "live", "text": "", "corner": "off", "shift": False})  # unshifted
             try:  # without the badge: the splash marks it Offline
                 browser.run(f"window.__tvlinkOverlay?.({hide})", session)
                 shot = browser.send("Page.captureScreenshot", {"format": "jpeg", "quality": 80}, session)
@@ -812,7 +822,7 @@ def test_run():
         clock[0] = 0.0
         memo, out = sc.get("memo", {"recoveries": [], "streak": 0}), io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = run(["chromium", *sc.get("argv", ())], {}, SPLASH, memo)
+            rc = run(["chromium", *sc.get("argv", ())], sc.get("conf", {}), SPLASH, memo)
         b = made.pop()
         return rc, b, out.getvalue(), memo, [t for t, m, url, _ in b.sent if m == "Page.navigate" and url == SPLASH]
 
@@ -938,6 +948,15 @@ def test_run():
                                       page=handover, frames={"f1": lambda now: None if 30 <= now < 31 else True},
                                       end=120)
         assert navs == [] and "Recovering" not in out and memo["streak"] == 0, (navs, out)
+        # SCREEN_SHIFT: on unless 0, in every state pushed; never in the hide state the last good screenshot takes
+        pushed = lambda b: [json.loads(r[len("window.__tvlinkOverlay?.("):-1]) for r in b.ran
+                            if r.startswith("window.__tvlinkOverlay?.(")]
+        _, b, _, _, _ = drive(conf={"LAST_GOOD": "1"}, end=60)
+        hides = [p for p in pushed(b) if p["corner"] == "off"]
+        assert hides and all(p["shift"] is False for p in hides), pushed(b)
+        assert all(p["shift"] is True for p in pushed(b) if p["corner"] != "off"), pushed(b)
+        _, b, _, _, _ = drive(conf={"SCREEN_SHIFT": "0"}, end=20)
+        assert pushed(b) and all(p["shift"] is False for p in pushed(b)), b.ran
         # Requests: each its call; one that fails is logged and the rest still run
         saved.clear()
         _, b, out, _, _ = drive(requests={5: "reload", 6: "screenshot", 7: "identify"}, fail={"Page.reload"}, end=20)

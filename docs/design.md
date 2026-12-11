@@ -253,6 +253,11 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   can read the password typed (WPA2; WPA3 and HTTPS would need hardware support and certificates the unit lacks); the
   docs say to sign in over it only with nobody else near the screen. Timing and logs:
   [setup hotspot](configuration.md#setup-hotspot).
+- **Burn-in protection by moving the page, not by changing it.** `SCREEN_SHIFT=1` steps the top document through
+  an 8-point ring up to 3 px out, every 3 min, with the CSS `translate` property (it composes with a page's own
+  `transform`), and dims a steady `Live` badge; the board's pixels, colours and layout stay its own. Overlays that
+  dim or invert would fight the page's design, and per-element tricks break pages tvlink does not control. Standby
+  is the other half: OLED panels compensate there, so a TV that stops going to standby raises an alert.
 - **Alerts pushed by each unit, to a webhook.** A unit knows its own heat, power and failures first, and the fleet
   console is optional and keeps no history, so each unit posts its own: tvlink-watch, after its restarts, in a subshell,
   one JSON POST with curl to `ALERT_URL`, worded for chat (`text` for Slack, `content` for Discord, ntfy by template).

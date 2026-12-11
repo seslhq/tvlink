@@ -249,6 +249,10 @@ branch of it.
 - 4K output on a 4K TV: the TV refused `RESOLUTION`; check `journalctl -t tvlink -b | grep "Can't set"`.
 - `sudo tvlink doctor` shows the page's host, never its key; redact IP addresses and Wi-Fi names before posting it.
 - No mouse cursor on the TV, even with a mouse plugged in: the agent hides it on every page.
+- The page sits a few pixels off and moves every 3 min, and the badge dims: that is `SCREEN_SHIFT=1`, against
+  burn-in. For a page whose edge pixels matter, `sudo tvlink set SCREEN_SHIFT=0` (the kiosk restarts).
+- `standby` alert: `POWER_METHOD` got no answer to standby; turn the TV off by hand, check its CEC setting
+  ([setup](setup.md#tv-settings-and-hdmi-cec)), or try another method. `journalctl -u tvlink-power -b` has the tries.
 
 ## On site
 

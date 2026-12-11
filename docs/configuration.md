@@ -51,6 +51,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `RESOLUTION` | `1920x1080@60` | HDMI mode, eg `1280x720@60`; `auto`: the TV's preferred mode. |
 | `HDMI_FORCE_HOTPLUG` | `0` | `1`: HDMI0 counts as connected while the TV is off, on another input or unplugged (`vc4.force_hotplug=1` on the kernel command line). Reboot to apply. |
 | `OVERLAY_CORNER` | `bottom-right` | Corner of the status badge: `bottom-right`, `bottom-left`, `top-right`, `top-left` or `off`. `off` hides the badge, but not the setup hotspot's details while offline (`HOTSPOT=1`) or the date on the last good screen (`LAST_GOOD=1`): those show bottom-right. |
+| `SCREEN_SHIFT` | `1` | `1`: the page moves up to 3 px every 3 min and a steady badge dims, against burn-in on OLED TVs ([below](#the-screen)). `0`: off, eg for a page whose edge pixels matter. |
 | `WIFI_COUNTRY` | (blank) | Wi-Fi country code, eg `AU`. Blank keeps the one set in Imager. |
 | `WIFI1_SSID`, `WIFI1_PSK` | (blank) | A Wi-Fi network (up to 32 bytes) and its password: 8 to 63 bytes, or the raw key as 64 hex digits; blank: an open network. Hidden networks work. |
 | `WIFI2_SSID`, `WIFI2_PSK` | (blank) | A second network, eg the next one when a site changes its Wi-Fi. |
@@ -292,3 +293,10 @@ Status page shows it too. Clearing `CONTENT_URL` removes the synced files.
   splash shows for a few seconds until the page answers. Not in the first hour after boot (the nightly reboot already
   gave a fresh one), and while the HDMI signal is off only once it is back on. A time in the hour repeated when
   clocks go back runs once; one in the hour skipped when they go forward runs an hour late.
+- `SCREEN_SHIFT=1`: every 3 min the whole page (badge included) steps to the next point on a small ring, at most 3 px
+  from where it was drawn, so no pixel shows the same thing all day; a `Live` badge that has not changed for a minute
+  dims to 45% and comes back at once when it does. The page itself is not changed, only moved (the CSS `translate`
+  property on its top document), and the splash does the same. A page that scrolls is left in place: moving it would
+  take its fixed header (and the badge) along when it scrolls. The last good screenshot is taken unshifted; others
+  show the page as the TV does. With `0` nothing moves or dims. tvlink also alerts when the TV stops going to standby
+  ([alerts](operations.md#alerts)): OLED panels run their compensation in standby.

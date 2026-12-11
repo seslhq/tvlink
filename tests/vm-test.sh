@@ -100,7 +100,7 @@ let said = "";
 setInterval(() => {
   const seen = `fn=${typeof window.__tvlinkOverlay}&badge=${+!!document.querySelector("tvlink-overlay")}` +
     `&identify=${+!!document.querySelector("tvlink-identify")}&roots=${roots.length}` +
-    `&cursor=${getComputedStyle(document.body).cursor}`;
+    `&cursor=${getComputedStyle(document.body).cursor}&shift=${document.documentElement.style.translate ? 1 : 0}`;
   if (seen !== said) fetch("/probe?" + (said = seen)).catch(() => {});
 }, 1000);
 </script>
@@ -358,7 +358,8 @@ check "badge shows live" within 60 logged 'Badge: live'
 check "... and told to the console and fleet" within 30 grep -q '"level": "live"' /run/tvlink/badge.json
 probe() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe?$1"; }
 check "... on the page, out of its scripts' reach" within 30 probe 'fn=undefined&badge=1&identify=0&roots=0&'
-check "... and no mouse cursor on it" probe 'fn=undefined&badge=1&identify=0&roots=0&cursor=none '
+live='fn=undefined&badge=1&identify=0&roots=0&cursor=none' # the badge live, no cursor; then &shift=
+check "... and no mouse cursor on it, the page shifted" within 5 probe "$live&shift=1 "
 tvlink identify >/dev/null
 check "identify: on the page, out of its scripts' reach" within 15 probe 'fn=undefined&badge=1&identify=1&roots=0&'
 tvlink reload >/dev/null # identify off again
@@ -371,6 +372,24 @@ check "kiosk can't plant a user unit in its home" quiet test "$(runuser -u kiosk
   mkdir -p /home/kiosk/.config/systemd/user >/dev/null 2>&1; echo $?)" != 0
 check "the session wrote nothing to the kiosk's home" test -z "$(ls -A /home/kiosk)"
 check "/run/tvlink stays under 40 MB" test "$(du -sm /run/tvlink | cut -f1)" -lt 40
+since=$(date '+%F %T')
+tvlink set SCREEN_SHIFT=0 >/dev/null # restarts the kiosk
+check "SCREEN_SHIFT=0: the page stays put" within 60 probe "$live&shift=0 "
+since=$(date '+%F %T')
+tvlink set SCREEN_SHIFT=1 >/dev/null
+check "... back to 1: shifted again" within 60 probe "$live&shift=1 "
+# A page that scrolls stays put: a shifted root would scroll its fixed parts (and the badge) away with it
+cat >/run/board/tall.html <<'EOF'
+<!doctype html><title>Tall</title><body style="margin:0;height:5000px;background:#123"><script>
+setInterval(() => fetch("/probe-tall?" + (document.documentElement.style.translate ? 1 : 0)).catch(() => {}), 3000);
+</script>
+EOF
+since=$(date '+%F %T')
+out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/tall.html)
+tall() { journalctl -q -u tvlink-test-board --since "$since" | grep -qF "GET /probe-tall?$1 "; }
+check "a page that scrolls: not shifted" within 60 tall 0
+check "... ever" no tall 1
+out=$(tvlink set BOARD_URL=http://127.0.0.1:8080/); command rm -f /run/board/tall.html
 }
 
 t_console() {

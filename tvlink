@@ -18,9 +18,9 @@ CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the C
 # Keys tvlink set may change. UPDATE_DAY is read too; install.sh applies it. CEC is read only as the old switch: CEC=0
 # with no POWER_METHOD means none.
 KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
-KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER WIFI_COUNTRY WIFI1_SSID WIFI1_PSK WIFI2_SSID WIFI2_PSK"
-KEYS+=" HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD BROWSER_RESTART"
-KEYS+=" NTP_SERVER ALERT_URL"
+KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER SCREEN_SHIFT WIFI_COUNTRY WIFI1_SSID WIFI1_PSK"
+KEYS+=" WIFI2_SSID WIFI2_PSK HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD"
+KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL"
 # shellcheck disable=SC2034
 WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN='' NTP_SERVER='' ALERT_URL=''
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
@@ -67,7 +67,7 @@ BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=
 # shellcheck disable=SC2034
 MOTION_PIN=17 CEC=1 RESOLUTION=1920x1080@60 UPDATE_DAY='' OVERLAY_CORNER=bottom-right POWER_METHOD=''
 # shellcheck disable=SC2034
-IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0
+IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0 SCREEN_SHIFT=1
 # shellcheck disable=SC2034
 USB_CONTENT=0 CONTENT_URL='' CONTENT_SYNC_MIN=15 LAST_GOOD=0 BROWSER_RESTART='' HOTSPOT=0 HOTSPOT_MIN=5
 for k in $KEYS UPDATE_DAY CEC; do printf -v "DEF_$k" %s "${!k}"; done # defaults: read_conf and tvlink keys
@@ -95,6 +95,8 @@ RESOLUTION|text|Resolution|HDMI mode, eg 1920x1080@60. auto: the mode the TV pre
 HDMI_FORCE_HOTPLUG|0 1|Force HDMI Hotplug|1: HDMI0 stays connected while the TV is off or on another input. Reboot \
 to apply.
 OVERLAY_CORNER|bottom-right bottom-left top-right top-left off|Badge Corner|Corner of the status badge.
+SCREEN_SHIFT|1 0|Screen Shift|1: the page moves up to 3 px every 3 min and a steady badge dims, against burn-in on \
+OLED TVs. 0: off.
 WIFI_COUNTRY|text|Wi-Fi Country|Two-letter code, eg AU. Blank keeps the one set in Imager.
 WIFI1_SSID|text|Network 1|Wi-Fi network name. Hidden networks work.
 WIFI1_PSK|secret|Password 1|Blank: an open network.
@@ -222,6 +224,7 @@ check_conf() {
   [[ $UPDATE_DAY =~ ^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)?$ ]] ||
     { echo "UPDATE_DAY ignored: not a day, eg Wed" >&2; UPDATE_DAY=''; }
   [[ $OVERLAY_CORNER =~ ^((top|bottom)-(left|right)|off)$ ]] || OVERLAY_CORNER=bottom-right
+  [[ $SCREEN_SHIFT =~ ^[01]$ ]] || { echo "SCREEN_SHIFT ignored: not 0 or 1" >&2; SCREEN_SHIFT=1; }
   [[ $USB_CONTENT =~ ^[01]$ ]] || USB_CONTENT=0
   [[ -z $CONTENT_URL || $CONTENT_URL =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
     { echo "CONTENT_URL ignored: not an https link" >&2; CONTENT_URL=''; }
@@ -310,22 +313,24 @@ keys() {
 # Splash state as JSONP for splash.html, written then renamed so it is never read half done. It carries the full URL
 # to navigate to (the splash only ever shows the host), the claim code and the hotspot password: the kiosk and its
 # group (the console) only, from the status loop's umask and the folder's mode.
-STATUS=/run/tvlink/status.js
+STATUS=${TVLINK_STATUS:-/run/tvlink/status.js} # (the CLI test widens it)
 CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
 put_status() { # state [http code] [files json] [source]
-  local claim='' last=0 hs=null ssid psk at link
+  local claim='' last=0 hs=null ssid psk at link moves=false
   read -r claim 2>/dev/null <"$CLAIM"
   { read -r ssid && read -r psk && read -r at; } 2>/dev/null <"$HOTSPOT_STATE" &&
     hs="{\"ssid\":$(js "$ssid"),\"password\":$(js "$psk"),\"url\":$(js "$at")}"
   [ "$LAST_GOOD" != 1 ] || last=$(stat -c %Y "$LAST" 2>/dev/null) || last=0
   link=$(awk '$2 == "00000000" {print $1; exit}' /proc/net/route 2>/dev/null) # as the badge says it
   case $link in wl*) link=Wi-Fi ;; ?*) link=Wired ;; esac
+  [ "$SCREEN_SHIFT" != 1 ] || moves=true
   printf 'tvlink({"state":"%s","code":"%s","host":%s,"url":%s,"name":"%s","ip":"%s","version":"%s",' \
     "$1" "${2:-}" "$(js "$(board_host)")" "$(js "$BOARD_URL")" "$(hostname)" \
     "$(hostname -I 2>/dev/null | cut -d' ' -f1)" "$VERSION" >"$STATUS.tmp" &&
     printf '"files":[%s],"source":"%s","secs":%d,"fit":"%s","claim":"%s","last":%d,"corner":"%s","hotspot":%s,' \
       "${3:-}" "${4:-}" "$SLIDE_SECONDS" "${FIT//[^a-z]/}" "${claim//[^A-Z0-9-]/}" "$last" \
-      "${OVERLAY_CORNER//[^a-z-]/}" "$hs" >>"$STATUS.tmp" && printf '"link":"%s"})\n' "$link" >>"$STATUS.tmp" &&
+      "${OVERLAY_CORNER//[^a-z-]/}" "$hs" >>"$STATUS.tmp" &&
+    printf '"link":"%s","shift":%s})\n' "$link" "$moves" >>"$STATUS.tmp" &&
     mv "$STATUS.tmp" "$STATUS"
 }
 
@@ -1515,7 +1520,8 @@ set_conf() {
       IR_TX_PIN | IR_RX_PIN) [[ $value =~ ^([2-9]|1[0-9]|2[0-7])$ || ($key == IR_RX_PIN && -z $value) ]] ||
         die "$key is a GPIO from 2 to 27 (BCM number); IR_RX_PIN may be blank: no receiver"
         if [ "$key" = IR_TX_PIN ]; then tx=$value; else rx=$value; fi ;;
-      HDMI_FORCE_HOTPLUG | USB_CONTENT | LAST_GOOD | HOTSPOT) [[ $value =~ ^[01]$ ]] || die "$key is 0 or 1" ;;
+      HDMI_FORCE_HOTPLUG | USB_CONTENT | LAST_GOOD | HOTSPOT | SCREEN_SHIFT) [[ $value =~ ^[01]$ ]] ||
+        die "$key is 0 or 1" ;;
       HOTSPOT_MIN) [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || die "HOTSPOT_MIN is 1 to 9999 minutes" ;;
       CONTENT_URL) [[ -z $value || $value =~ ^https://[^[:space:][:cntrl:]]+$ ]] ||
         die "CONTENT_URL is an https link to a manifest, eg https://example.com/tvlink/manifest.json" ;;
@@ -1568,7 +1574,7 @@ set_conf() {
       BOARD_URL) [ "$value" != "$BOARD_URL" ] || continue # unchanged: nothing to do
         BOARD_URL=$value
         if [ -n "$value" ] && systemctl -q is-active tvlink; then switch=1; else kiosk=1; fi ;;
-      SOURCE | SLIDE_SECONDS | FIT | OVERLAY_CORNER | BROWSER_RESTART) kiosk=1 ;;
+      SOURCE | SLIDE_SECONDS | FIT | OVERLAY_CORNER | SCREEN_SHIFT | BROWSER_RESTART) kiosk=1 ;;
       LAST_GOOD) kiosk=1 && { [ "$value" = 1 ] || rm -f "$LAST"; } ;;
       USB_CONTENT) usb=$value ;; # the status loop rereads the settings: no restart
       CONTENT_URL | CONTENT_SYNC_MIN) sync=1 ;;

@@ -124,6 +124,30 @@ out=$(printf 'WIFI1_PSK=%s\n' "$(printf 'g%.0s' {1..64})" | tl set --stdin); che
   says 'WIFI1_PSK is 8 to 63'
 out=$(tl set IR_TX_PIN=23 IR_RX_PIN=23); check "IR_TX_PIN and IR_RX_PIN the same: refused" says "can't be the same"
 cp "$t/conf.was" "$TVLINK_CONF"
+check "SCREEN_SHIFT: on by default" setting SCREEN_SHIFT=1
+out=$(tl set SCREEN_SHIFT=2); check "... 2 refused" says '^SCREEN_SHIFT is 0 or 1$'
+out=$(TL_FAIL=1 tl set SCREEN_SHIFT=0); check "... 0 saved, restarting the kiosk" says "can't restart tvlink:"
+check "... read back" setting SCREEN_SHIFT=0
+printf 'SCREEN_SHIFT=yes\n' >>"$TVLINK_CONF"
+out=$(tl show); check "... a bad hand edit: on" setting SCREEN_SHIFT=1
+check "... with a note" says '^SCREEN_SHIFT ignored'
+# status.js, from the kiosk's status loop: cage stood in, it stops the loop once the file is there
+mkdir "$t/kbin"
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh
+i=0
+while [ ! -s "$TVLINK_STATUS" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+pkill -P $$
+' >"$t/kbin/cage"
+chmod 755 "$t/kbin/cage"
+shift_js() { # conf line: the status.js the kiosk writes with it
+  printf '%s\n' "$1" >"$t/shift.conf" && rm -f "$t/status.js"
+  PATH=$t/kbin:$PATH TVLINK_CONF=$t/shift.conf TVLINK_STATUS=$t/status.js "$PWD/tvlink" kiosk >/dev/null 2>&1
+  cat "$t/status.js" 2>/dev/null
+}
+check "status.js: shift true by default" grep -q '"shift":true})$' <(shift_js '')
+check "... false with SCREEN_SHIFT=0" grep -q '"shift":false})$' <(shift_js SCREEN_SHIFT=0)
+cp "$t/conf.was" "$TVLINK_CONF"
 
 echo "== Boot files"
 printf 'console=tty1 root=PARTUUID=0 rootwait quiet\n' >"$t/cmdline.txt"
