@@ -21,7 +21,8 @@ nothing from it.
 | `sudo tvlink on`, `sudo tvlink off`, `tvlink status` | TV power by `POWER_METHOD`, and what is known of the TV: CEC's answer, the signal last sent, or `unknown` (IR) |
 | `sudo tvlink source`, `sudo tvlink input` | CEC: which device the TV shows (`pi`, `other` and its address, `none` when nothing answers: this unit, the TV's own apps, or standby), and taking the TV's input back (`INPUT_RETURN` does both by itself) |
 | `sudo tvlink override on\|off [4h\|until 07:00]`, `sudo tvlink override clear` | Force the TV on or off for a while, over the power mode; `sudo tvlink override` shows it ([overrides](configuration.md#overrides)) |
-| `sudo tvlink ir learn on\|off`, `sudo tvlink ir test on\|off` | Record a power code from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
+| `sudo tvlink ir learn on\|off\|KEY`, `sudo tvlink ir test on\|off\|KEY` | Record a power code, or a key of the remote, from the TV's remote; send one once ([IR](setup.md#ir-transmitter-and-receiver)) |
+| `sudo tvlink key KEY` | A key of the TV's remote by infrared: `volume-up`, `volume-down`, `mute`, `input`, `home`, `menu`, `up`, `down`, `left`, `right`, `ok`, `back` (the console's Remote, on Actions) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
 | `sudo tvlink doctor` | Health on one screen: page, services, clock, Pi heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install, updates and held packages, alerts |
 | `sudo tvlink alert test` | Sends a test alert to `ALERT_URL`: `Alert sent`, or `Alert failed:` and why ([alerts](#alerts)) |

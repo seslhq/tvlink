@@ -174,4 +174,5 @@ sudo tvlink ir test off; sudo tvlink ir test on      # the TV should follow each
 To learn codes instead: `sudo tvlink ir learn on`, press the remote's power on button at the receiver, then the same
 for `off`, then `sudo tvlink set IR_CODES=learned`. Learn discrete power on and power off buttons (a universal or
 hotel remote often has them); a single power toggle can't work, since the Pi can't see which way the TV went. Learned
-codes are in `/var/lib/tvlink/ir/` (root only, on the card's root partition).
+codes are in `/var/lib/tvlink/ir/` (root only, on the card's root partition). Keys of the console's Remote the brand
+has no code for are learned the same way, eg `sudo tvlink ir learn home`.

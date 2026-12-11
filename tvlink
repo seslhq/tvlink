@@ -2,7 +2,8 @@
 # tvlink: show the splash until the board answers, run it full screen, turn the TV on and off.
 # Usage: tvlink show|doctor|on|off|status|identify|screenshot|reload|reboot|update|rollback|set KEY=value...
 #        tvlink update COMMIT SHA256|main [COMMIT], tvlink updates [pause|resume], tvlink hold|unhold PACKAGE...
-#        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off, tvlink edid capture|clear
+#        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off|KEY, tvlink edid capture|clear
+#        tvlink key KEY (IR: volume-up volume-down mute input home menu up down left right ok back), tvlink input
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status, tvlink alert test
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
@@ -77,6 +78,7 @@ for k in $KEYS CEC; do printf -v "DEF_$k" %s "${!k}"; done # defaults: read_conf
 # shellcheck disable=SC2034 # read through ${!d} in keys
 DEF_POWER_METHOD=cec # as shown; read_conf starts it blank, so CEC=0 alone still means none
 IR_BRANDS="lg samsung sony toshiba" # built-in discrete codes: ir_table
+IR_KEYS="volume-up volume-down mute input home menu up down left right ok back" # the console's remote: tvlink key
 # Settings schema for tvlink keys (the console's forms): KEY|type|label|hint. A type with spaces is a list of
 # choices, - for blank; a key without a line here shows as text.
 SPEC='
@@ -583,24 +585,40 @@ signal() {
   if (ask "display $1") 2>/dev/null; then echo "HDMI signal $1"; else echo "HDMI signal $1 once the kiosk runs"; fi
 }
 
-# Discrete power on and off codes per brand, as ir-ctl -S takes them (protocol:scancode), only from a cited source.
-# samsung32 (NEC bits with a 4.5 ms header) has no kernel encoder: ir_samsung builds it. Brands without a citable
-# discrete code (eg Panasonic: Kaseikyo, no encoder; Philips, Hisense, TCL: none found) use learned codes.
-ir_table() { # brand on|off
-  local on off
+# Per brand, as ir-ctl -S takes them (protocol:scancode), only from a cited source: discrete power on and off, then
+# the remote's keys (IR_KEYS). A key a brand lacks here is learned (tvlink ir learn KEY). samsung32 (NEC bits with a
+# 4.5 ms header) has no kernel encoder: ir_samsung builds it. Brands without a citable discrete power code (eg
+# Panasonic: Kaseikyo, no encoder; Philips, Hisense, TCL: none found) use learned codes. IRDB:
+# github.com/probonopd/irdb; Tasmota: tasmota.github.io/docs/Codes-for-IR-Remotes. Two sources agree on every key
+# below but Toshiba's.
+ir_table() { # brand on|off|KEY
+  local codes c
   case $1 in
-    # IRDB codes/LG/TV/4,-1.csv: POWER ON NEC 4 196, POWER OFF NEC 4 197 (github.com/probonopd/irdb)
-    lg) on=nec:0x04c4 off=nec:0x04c5 ;;
-    # Tasmota docs, Codes for IR Remotes, Samsung AA59 TV remote: ON 0xE0E09966, OFF 0xE0E019E6 (SAMSUNG, 32 bits;
-    # tasmota.github.io/docs/Codes-for-IR-Remotes). The kernel decodes them as necx 0x070799 and 0x070798.
-    samsung) on=samsung32:0xE0E09966 off=samsung32:0xE0E019E6 ;;
-    # IRDB codes/Sony/TV/1,-1.csv: POWER ON Sony12 1 46, POWER OFF Sony12 1 47
-    sony) on=sony12:0x1002e off=sony12:0x1002f ;;
-    # IRDB codes/Toshiba/TV/64,-1.csv: POWER ON NEC 64 126, POWER OFF NEC 64 127
-    toshiba) on=nec:0x407e off=nec:0x407f ;;
+    # IRDB codes/LG/TV/4,-1.csv, NEC 4: POWER ON 196, OFF 197, VOLUME + 2, - 3, MUTE 9, INPUT SOURCE 11, MENU 67,
+    # UP 64, DOWN 65, LEFT 7, RIGHT 6, OK 68, RETURN 40; Tasmota, LG 55UH8509 TV: the same (Settings, Back). No Home.
+    lg) codes="on=nec:0x04c4 off=nec:0x04c5 volume-up=nec:0x0402 volume-down=nec:0x0403 mute=nec:0x0409
+      input=nec:0x040b menu=nec:0x0443 up=nec:0x0440 down=nec:0x0441 left=nec:0x0407 right=nec:0x0406 ok=nec:0x0444
+      back=nec:0x0428" ;;
+    # Tasmota, Samsung AA59 TV remote (SAMSUNG, 32 bits): ON, OFF, VOL+, VOL-, MUTE, SOURCE, SMARTHUB, MENU, UP, DOWN,
+    # LEFT, RIGHT, MIDDLE, RETURN; IRDB codes/Samsung/TV/7,7.csv: the same functions (necx 0x0707 and the byte
+    # reversed, eg ON 0xE0E09966 is necx 0x070799).
+    samsung) codes="on=samsung32:0xE0E09966 off=samsung32:0xE0E019E6 volume-up=samsung32:0xE0E0E01F
+      volume-down=samsung32:0xE0E0D02F mute=samsung32:0xE0E0F00F input=samsung32:0xE0E0807F home=samsung32:0xE0E09E61
+      menu=samsung32:0xE0E058A7 up=samsung32:0xE0E006F9 down=samsung32:0xE0E08679 left=samsung32:0xE0E0A659
+      right=samsung32:0xE0E046B9 ok=samsung32:0xE0E016E9 back=samsung32:0xE0E01AE5" ;;
+    # IRDB codes/Sony/TV/1,-1.csv, Sony12 1: POWER ON 46, OFF 47, VOLUME UP 18, DOWN 19, MUTE 20, INPUT SCROLL 37,
+    # MENU 96 (Home), CURSOR UP 116, DOWN 117, LEFT 52, RIGHT 51, ENTER 101; codes/Sony/TV/151,-1.csv lacks Return:
+    # Tasmota, Sony KDL-EX540 TV: Return SONY 15 bits 0x62E9 (Sony15 151 35), and the rest the same. No Menu.
+    sony) codes="on=sony12:0x1002e off=sony12:0x1002f volume-up=sony12:0x10012 volume-down=sony12:0x10013
+      mute=sony12:0x10014 input=sony12:0x10025 home=sony12:0x10060 up=sony12:0x10074 down=sony12:0x10075
+      left=sony12:0x10034 right=sony12:0x10033 ok=sony12:0x10065 back=sony15:0x970023" ;;
+    # IRDB codes/Toshiba/TV/64,-1.csv, NEC 64: POWER ON 126, OFF 127, VOLUME + 26, - 30, MUTE 16, INPUT SOURCE 15
+    toshiba) codes="on=nec:0x407e off=nec:0x407f volume-up=nec:0x401a volume-down=nec:0x401e mute=nec:0x4010
+      input=nec:0x400f" ;;
     *) return 1 ;;
   esac
-  if [ "$2" = on ]; then echo "$on"; else echo "$off"; fi
+  for c in $codes; do [ "${c%%=*}" != "$2" ] || { echo "${c#*=}"; return; }; done
+  return 1
 }
 
 # Samsung32 pulses and spaces in microseconds, bits MSB first as the code is written, timings of IRremoteESP8266's
@@ -621,48 +639,66 @@ ir_dev() {
   return 1
 }
 
-# Send the power on or off code three times, 40 ms apart, as a remote held for a moment does. Discrete codes: a TV
-# already in that state ignores it, so sending again is safe.
+# Send power on or off, or a key of IR_KEYS: the brand's code, else a learned one. Discrete power codes three times,
+# 40 ms apart, as a remote held a moment does (a TV already in that state ignores them, so again is safe); a key once,
+# so volume goes one step, but Sony's three times: a Sony TV acts on a SIRC code only once it has it three times. A
+# learned key once: it holds the remote's own repeats (one press, up to the receiver's 125 ms of quiet).
 ir_send() {
-  local dev code tmp='' args=() rc
+  local dev code tmp='' f n=1 args=() rc
   dev=$(ir_dev send) || { echo "No IR transmitter: wire one, set IR_TX_PIN and reboot" >&2; return 1; }
-  if [ "$IR_CODES" = learned ]; then
-    [ -s "$IR/$1" ] || { echo "No learned $1 code: sudo tvlink ir learn $1" >&2; return 1; }
-    args=(-s "$IR/$1" -s "$IR/$1" -s "$IR/$1")
-  else
-    code=$(ir_table "$IR_CODES" "$1") || { echo "No IR codes for $IR_CODES" >&2; return 1; }
+  [[ ! $1 =~ ^(on|off)$ ]] || n=3
+  if [ "$IR_CODES" != learned ] && code=$(ir_table "$IR_CODES" "$1"); then
+    [[ $code != sony* ]] || n=3
     if [[ $code == samsung32:* ]]; then
-      tmp=$(mktemp) && ir_samsung "${code#*:}" >"$tmp" && args=(-s "$tmp" -s "$tmp" -s "$tmp")
-    else
-      args=(-S "$code" -S "$code" -S "$code")
+      tmp=$(mktemp) && ir_samsung "${code#*:}" >"$tmp" && f=$tmp
     fi
+  elif [ -s "$IR/$1" ]; then
+    f=$IR/$1
+  elif [ "$IR_CODES" = learned ]; then
+    echo "No learned $1 code: sudo tvlink ir learn $1" >&2; return 1
+  else
+    echo "No built-in $1 code for $IR_CODES: learn it (sudo tvlink ir learn $1)" >&2; return 1
   fi
+  for ((; n > 0; n--)); do if [ -n "$f" ]; then args+=(-s "$f"); else args+=(-S "$code"); fi; done
   ir-ctl -d "$dev" -g 40000 "${args[@]}"
   rc=$?
   [ -z "$tmp" ] || rm -f "$tmp"
   [ "$rc" = 0 ] || { echo "IR: can't send on $dev" >&2; return 1; }
-  echo "IR: power $1 sent ($IR_CODES)"
+  if [[ $1 =~ ^(on|off)$ ]]; then echo "IR: power $1 sent ($IR_CODES)"; else echo "IR: $1 sent ($IR_CODES)"; fi
 }
 
-# Record the TV remote's power on or off button from the IR receiver (raw pulses, any protocol); send one code once.
+# tvlink key: one key of the TV's remote by infrared, whatever POWER_METHOD (an IR transmitter is enough)
+key() {
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink key KEY"
+  [[ " $IR_KEYS " == *" ${1:-none} "* ]] || die "Usage: sudo tvlink key KEY, one of: $IR_KEYS"
+  ir_send "$1" || exit 1
+}
+
+# Record a button of the TV remote from the IR receiver (raw pulses, any protocol): power on or off, or a key of IR_KEYS
+# (with a brand's codes, used where the brand has none); test: send it once, as the TV gets it.
 ir() {
-  local dev f=$IR/${2:-}
-  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink ir ${1:-learn} on|off"
-  [[ ${2:-} =~ ^(on|off)$ ]] || die "Usage: sudo tvlink ir learn|test on|off"
+  local dev f=$IR/${2:-} what=${2:-}
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink ir ${1:-learn} on|off|KEY"
+  [[ " on off $IR_KEYS " == *" ${2:-none} "* ]] || die "Usage: sudo tvlink ir learn|test on|off|KEY ($IR_KEYS)"
+  [[ ! $what =~ ^(on|off)$ ]] || what="power $what"
   case ${1:-} in
     learn)
       dev=$(ir_dev receive) || die "No IR receiver: wire one, set IR_RX_PIN and reboot"
       install -d -m 700 "$IR" || die "Can't make $IR"
-      echo "Point the TV remote at the receiver and press its power $2 button (30 s)"
+      echo "Point the TV remote at the receiver and press its $what button (30 s)"
       # One press, the first message only; pulses and spaces, ending on a pulse, as ir-ctl --send takes them.
       timeout 30 ir-ctl -d "$dev" -r -1 --mode2 | awk '/^(pulse|space) [0-9]+$/' | sed '${/^space/d}' >"$f.tmp"
       [[ $(grep -c . "$f.tmp") -ge 16 && $(head -c 5 "$f.tmp") = pulse ]] ||
         { rm -f "$f.tmp"; die "Nothing usable received: try again, closer to the receiver"; }
       settle "$f" || die "Can't write $f"
-      echo "Learned power $2: $(grep -c . "$f") pulses and spaces in $f. Use them: sudo tvlink set IR_CODES=learned"
+      if [[ $what == power* ]]; then
+        echo "Learned $what: $(grep -c . "$f") pulses and spaces in $f. Use them: sudo tvlink set IR_CODES=learned"
+      else
+        echo "Learned $what: $(grep -c . "$f") pulses and spaces in $f, sent where IR Codes has no $what of its own"
+      fi
       ! overlay_on || echo "The read-only root is on: learned codes are gone at the next reboot" ;;
     test) ir_send "$2" ;;
-    *) die "Usage: sudo tvlink ir learn|test on|off" ;;
+    *) die "Usage: sudo tvlink ir learn|test on|off|KEY ($IR_KEYS)" ;;
   esac
 }
 
@@ -1780,6 +1816,7 @@ case $1 in
   status) status ;;
   source) cec_source ;;
   input) cec_input ;;
+  key) key "${2:-}" ;;
   show) show ;;
   net) net ;;
   doctor) doctor ;;

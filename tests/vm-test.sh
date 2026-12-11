@@ -326,9 +326,19 @@ for b in "samsung 0x70799 0x70798" "lg 0x4c4 0x4c5" "sony 0x1002e 0x1002f" "tosh
   check "IR $brand: on" test "$(heard tvlink on)" = "$on"
   check "IR $brand: off" test "$(heard tvlink off)" = "$off"
 done
+rm -rf /var/lib/tvlink/ir # learned codes from an earlier run
+# The remote's keys, as the TV decodes them: Samsung's necx 0x0707 and the IRDB function, Sony's Back 15 bits
+for b in "samsung volume-up 0x70707" "samsung ok 0x70768" "samsung home 0x70779" "lg back 0x428" "lg ok 0x444" \
+  "sony volume-down 0x10013" "sony back 0x970023" "toshiba mute 0x4010"; do
+  read -r brand key code <<<"$b"
+  tvlink set IR_CODES="$brand" >/dev/null
+  sleep 2 # the set restarts tvlink-power, which may send power on: not heard as the key
+  check "IR $brand: key $key" test "$(heard tvlink key "$key")" = "$code"
+done
+out=$(tvlink key up 2>&1); check "IR toshiba: a key it has no code for, learn it" says 'No built-in up code for toshiba'
+out=$(tvlink key sideways 2>&1); check "tvlink key: only the remote's keys" says '^Usage: sudo tvlink key KEY'
 out=$(tvlink set IR_CODES=panasonic 2>&1); check "IR: a brand without built-in codes refused" says 'IR_CODES is'
-rm -rf /var/lib/tvlink/ir
-learn() { # on|off scancode: learn from a stand-in remote sending the scancode
+learn() { # on|off|KEY scancode: learn from a stand-in remote sending the scancode
   tvlink ir learn "$1" >/run/ir-learn 2>&1 &
   sleep 1.5
   ir-ctl -d /dev/lirc0 -S "nec:$2"
@@ -337,6 +347,8 @@ learn() { # on|off scancode: learn from a stand-in remote sending the scancode
 learn on 0x1234; check "IR learn on" grep -q '^Learned power on' /run/ir-learn
 learn off 0x1235; check "IR learn off" grep -q '^Learned power off' /run/ir-learn
 check "... kept root only" test "$(stat -c '%U %a' /var/lib/tvlink/ir)" = "root 700"
+learn up 0x1236; check "IR learn a key" grep -q '^Learned up: .*sent where IR Codes has no up of its own' /run/ir-learn
+check "... sent where the brand has no code (toshiba: no Up)" test "$(heard tvlink key up)" = 0x1236
 tvlink set IR_CODES=learned >/dev/null
 check "IR learned: on" test "$(heard tvlink ir test on)" = 0x1234
 check "IR learned: off" test "$(heard tvlink ir test off)" = 0x1235
