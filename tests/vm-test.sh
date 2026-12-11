@@ -917,8 +917,7 @@ a=$d/src/archive
 command rm -rf "$a" && mkdir -p "$a/stage" "$a/bare/tvlink-bare"
 tar -C "$PWD/.." -cf - --exclude=.git --exclude=__pycache__ "${PWD##*/}" | tar -C "$a/stage" -xf -
 tar -C "$a/stage" -czf "$a/main.tar.gz" --transform "s,^${PWD##*/},tvlink-main," "${PWD##*/}"
-sed -i 's/^VERSION=\(.*\)/VERSION=\1-get/' "$a/stage/${PWD##*/}/tvlink"
-# With the pax comment GitHub's archives carry, so the installed version gets the commit stamped on
+# With the pax comment GitHub's archives carry, so the installed version is the commit
 python3 -I -c 'import sys, tarfile; t = tarfile.open(sys.argv[1], "w:gz", format=tarfile.PAX_FORMAT,
   pax_headers={"comment": "abc1234" + "0" * 33}); t.add(sys.argv[2], "tvlink-abc1234"); t.close()' \
   "$a/abc1234.tar.gz" "$a/stage/${PWD##*/}"
@@ -945,17 +944,17 @@ out=$(other_os --force 0000000); check "... --force goes on" says 'Download fail
 out=$(get 0000000); check "a missing commit: download failed" says 'Download failed'
 check "... nothing left behind" no leftover
 out=$(get bare); check "an archive without install.sh refused" says 'No install.sh in the archive'
-out=$(get abc1234); check "a commit installs" says "^Installed tvlink $version-get+abc1234"
-check "... that commit's tvlink, stamped" grep -qx "VERSION=$version-get+abc1234" <(tvlink show)
+out=$(get abc1234); check "a commit installs" says "^Installed tvlink abc1234"
+check "... that commit's tvlink, stamped" grep -qx "VERSION=abc1234" <(tvlink show)
 check "... its temp folder gone" no leftover
 out=$(get); check "rerun with main: an update, not a first install" says "^Installed tvlink ${version}[.]$"
 check "... main's tvlink" grep -qx "VERSION=$version" <(tvlink show)
-check "... the commit's kept for a rollback" test "$(tvlink rollback show)" = "$version-get+abc1234"
-check "... in tvlink doctor" grep -qx "Rollback to: $version-get+abc1234" <(tvlink doctor)
+check "... the commit's kept for a rollback" test "$(tvlink rollback show)" = "abc1234"
+check "... in tvlink doctor" grep -qx "Rollback to: abc1234" <(tvlink doctor)
 done_update() { [ "$(systemctl is-active tvlink-update)" != active ]; }
-out=$(tvlink rollback); check "rollback: starts" says "Putting back tvlink $version-get+abc1234"
+out=$(tvlink rollback); check "rollback: starts" says "Putting back tvlink abc1234"
 check "... done" within 180 done_update
-check "... the commit's tvlink back, stamped" grep -qx "VERSION=$version-get+abc1234" <(tvlink show)
+check "... the commit's tvlink back, stamped" grep -qx "VERSION=abc1234" <(tvlink show)
 check "... and it went well" grep -q 'installed' <(head -1 /var/lib/tvlink/last-install)
 check "... main's kept now" test "$(tvlink rollback show)" = "$version"
 out=$(tvlink rollback); check "... again: main back" within 180 done_update

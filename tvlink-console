@@ -683,7 +683,7 @@ def update(url, sha256):
 
 def check_main():
     """main on GitHub against the installed commit: {main, date, subject, installed, current}, or {error}."""
-    installed = (schema().get("version") or "").partition("+")[2]
+    installed = schema().get("version") or ""  # the commit, or dev from a copied folder
     req = urllib.request.Request(MAIN_API, headers={"Accept": "application/vnd.github+json", "User-Agent": UA})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -1611,7 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
                 ("Pi Heat", heat_html(s.get("heat"))),
                 ("Name", e(s["name"])), ("IP", e(s["ip"] or "None")),
-                ("Version", e(s["version"] or "")), ("Uptime", duration(s["uptime"]))]
+                ("Commit", e(s["version"] or "")), ("Uptime", duration(s["uptime"]))]
         body = (f'<div class="grid"><figure>{shot}<figcaption><span>{taken}</span>'
                 f'<form method="post" action="{self.base}/actions">{csrf_input(self.sess)}<input type="hidden" '
                 f'name="back" value="{self.base}/"><button class="quiet" name="action" value="screenshot">'
@@ -1886,7 +1886,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = [("TV", e(str(last.get("tv", "")).capitalize() or "Unknown")),
                     ("Pi Heat", heat_html(last.get("heat"))),
                     ("Last Seen", ago(seen["time"]) if seen else "Not since the fleet started"),
-                    ("Version", e(str(last.get("version") or "Unknown")))]
+                    ("Commit", e(str(last.get("version") or "Unknown")))]
             cards.append(f'<a class="card{" stale" if s is None else ""}" href="/u/{e(name)}/">{shot}'
                          f'<strong>{e(name)}</strong>'
                          f'<span class="pill {level}">{e(label)}</span>'
@@ -2730,7 +2730,7 @@ def test_fleet():
                 return self.answer(200, b"\xff\xd8JPEG", "image/jpeg")
             if kind == "evil":  # a unit that sends any JSON type anywhere
                 return self.answer(200, evil.get(path.split("?")[0], evil["api/status"]))
-            self.answer(200, {"name": kind, "state": "ready", "tv": "on", "version": "0.1.0", "screenshot": 1700000000,
+            self.answer(200, {"name": kind, "state": "ready", "tv": "on", "version": "66cd5b5", "screenshot": 1700000000,
                               "health": []})
 
         def do_POST(self):
@@ -2748,7 +2748,7 @@ def test_fleet():
     fast = Remote("fast", at("fast", access_id="id.access", access_secret="sec"))
     s = fast.status()
     h = seen[-1][1]
-    assert s["tv"] == "on" and s["health"] == [] and SEEN["fast"]["status"]["version"] == "0.1.0"
+    assert s["tv"] == "on" and s["health"] == [] and SEEN["fast"]["status"]["version"] == "66cd5b5"
     assert h["Authorization"] == "Bearer tvl_t" and h["CF-Access-Client-Id"] == "id.access"
     assert h["CF-Access-Client-Secret"] == "sec" and "Cookie" not in h
     Remote("plain", at("plain")).status()

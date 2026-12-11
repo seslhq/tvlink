@@ -677,8 +677,8 @@ check "... up for 15 min: back to normal" says 'back to normal: the tunnel is co
 TVLINK_TUNNEL=$t/al/token watch && TVLINK_TUNNEL=$t/al/token watch
 check "... cloudflared not running (auto-restart, failed): sent" says 'tunnel has not connected'
 for i in 1 2 3; do TVLINK_TUNNEL=$t/none watch; done; check "... token gone: back to normal" says 'the tunnel is off'
-echo '2026-01-02 02:30 failed, put back 0.1.0' >"$TVLINK_LAST_INSTALL" && watch
-check "update: a failed install sent" says '^Alert sent: install at 2026-01-02 02:30 failed, put back 0.1.0$'
+echo '2026-01-02 02:30 failed, put back 66cd5b5' >"$TVLINK_LAST_INSTALL" && watch
+check "update: a failed install sent" says '^Alert sent: install at 2026-01-02 02:30 failed, put back 66cd5b5$'
 watch; check "... once" no says Alert
 echo '2026-01-03 02:30 failed before changing tvlink' >"$TVLINK_LAST_INSTALL" && watch
 check "... another failure: sent" says '^Alert sent: install at 2026-01-03'

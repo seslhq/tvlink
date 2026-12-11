@@ -10,7 +10,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 cpwillis (https://github.com/seslhq/tvlink)
 # No set -e or pipefail: the kiosk loop and status writer outlive a failed command; each call checks its own result.
-VERSION=0.1.0
+# The commit, eg 66cd5b5, stamped by install.sh; dev from a copied folder. Read as a bare line: no comment on it.
+VERSION=dev
 UA="tvlink/$VERSION (+https://github.com/seslhq/tvlink)" # every request tvlink makes (but the browser's)
 CONF=${TVLINK_CONF:-/boot/firmware/tvlink.conf}
 CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the CLI test widens it)
