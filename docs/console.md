@@ -3,7 +3,8 @@
 Every unit hosts its own console: web pages and a JSON API on port 80, for the unit's status, settings, actions,
 logs, Wi-Fi, updates and API tokens. It works from a phone on the same network as the unit, or from anywhere through a
 tunnel in front of it ([Cloudflare](cloudflare.md)). No other server is needed; a [fleet console](fleet.md) can show
-many units in one place.
+many units in one place, added with each unit's console password: it makes its own API token on the unit
+([New Unit](fleet.md#claim-it-and-add-units)).
 
 ![The Status page: a screenshot of the TV, the screen state, TV power and health](images/console-status.png)
 

@@ -667,6 +667,19 @@ check "fleet: an http unit only when Plain HTTP is ticked" test "$(fweb -d "csrf
 check "fleet: adds the unit" test "$(fweb -d "csrf=$f" -d name=vm-unit -d url=http://127.0.0.1 -d "token=$token" \
   -d plain=on /units/new)" = 303
 check "... stored for the fleet user only" test "$(stat -c %a /var/lib/private/tvlink-fleet/units.json)" = 600
+fname="fleet $(hostname | tr -c 'A-Za-z0-9._\n-' -)" && fname=${fname:0:40} # the token the fleet makes
+web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null # left by an earlier run
+check "fleet: a wrong console password is refused" test "$(fweb -d "csrf=$f" -d name=vm-unit2 \
+  -d url=http://127.0.0.1 -d password=wrong-password -d plain=on /units/new)" = 400
+check "... and adds nothing" no grep -q vm-unit2 /var/lib/private/tvlink-fleet/units.json
+check "fleet: adds the unit with its console password" test "$(fweb -d "csrf=$f" -d name=vm-unit2 \
+  -d url=http://127.0.0.1 -d password=vm-test-password -d plain=on /units/new)" = 303
+check "... the unit's Status page through it" test "$(fweb /u/vm-unit2/)" = 200
+web /api/tokens >/dev/null
+check "... with the token it made on the unit" grep -qF "\"name\": \"$fname\"" "$c/body"
+check "... but not the password" no grep -q vm-test-password /var/lib/private/tvlink-fleet/units.json
+fweb -d "csrf=$f" -d remove=vm-unit2 /units >/dev/null
+web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null
 fweb -d "csrf=$f" -d name=vm-down -d url=http://192.0.2.1 -d "token=tvl_$(printf %032d 0)" -d plain=on \
   /units/new >/dev/null
 start=$(date +%s)

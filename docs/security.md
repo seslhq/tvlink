@@ -17,7 +17,7 @@ unless you show a cheap way to close it. The reasons behind each choice are in [
 | Claim code | `/run/tvlink-console/claim` and `status.js` (0640, kiosk's group); on the TV | Anyone who sees the TV, for an hour after the console starts |
 | Setup hotspot password | `/run/tvlink-hotspot/state` (root's, 0640, kiosk's group); on the TV | Anyone who sees the TV while it is up |
 | The screen and the TV's power | Chromium as `kiosk`; CEC, IR, the HDMI signal | Whoever controls the page, the console or root |
-| Fleet server | `units.json` in `/var/lib/tvlink-fleet`: every unit's API token, the Access service token | The fleet's own user |
+| Fleet server | `units.json` in `/var/lib/tvlink-fleet`: every unit's API token (made on the unit with its console password, which is used once and never kept), the Access service token | The fleet's own user |
 
 ## Trust boundaries
 
@@ -67,7 +67,8 @@ when `USB_CONTENT=1`. A keyboard reaches only the kiosk, boxed in by cage and th
 Cloudflare's apt repo with its key pinned to a fingerprint, pinned to that one package. Left: an `http://` page link
 can be changed or read on the way (`tvlink set` and `tvlink doctor` warn); so can an `http://` alert URL and what it
 posts (use https); the console is plain HTTP on the LAN;
-a fleet reaching an `http://` unit sends its token in clear (only with Plain HTTP ticked).
+a fleet reaching an `http://` unit sends its token in clear, and its console password once when added (only with
+Plain HTTP ticked).
 
 **A compromised fleet server.** Holds unscoped, non-expiring API tokens that can call `/api/update`: root on every
 unit it manages. The fleet side is hardened (no redirects followed, every answer typed and escaped, loopback only,

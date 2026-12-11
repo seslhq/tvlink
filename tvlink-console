@@ -41,7 +41,7 @@ import urllib.error
 import urllib.request
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 CLI = "/usr/local/bin/tvlink"
 CHANGELOG = "/usr/share/tvlink/CHANGELOG.md"  # install.sh's copy; from a checkout, the one beside this program
@@ -799,7 +799,8 @@ POOL = concurrent.futures.ThreadPoolExecutor(16)
 
 
 def unit_from_form(form):
-    """A unit to store from the Units form, checked: name, url, token, access_id, access_secret. Raises ValueError."""
+    """A unit to store from the Units form, checked: name, url, token, access_id, access_secret. Raises ValueError.
+    The token may be blank when the form gives the console password instead, which is not part of the unit."""
     u = {k: (form.get(k) or "").strip() for k in ("name", "url", "token", "access_id", "access_secret")}
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", u["name"]):
         raise ValueError("Name is 1 to 40 letters, digits, dots, dashes or underscores, eg tv-lobby-01")
@@ -812,10 +813,12 @@ def unit_from_form(form):
             or not re.fullmatch(r"[A-Za-z0-9.:\[\]/_-]+", u["url"]):
         raise ValueError("URL is the unit's address, eg https://tv-lobby-01.example.com")
     if url.scheme == "http" and not form.get("plain"):
-        raise ValueError("An http:// URL sends the unit's API token unencrypted: tick Plain HTTP to use it anyway, "
-                         "on a trusted network only")
+        raise ValueError("An http:// URL sends the console password or API token unencrypted: tick Plain HTTP to use "
+                         "it anyway, on a trusted network only")
     u["url"] = u["url"].rstrip("/")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", u["token"]):
+    if bool(form.get("password")) == bool(u["token"]):
+        raise ValueError("Give the unit's console password, or an API token made on it")
+    if u["token"] and not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", u["token"]):
         raise ValueError("API token is the one made on the unit's API Tokens page, eg tvl_...")
     if bool(u["access_id"]) != bool(u["access_secret"]):
         raise ValueError("A Cloudflare Access service token needs both its client ID and its secret")
@@ -878,11 +881,15 @@ class Remote:
     def __init__(self, name, unit):
         self.name, self.u = name, unit
 
+    def headers(self):
+        """The User-Agent, and the Cloudflare Access service token if the unit has one."""
+        return {"User-Agent": UA, **({"CF-Access-Client-Id": self.u["access_id"],
+                                     "CF-Access-Client-Secret": self.u["access_secret"]}
+                                    if self.u.get("access_id") else {})}
+
     def call(self, method, path, body=None, timeout=15):
         """(HTTP code, body bytes, content type). Raises UnitError when there is no usable answer."""
-        headers = {"Authorization": f"Bearer {self.u['token']}", "User-Agent": UA}
-        if self.u.get("access_id"):  # Cloudflare Access service token
-            headers |= {"CF-Access-Client-Id": self.u["access_id"], "CF-Access-Client-Secret": self.u["access_secret"]}
+        headers = {"Authorization": f"Bearer {self.u['token']}", **self.headers()}
         data = None if body is None else json.dumps(body).encode()
         if data:
             headers["Content-Type"] = "application/json"
@@ -912,12 +919,90 @@ class Remote:
         why = getattr(err, "reason", err)
         return UnitError(f"No answer from {self.name}: {getattr(why, 'strerror', None) or why}")
 
-    def rest(self, err):
+    def rest(self, err, most=65536):
         """The body of an error answer; a unit that stops or stalls halfway through it did not answer."""
         try:
-            return err.read(65536)
+            return err.read(most)
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise self.no_answer(e) from None
+
+    def enrol(self, password):
+        """(token, warning): a new API token for this fleet, made on the unit as a browser would: log in with the
+        console password, revoke this fleet's old token of the same name, make one (the password again), log out.
+        The warning is the unit's, eg its read-only root undoes this at its next reboot. Keeps nothing."""
+        name = ("fleet " + re.sub(r"[^A-Za-z0-9._-]", "-", socket.gethostname()))[:40].strip()
+        jar = {}  # the unit's cookies, by name
+
+        def go(method, path, data=None, ctype="", csrf=""):
+            """(code, headers, body text) of one request, the session's cookies sent and kept."""
+            cookie = "; ".join(f"{k}={v}" for k, v in jar.items())
+            headers = self.headers() | {k: v for k, v in (("Cookie", cookie), ("Content-Type", ctype),
+                                                          ("X-CSRF-Token", csrf)) if v}
+            req = urllib.request.Request(self.u["url"] + path, data and data.encode(), headers, method=method)
+            try:
+                with OPENER.open(req, timeout=30) as r:
+                    code, h, body = r.status, r.headers, r.read(2**20)
+            except urllib.error.HTTPError as err:
+                code, h, body = err.code, err.headers, self.rest(err, 2**20)
+            except (OSError, http.client.HTTPException, ValueError) as err:
+                raise self.no_answer(err) from None
+            for c in h.get_all("Set-Cookie") or []:
+                k, _, v = c.split(";")[0].partition("=")
+                jar[k.strip()] = v.strip()
+            if "cloudflareaccess.com" in h.get("Location", ""):
+                raise UnitError(f"{self.name} sent us to a login page: check its Cloudflare Access service token")
+            if code == 421:  # the unit's Host check, as in call
+                raise UnitError(f"{self.name} does not answer to the name in its URL: use its tunnel, its IP or "
+                                "NAME.local, or add the name to TVLINK_CONSOLE_HOSTS on the unit (docs/console.md)")
+            return code, h, body.decode(errors="replace")
+
+        def error(code, body):
+            """The unit's own error from a JSON answer, else what code says."""
+            try:
+                said = text(json.loads(body).get("error"))
+            except (ValueError, AttributeError, RecursionError):
+                said = ""
+            return UnitError(f"{self.name}: {said}" if said else f"{self.name} answered HTTP {code}, not as a tvlink "
+                             "console")
+
+        code, h, page = go("GET", "/login")
+        if code in (302, 303) and h.get("Location", "").endswith("/claim"):
+            raise UnitError(f"{self.name} is not claimed yet: claim it first, on its console")
+        # Only linear, bounded patterns on the unit's HTML: re holds the GIL, so a slow match stalls the whole fleet
+        form = '<form method="post" action="/login"' in page and re.search(r'name="csrf" value="([^"]{1,200})"', page)
+        if code != 200 or not form:
+            raise UnitError(f"{self.name} answered HTTP {code}, not as a tvlink console" +
+                            (": check its Cloudflare Access service token" if code == 403 else ""))
+        code, h, page = go("POST", "/login", urlencode({"csrf": form[1], "password": password}),
+                           "application/x-www-form-urlencoded")
+        if code != 303:
+            said = re.search(r'<div class="flash[a-z ]{0,20}"[^>]{0,40}>([^<]{1,300})</div>', page)  # escaped: no tags
+            raise UnitError(f"{self.name} refused the console password: " + html.unescape(said[1]).strip() if said else
+                            f"{self.name} answered HTTP {code}, not as a tvlink console")
+        csrf = ""  # the session's, for its API calls and the logout form
+        try:
+            code, h, body = go("GET", "/api/tokens")
+            csrf = h.get("X-CSRF-Token", "")
+            if code != 200 or not csrf:
+                raise error(code, body)
+            code, _, body = go("DELETE", "/api/tokens/" + quote(name), csrf=csrf)  # this fleet's old one, if any
+            if code not in (200, 404):
+                raise error(code, body)
+            code, _, body = go("POST", "/api/tokens", json.dumps({"name": name, "password": password}),
+                               "application/json", csrf)
+            try:
+                answer = json.loads(body)
+                token, warning = text(answer.get("token")), text(answer.get("warning"))[:300]
+            except (ValueError, AttributeError, RecursionError):
+                token = ""
+            if code != 200 or not re.fullmatch(r"tvl_[A-Za-z0-9_-]{20,200}", token):
+                raise error(code, body)
+            return token, warning
+        finally:
+            try:
+                go("POST", "/logout", urlencode({"csrf": csrf}), "application/x-www-form-urlencoded")
+            except UnitError:
+                pass  # best effort: the session ends by itself
 
     def json(self, method, path, body=None, timeout=15):
         code, text, ctype = self.call(method, path, body, timeout)
@@ -1985,26 +2070,36 @@ class Handler(BaseHTTPRequestHandler):
         flash = ""
         if method == "POST":
             try:
-                unit = unit_from_form(form)
+                unit = unit_from_form(form)  # first: a bad form never sends the password
+                if unit["name"] in self.units.load():  # nor replaces a token a unit here still uses
+                    raise ValueError(f"A unit named {unit['name']} already exists: remove it first to change it")
+                warning = ""
+                if not unit["token"]:
+                    unit["token"], warning = Remote(unit["name"], unit).enrol(form["password"])
                 self.units.add(dict(unit))
-                return self.flash_back("/units", f"Added {unit['name']}")
-            except ValueError as err:
+                said = f". The unit says: {warning}" if warning else ""
+                return self.flash_back("/units", f"Added {unit['name']}{said}", bool(warning))
+            except (ValueError, UnitError) as err:
                 flash = str(err)
         fields = [("name", "Name", "text", "tv-lobby-01", "Letters, digits, dots, dashes or underscores."),
                   ("url", "URL", "text", "https://tv-lobby-01.example.com",
                    "The unit's console: its tunnel's hostname, or http://NAME.local on the same network (tick Plain "
                    "HTTP)."),
-                  ("token", "API Token", "password", "tvl_...", "Made on the unit's API Tokens page."),
+                  ("password", "Console Password", "password", "", "The one you log in to the unit's console with. "
+                   "The fleet uses it once to make its own API token on the unit, and does not keep it."),
+                  ("token", "API Token", "password", "tvl_...", "Or a token made on the unit's API Tokens page."),
                   ("access_id", "Access Client ID", "text", "", "Optional: a Cloudflare Access service token in front "
                    "of the unit."),
                   ("access_secret", "Access Client Secret", "password", "", "Optional, with the client ID.")]
         body = (f'<form method="post" action="/units/new" class="card">{csrf_input(self.sess)}' + "".join(
             f'<div class="field"><label for="{k}">{label}</label><input type="{t}" id="{k}" name="{k}" '
-            f'placeholder="{p}" autocomplete="off"' + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") +
-            f'{" required" if k in ("name", "url", "token") else ""}><p class="hint">{hint}</p></div>'
+            f'placeholder="{p}" autocomplete="{"new-password" if t == "password" else "off"}"'  # no saved login
+            + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") +
+            f'{" required" if k in ("name", "url") else ""}><p class="hint">{hint}</p></div>'
             for k, label, t, p, hint in fields) + '<div class="field"><label class="check"><input type="checkbox" '
             f'name="plain"{" checked" if form.get("plain") else ""}> Plain HTTP</label><p class="hint">For an http:// '
-            'URL: its API token then crosses the network unencrypted, so on a trusted network only.</p></div>'
+            'URL: the console password or API token then crosses the network unencrypted, so on a trusted network '
+            'only.</p></div>'
             '<button>Add Unit</button></form>')
         self.reply(400 if flash else 200, self.page("New Unit", body, "/units", flash, bool(flash)))
 
@@ -2615,6 +2710,12 @@ def test_api():
             code, _, h = call("GET", "/settings")
             assert code == 303 and h["Location"] == "/claim"
             assert call("GET", "/api/tokens", **bearer)[0] == 200
+            unit = Remote("unit", {"url": f"http://127.0.0.1:{srv.server_port}", "token": ""})
+            try:  # a fleet adding it with a console password: there is none yet
+                unit.enrol("long enough pw")
+                raise AssertionError("enrolled unclaimed")
+            except UnitError as err:
+                assert "claim it first" in str(err), err
             # The claim: its form's CSRF token; the limit holds even for the right code; then a logged-in session
             code, page, h = call("GET", "/claim")
             anon, csrf, right = cookie(h), csrf_of(page), claim_code()
@@ -2630,6 +2731,27 @@ def test_api():
             assert code == 303 and h["Location"] == "/" and claimed()
             session = cookie(h)
             write_file(os.path.join(STATE, "password"), hash_password("long enough pw", 1000) + "\n")  # faster
+            # A fleet's token, made with the console password as a browser would: logged out after; made again, it
+            # replaces the old one of the same name
+            try:
+                unit.enrol("wrong pw")
+                raise AssertionError("enrolled with a wrong password")
+            except UnitError as err:
+                assert str(err) == "unit refused the console password: Wrong password", err
+            n = len(Api.sessions.data)
+            first, warning = unit.enrol("long enough pw")
+            fleet = Api.tokens.check(first)
+            assert first.startswith("tvl_") and fleet.startswith("fleet ") and len(Api.sessions.data) == n
+            assert warning == ""
+            overlay_on = lambda: True  # the read-only root: the unit's warning comes back with the token
+            try:
+                second, warning = unit.enrol("long enough pw")
+            finally:
+                overlay_on = lambda: False
+            assert "undone at the next reboot" in warning, warning
+            assert Api.tokens.check(second) == fleet and Api.tokens.check(first) is None
+            assert [t["name"] for t in Api.tokens.list()] == ["ci", fleet] and len(Api.sessions.data) == n
+            Api.tokens.revoke(fleet)
             code, _, h = call("GET", "/claim")
             assert code == 303 and h["Location"] == "/login"
             # A session: reads without a CSRF header; a change only with the right one
@@ -2741,6 +2863,14 @@ def test_fleet():
             raise AssertionError(bad)
         except ValueError:
             pass
+    for bad in ({"token": ""}, {"password": "pw"}):  # the console password or a token: neither, both
+        try:
+            unit_from_form({**good, **bad})
+            raise AssertionError(bad)
+        except ValueError as err:
+            assert str(err) == "Give the unit's console password, or an API token made on it", err
+    u = unit_from_form({**good, "token": "", "password": " pw "})
+    assert u["token"] == "" and "password" not in u  # made on the unit when added; the password is never stored
     plain = {**good, "url": "http://tv-lobby-01.local", "plain": "on"}  # http only when ticked
     assert unit_from_form(plain)["url"] == "http://tv-lobby-01.local"
     with tempfile.TemporaryDirectory() as tmp:
@@ -2821,12 +2951,18 @@ def test_fleet():
                 return self.answer(200, b"\xff\xd8JPEG", "image/jpeg")
             if kind == "evil":  # a unit that sends any JSON type anywhere
                 return self.answer(200, evil.get(path.split("?")[0], evil["api/status"]))
+            if kind == "hostile":  # a login form, then a refusal built to make a careless pattern crawl (do_POST)
+                return self.answer(200, b'<form method="post" action="/login"><input name="csrf" value="c">',
+                                   "text/html")
             self.answer(200, {"name": kind, "state": "ready", "tv": "on", "version": "66cd5b5",
                               "screenshot": 1700000000, "health": []})
 
         def do_POST(self):
             seen.append((self.path, self.headers))  # names: any case
-            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path.startswith("/hostile/"):
+                return self.answer(401, b'<div class="flash">' * 2**15 + b"<" * 2**19, "text/html")
+            body = json.loads(body)
             if "OVERLAY_CORNER" in body:
                 return self.answer(400, {"error": "OVERLAY_CORNER is ...", "key": "OVERLAY_CORNER"})
             if self.path.startswith("/evil/"):
@@ -2870,6 +3006,12 @@ def test_fleet():
         raise AssertionError("stall")
     except UnitError as err:
         assert "No answer from stall" in str(err), err
+    t0 = time.monotonic()  # 1 MiB of half-open flashes and tags: refused at once, not after minutes in re
+    try:
+        Remote("hostile", at("hostile")).enrol("pw")
+        raise AssertionError("hostile")
+    except UnitError as err:
+        assert "answered HTTP 401" in str(err) and time.monotonic() - t0 < 5, err
     # A unit that sends the wrong types: typed before any page sees them, so pages neither break nor carry markup
     ev = Remote("evil", at("evil"))
     s = ev.status()
