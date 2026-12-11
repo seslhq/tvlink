@@ -883,9 +883,10 @@ SEEN, SHOTS, BUSY = {}, {}, {}  # per unit: last answer {time, status}; last scr
 POOL = concurrent.futures.ThreadPoolExecutor(16)
 
 
-def unit_from_form(form):
+def unit_from_form(form, old=None):
     """A unit to store from the Units form, checked: name, url, token, access_id, access_secret. Raises ValueError.
-    The token may be blank when the form gives the console password instead, which is not part of the unit."""
+    The token may be blank when the form gives the console password instead, which is not part of the unit. old: the
+    unit as stored, for an edit: a blank token or Access secret keeps its own, unless the address moves."""
     u = {k: (form.get(k) or "").strip() for k in ("name", "url", "token", "access_id", "access_secret")}
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,39}", u["name"]):
         raise ValueError("Name is 1 to 40 letters, digits, dots, dashes or underscores, eg tv-lobby-01")
@@ -901,6 +902,10 @@ def unit_from_form(form):
         raise ValueError("An http:// URL sends the console password or API token unencrypted: tick Plain HTTP to use "
                          "it anyway, on a trusted network only")
     u["url"] = u["url"].rstrip("/")
+    if old and not form.get("password") and not u["token"] and urlsplit(old["url"])[:2] == url[:2]:
+        u["token"] = old["token"]  # a token works for its own unit only: a new scheme, host or port needs a new one
+    if old and u["access_id"] and not u["access_secret"] and u["access_id"] == old.get("access_id"):
+        u["access_secret"] = old.get("access_secret", "")
     if bool(form.get("password")) == bool(u["token"]):
         raise ValueError("Give the unit's console password, or an API token made on it")
     if u["token"] and not re.fullmatch(r"[A-Za-z0-9_-]{20,200}", u["token"]):
@@ -920,9 +925,32 @@ class Units(Store):
         with self.lock:
             units = self.load()
             if unit["name"] in units:
-                raise ValueError(f"A unit named {unit['name']} already exists: remove it first to change it")
+                raise ValueError(f"A unit named {unit['name']} already exists: Edit it instead")
             units[unit.pop("name")] = unit
             write_file(self.path, json.dumps(units, indent=1))
+
+    def put(self, unit):
+        """An edit: the unit replaced, if it is still here (a Remove may have come meanwhile)."""
+        with self.lock:
+            units = self.load()
+            if unit["name"] not in units:
+                raise ValueError(f"No unit named {unit['name']}: it was removed meanwhile")
+            if units[unit["name"]]["url"] != unit["url"]:
+                SHOTS.pop(unit["name"], None)  # another address's screenshot
+            units[unit.pop("name")] = unit
+            write_file(self.path, json.dumps(units, indent=1))
+
+    def rotate(self, access_id, secret):
+        """A new Access client secret for every unit with that client ID (Cloudflare's Rotate keeps the ID): how
+        many."""
+        with self.lock:
+            units = self.load()
+            found = [u for u in units.values() if access_id and u.get("access_id") == access_id]
+            for u in found:
+                u["access_secret"] = secret
+            if found:
+                write_file(self.path, json.dumps(units, indent=1))
+        return len(found)
 
     def remove(self, name):
         with self.lock:
@@ -994,8 +1022,8 @@ class Remote:
             raise UnitError(f"{self.name} does not answer to the name in its URL: use its tunnel, its IP or "
                             "NAME.local, or add the name to TVLINK_CONSOLE_HOSTS on the unit (docs/console.md)")
         if code == 401 and ctype == "application/json":
-            raise UnitError(f"{self.name} refused its API token: remove it on Units and add it again, with its "
-                                "console password or a new API token")
+            raise UnitError(f"{self.name} refused its API token: Edit it on Units, with its console password or a "
+                            "new API token")
         if ctype != "application/json":
             raise UnitError(f"{self.name} answered HTTP {code}, not as a tvlink console" +
                             (": check its Cloudflare Access service token" if code == 403 else ""))
@@ -2074,7 +2102,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/actions": self.actions_page, "/logs": self.logs_page, "/update": self.update_page,
                 "/screenshot.jpg": self.screenshot}
         if FLEET:  # its own pages, and every unit's pages under /u/NAME, through the unit's API
-            handler = {"/": self.fleet_page, "/units": self.units_page, "/units/new": self.unit_new_page}.get(path)
+            handler = {"/": self.fleet_page, "/units": self.units_page, "/units/new": self.unit_new_page,
+                       "/units/edit": self.unit_new_page}.get(path)
             m = re.fullmatch(r"/u/([^/]+)(/.*)?", path)
             if m and m[1] in (units := self.units.load()):
                 if not m[2]:
@@ -2494,8 +2523,9 @@ class Handler(BaseHTTPRequestHandler):
         rows = "".join(
             f'<tr><td>{e(t["name"])}</td><td>{e(token_use(t["name"]))}</td><td>{e(t["created"])}</td><td>'
             + self.confirm("Revoke", f"Revoke {e(t['name'])}? Whatever uses it can no longer reach the unit"
-                           + (": that fleet then needs the unit added again." if token_use(t["name"]) != "Made here"
-                              else "; a fleet given it then needs the unit added again."), "/tokens", "revoke",
+                           + (": that fleet then needs the console password again (Edit, on its Units page)."
+                              if token_use(t["name"]) != "Made here"
+                              else "; a fleet given it then needs the console password again."), "/tokens", "revoke",
                            t["name"], cls="quiet") + '</td></tr>'
             for t in self.tokens.list()) or '<tr><td colspan="4">None</td></tr>'
         body = ('<p>A fleet console makes its own when the unit is added there with the console password; make one '
@@ -2572,6 +2602,13 @@ class Handler(BaseHTTPRequestHandler):
                                   f'<div class="units">{"".join(cards)}</div>', "/", refresh=60 * wall))
 
     def units_page(self, method, form):
+        if method == "POST" and "rotate" in form:
+            secret = form.get("access_secret", "").strip()
+            if not re.fullmatch(r"[\x21-\x7e]{1,200}", secret):
+                return self.flash_back("/units", "The new Access client secret is printable, with no spaces", True)
+            n = self.units.rotate(form.get("access_id", "").strip(), secret)
+            return self.flash_back("/units", f"New Access client secret for {n} unit{'' if n == 1 else 's'}" if n
+                                   else "No unit has that Access client ID", not n)
         if method == "POST":
             name = form.get("remove", "")
             ok = self.units.remove(name)
@@ -2581,44 +2618,67 @@ class Handler(BaseHTTPRequestHandler):
             f'<tr><td><a href="/u/{e(n)}/">{e(n)}</a></td><td>{e(u["url"])}</td>'
             f'<td>{"Yes" if u.get("access_id") else "No"}</td>'
             f'<td>{ago(seen["time"]) if (seen := SEEN.get(n)) else "Not since the fleet started"}</td><td>'
+            f'<a class="button quiet" href="/units/edit?name={quote(n)}">Edit</a> '
             + self.confirm("Remove", f"Remove {e(n)} from the fleet? The unit itself is not changed.", "/units",
                            "remove", n, cls="quiet") + '</td></tr>'
             for n, u in sorted(self.units.load().items())) or '<tr><td colspan="5">None Yet</td></tr>'
         body = (f'<p>The units this fleet console reaches, each through its own console\'s API.</p>'
                 f'<p><a class="button" href="/units/new">New Unit</a></p><section><table><thead><tr><th>Name</th>'
                 f'<th>URL</th><th>Access</th><th>Last Seen</th><th></th></tr></thead><tbody>{rows}</tbody></table>'
-                '</section>')
+                '</section><details class="more"><summary>New Access client secret</summary>'
+                '<p class="hint">After Rotate on a Cloudflare Access service token: its new secret, for every unit '
+                'with that client ID at once.</p>'
+                f'<form method="post" action="/units">{csrf_input(self.sess)}<input type="hidden" name="rotate" '
+                'value="1"><div class="field"><label for="access_id">Access Client ID</label><input id="access_id" '
+                'name="access_id" autocomplete="off" required></div><div class="field"><label for="access_secret">'
+                'New Client Secret</label><input type="password" id="access_secret" name="access_secret" '
+                'autocomplete="new-password" required></div><button>Set for Its Units</button></form></details>')
         self.reply(200, self.page("Units", body, "/units", flash, bad))
 
     def unit_new_page(self, method, form):
-        flash = ""
+        """New Unit; or at /units/edit?name=NAME, Edit Unit: blank secrets keep the stored ones."""
+        flash, edit = "", urlsplit(self.path).path == "/units/edit"
+        name = form.get("name") if method == "POST" else parse_qs(urlsplit(self.path).query).get("name", [""])[0]
+        old = self.units.load().get(name) if edit else None
+        if edit and not old:
+            return self.flash_back("/units", f"No unit named {name}", True)
+        if edit and method == "GET":  # the stored unit, its secrets not shown
+            form = {"name": name, "url": old["url"], "access_id": old.get("access_id", ""),
+                    "plain": old["url"].startswith("http:")}
         if method == "POST":
             try:
-                unit = unit_from_form(form)  # first: a bad form never sends the password
-                if unit["name"] in self.units.load():  # nor replaces a token a unit here still uses
-                    raise ValueError(f"A unit named {unit['name']} already exists: remove it first to change it")
+                unit = unit_from_form(form, old and {**old, "name": name})  # first: a bad form never sends it
+                if not edit and unit["name"] in self.units.load():  # nor replaces a token a unit here still uses
+                    raise ValueError(f"A unit named {unit['name']} already exists: Edit it instead")
                 if not unit["token"]:
                     unit["token"] = Remote(unit["name"], unit).enrol(form["password"])
-                self.units.add(dict(unit))
-                return self.flash_back("/units", f"Added {unit['name']}", False)
+                if edit:
+                    self.units.put(dict(unit))
+                else:
+                    self.units.add(dict(unit))
+                return self.flash_back("/units", f"{'Saved' if edit else 'Added'} {unit['name']}", False)
             except (ValueError, UnitError) as err:
                 flash = str(err)
+        keep = " Blank: keep the one it has (a new address needs one)." if edit else ""
         fields = [("name", "Name", "text", "tv-lobby-01", "Letters, digits, dots, dashes or underscores."),
                   ("url", "URL", "text", "https://tv-lobby-01.example.com",
                    "The unit's console: its tunnel's hostname, or http://NAME.local on the same network (tick Plain "
                    "HTTP)."),
                   ("password", "Console Password", "password", "", "The one you log in to the unit's console with. "
-                   "The fleet uses it once to make its own API token on the unit, and does not keep it."),
+                   "The fleet uses it once to make its own API token on the unit, and does not keep it." + keep),
                   ("access_id", "Access Client ID", "text", "", "Optional: a Cloudflare Access service token in front "
                    "of the unit."),
-                  ("access_secret", "Access Client Secret", "password", "", "Optional, with the client ID.")]
+                  ("access_secret", "Access Client Secret", "password", "", "Optional, with the client ID."
+                   + (" Blank: keep the one it has, for the same client ID; clear the client ID to drop both." if edit
+                      else ""))]
         show = lambda fs: "".join(
             f'<div class="field"><label for="{k}">{label}</label><input type="{t}" id="{k}" name="{k}" '
             f'placeholder="{p}" autocomplete="{"new-password" if t == "password" else "off"}"'  # no saved login
-            + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") +
-            f'{" required" if k in ("name", "url") else ""}><p class="hint">{hint}</p></div>'
+            + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") + (" readonly" if edit and k == "name" else "")
+            + f'{" required" if k in ("name", "url") else ""}><p class="hint">{hint}</p></div>'
             for k, label, t, p, hint in fs)
-        body = (f'<form method="post" action="/units/new" class="card">{csrf_input(self.sess)}{show(fields[:3])}'
+        body = (f'<form method="post" action="/units/{"edit" if edit else "new"}" class="card">'
+                f'{csrf_input(self.sess)}{show(fields[:3])}'
                 f'<details class="more"{" open" * bool(form.get("token"))}><summary>Use an API token instead</summary>'
                 + show([("token", "API Token", "password", "tvl_...", "Made on the unit (Settings, API Tokens), for "
                          "a unit you can't give the password for: name it fleet and this server's hostname to have the "
@@ -2628,8 +2688,9 @@ class Handler(BaseHTTPRequestHandler):
             f'name="plain"{" checked" if form.get("plain") else ""}> Plain HTTP</label><p class="hint">For an http:// '
             'URL: the console password or API token then crosses the network unencrypted, so on a trusted network '
             'only.</p></div>'
-            '<button>Add Unit</button></form>')
-        self.reply(400 if flash else 200, self.page("New Unit", body, "/units", flash, bool(flash)))
+            f'<button>{"Save Unit" if edit else "Add Unit"}</button></form>')
+        self.reply(400 if flash else 200, self.page("Edit Unit" if edit else "New Unit", body, "/units", flash,
+                                                    bool(flash)))
 
     # API
 
@@ -3487,7 +3548,7 @@ def test_api():
             Api.tokens.create("fleet fleet-01")
             page = call("GET", "/tokens", Cookie=session)[1]
             assert '<td>fleet fleet-01</td><td>The fleet on fleet-01</td>' in page and "<td>Made here</td>" in page
-            assert "that fleet then needs the unit added again" in page
+            assert "that fleet then needs the console password again" in page
             assert 'href="/tokens"' not in page.split("<main")[0]  # not in the menu
             page = call("GET", "/settings", Cookie=session)[1]
             assert '<h2>API Tokens</h2><section><p>2 tokens, for fleet consoles' in page and 'href="/tokens"' in page
@@ -3572,7 +3633,36 @@ def test_fleet():
             raise AssertionError("duplicate")
         except ValueError:
             pass
+        # An edit: blank keeps the token and Access secret, unless the address moves; a blank client ID drops both
+        old = {**good, "url": "https://tv-lobby-01.example.com", "access_id": "id.access", "access_secret": "s1"}
+        edit = {"name": "tv-lobby-01", "url": old["url"], "access_id": "id.access"}
+        assert unit_from_form(edit, old) == {**old, "token": good["token"]}
+        assert unit_from_form({**edit, "access_id": ""}, old)["access_secret"] == ""
+        assert unit_from_form({**edit, "access_id": "new", "access_secret": "s2"}, old)["access_secret"] == "s2"
+        for moved in ("https://tv-lobby-01.example.com:8443", "http://tv-lobby-01.example.com", "https://x.example"):
+            try:
+                unit_from_form({**edit, "url": moved, "plain": "on"}, old)
+                raise AssertionError(moved)
+            except ValueError as err:
+                assert "console password, or an API token" in str(err)
+        try:  # the same unit again, but a new id with no secret
+            unit_from_form({**edit, "access_id": "new.access"}, old)
+            raise AssertionError("an id without its secret")
+        except ValueError:
+            pass
+        us.put(unit_from_form(edit, old))
+        assert us.load()["tv-lobby-01"]["access_secret"] == "s1"
+        us.add({**unit_from_form(good), "name": "tv-2", "access_id": "id.access", "access_secret": "s1"})
+        us.add({**unit_from_form(good), "name": "tv-3", "access_id": "other", "access_secret": "s9"})
+        assert us.rotate("id.access", "s3") == 2 and us.rotate("", "s4") == 0 and us.rotate("nope", "s4") == 0
+        assert [u["access_secret"] for _, u in sorted(us.load().items())] == ["s3", "s9", "s3"]
+        us.remove("tv-2"), us.remove("tv-3")
         assert us.remove("tv-lobby-01") and not us.remove("tv-lobby-01") and us.load() == {}
+        try:  # removed while an edit was under way
+            us.put(unit_from_form(edit, old))
+            raise AssertionError("put a removed unit")
+        except ValueError as err:
+            assert "removed meanwhile" in str(err)
     # The badge, as the TV's: live, cached (server error), offline (no answer), or the unit is unreachable
     assert badge(None) == ("bad", "Unreachable") and badge({"state": "ready"}) == ("live", "Live")
     assert badge({"state": "waiting", "code": "503", "host": "b.example.com"}) == ("warn", "Cached")

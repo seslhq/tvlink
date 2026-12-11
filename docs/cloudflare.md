@@ -99,7 +99,9 @@ The [fleet console](fleet.md) calls each unit's API from a server, where no one 
 Trust, Access, Service credentials (Service Auth), create a service token named eg `tvlink-fleet` and copy its client
 ID and client secret (the secret is shown once). Add a Service Auth policy with it to the units' application, as
 above, and enter both in the fleet console with each unit. The fleet console sends them as `CF-Access-Client-Id` and
-`CF-Access-Client-Secret`, with the unit's own API token.
+`CF-Access-Client-Secret`, with the unit's own API token. Refresh extends a token's expiry and changes nothing in the
+fleet; after Rotate (a new secret, the same client ID), enter the new secret once under Units, New Access client
+secret, and every unit with that client ID gets it.
 
 Leave Bot Fight Mode off for these hostnames (or skip it for them in a WAF rule): it can challenge the fleet console,
 which is not a browser.
