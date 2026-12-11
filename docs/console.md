@@ -106,7 +106,9 @@ blank field keeps the current one, and Clear removes it.
 
 JSON over HTTP under `/api/`. Authenticate with a token (`Authorization: Bearer TOKEN`), or with a logged-in session
 plus the `X-CSRF-Token` header on changes (every page sends the token in that response header). Without either:
-`401`. Errors are `{"error": "..."}`, except where the table says `"ok": false` and its `message`.
+`401`. Errors are `{"error": "..."}`, except where the table says `"ok": false` and its `message`. A settings save,
+`/api/overlay` or `/api/update` still running after 80 s (3 s for `TUNNEL_TOKEN` or Wi-Fi keys, which may cut the way
+in) answers `ok` with a message saying it is still applying; how it ended goes to the console's log (Logs).
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
