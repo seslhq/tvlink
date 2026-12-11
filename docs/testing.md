@@ -170,7 +170,8 @@ or after a change that touches them, check on the bench with a fresh card and re
   network drops; a revoked token says `not connected`; clearing the token stops it.
 - Fleet console on a Debian or Ubuntu server behind its own tunnel and Access ([fleet](fleet.md)): units added with a
   service token show Live; a unit unplugged shows Unreachable at the next look without slowing the page; a wrong
-  service token says to check it; Settings and Actions through the fleet reach the unit.
+  service token says to check it; Settings and Actions through the fleet reach the unit; a unit added with its
+  console password gets a `fleet ...` token on its API Tokens page, and a wrong password says so.
 - Raspberry Pi Connect survives a reboot and a power cut.
 
 **Reliability**
