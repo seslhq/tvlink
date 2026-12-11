@@ -1264,6 +1264,7 @@ alert_send() { # event severity state text
   json="{\"text\":$t,\"content\":$t,\"unit\":$u,\"event\":$(js "$1"),\"severity\":\"$2\",\"state\":\"$3\","
   json+="\"version\":$(js "$VERSION"),\"time\":\"$(date -Iseconds)\"}"
   alert_err=$(curl -sS -f -m 15 --proto =http,https -o /dev/null -H 'Content-Type: application/json' \
+    -A "tvlink/$VERSION (+https://github.com/seslhq/tvlink)" \
     --data-binary "$json" -K - <<<"url = \"$ALERT_URL\""$'\n'globoff 2>&1) && return 0 # globoff: {} and [] as typed
   alert_err=${alert_err##*$'\n'} && alert_err=${alert_err#curl: } # curl's last word; the host only, never the URL
   alert_err=${alert_err//"$ALERT_URL"/$(board_host "$ALERT_URL")}

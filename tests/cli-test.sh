@@ -615,6 +615,8 @@ check "... version and time with its offset" \
 check "... curl fails on HTTP errors" grep -qx -- -f "$t/al/curl.args"
 check "... in 15 s" grep -qx -- 15 "$t/al/curl.args"
 check "... http(s) only" grep -qx -- =http,https "$t/al/curl.args"
+ua="tvlink/$(tl show | sed -n 's/^VERSION=//p') (+https://github.com/seslhq/tvlink)"
+check "... as tvlink and its version" grep -qxF "$ua" "$t/al/curl.args"
 out=$(TL_CURL=22 al alert test); check "... a failed send says why" says '^Alert failed: (22) error: 500$'
 check "... and fails" no env TL_CURL=22 PATH="$t/al/bin:$PATH" TVLINK_CONF="$t/al/conf" "$PWD/tvlink" alert test \
   2>/dev/null
