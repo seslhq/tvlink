@@ -165,12 +165,13 @@ read_conf() {
   local line k v q d
   for k in $KEYS CEC; do d=DEF_$k && [ "$k" = TUNNEL_TOKEN ] || printf -v "$k" %s "${!d}"; done
   POWER_METHOD='' # blank unless set: check_conf turns it into cec, or none with CEC=0
+  CONF_TOKEN='' # 1: a TUNNEL_TOKEN line, ignored (it is kept on the root only), for doctor's warning
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'} && line=${line#$'\xef\xbb\xbf'} # CRLF, and the UTF-8 BOM some editors put first
     [[ $line == *=* ]] || continue
     k=${line%%=*} v=${line#*=}
     k=${k//[[:space:]]/}
-    [[ " $KEYS CEC " == *" $k "* && $k != TUNNEL_TOKEN ]] || continue
+    [[ " $KEYS CEC " == *" $k "* ]] || continue
     v=${v#"${v%%[![:space:]]*}"}
     q=${v:0:1}
     if [[ ($q == \" || $q == \') && ${v:1} == *"$q"* ]]; then
@@ -179,6 +180,7 @@ read_conf() {
       v=${v%%[[:space:]]#*} && v=${v%"${v##*[![:space:]]}"}
       [[ $v != \#* ]] || v='' # KEY=   # note: the value is blank, not the note
     fi
+    [ "$k" != TUNNEL_TOKEN ] || { [ -z "$v" ] || CONF_TOKEN=1; continue; }
     printf -v "$k" %s "$v"
   done <"$CONF"
 }
@@ -753,6 +755,8 @@ doctor() {
   [ "$HOTSPOT" = 0 ] ||
     echo "Setup hotspot: $([ -s "$HOTSPOT_STATE" ] && echo on || echo "off until $HOTSPOT_MIN min with no network")"
   echo "Tunnel: $(tunnel_state)"
+  [ -z "$CONF_TOKEN" ] || echo "TUNNEL_TOKEN in tvlink.conf: ignored, and anyone with the card can read it: delete" \
+    "the line and set it with: sudo tvlink set --stdin"
   echo "Watchdog: $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null), read-only root $(overlay status \
     2>/dev/null)"
   [ ! -s "$LAST_INSTALL" ] || echo "Last install: $(head -n 1 "$LAST_INSTALL")"

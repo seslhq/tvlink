@@ -63,6 +63,20 @@ Image every unit fresh; never clone a configured card (clones share SSH host key
 7. `sudo reboot`. Check the page comes up and `rpi-connect status` shows signed in, then label the unit with its
    hostname.
 
+### Set up on a bench
+
+For a site whose network you can't reach (no SSH or console there), do it all before the unit leaves, on Ethernet:
+
+1. Steps 1 and 2 above. Put the site's Wi-Fi in on stdin (`printf 'WIFI1_SSID=...\nWIFI1_PSK=...\n' | sudo tvlink
+   set --stdin`), and `HOTSPOT=1` if it may change.
+2. The tunnel, its hostname and Access in front of it ([Cloudflare](cloudflare.md)), then the token on stdin.
+   `tvlink doctor` says `Tunnel: connected`.
+3. Claim the console at `https://HOST`, with the code from `sudo tvlink console claim`; never ship one unclaimed.
+4. The page, `NTP_SERVER` if the site blocks public time servers, the unit on the fleet, and Raspberry Pi Connect.
+5. The read-only root last, if wanted: it freezes the tunnel token and API tokens.
+6. Reboot, and check from another network (eg a phone off Wi-Fi): Access, the login, and Status saying the tunnel is
+   connected. Ask the site for outbound UDP or TCP 7844 to Cloudflare, HTTPS to the page, and NTP.
+
 ## Credentials
 
 Three are logins, for people; the rest are keys one machine gives another, and only exist with the tunnel or the
