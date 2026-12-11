@@ -81,13 +81,17 @@ Without Access, anyone who finds the hostname gets the console's login page. Wit
 unless Cloudflare has already checked who they are. Under Zero Trust, Access, Applications:
 
 1. Add a self-hosted application named eg `tvlink units`, with each unit's hostname (one application can list many;
-   add each new unit's).
+   add each new unit's), or one wildcard, eg `*.example.com`, so a new unit is covered from the start. A wildcard
+   covers every other host of the zone too: use a zone for the units alone, or a more specific application wins for
+   those.
 2. An Allow policy for people: eg emails ending in `@example.com`, or an identity provider group. They log in to
    Access, then to the console with its own password.
 3. If a fleet console manages the units: a Service Auth policy that includes its service token (below).
 
 The console trusts no header that Access or a proxy sets: every request still needs its session or an API token
-([console](console.md#security)).
+([console](console.md#security)). It only notes whether Access's `Cf-Access-Jwt-Assertion` came with requests through
+the tunnel: one without it, and for a day its Status marks the tunnel *Without Cloudflare Access* and the fleet's
+Overview puts the unit up front, saying so. That catches a hostname left out of the application.
 
 ## A service token for the fleet console
 

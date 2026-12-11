@@ -92,6 +92,7 @@ root-only; secrets never on a command line (the alert URL reaches curl on stdin,
 - Physical access to the card is root.
 - HTTPS from GitHub is the root of trust for installs and updates; there are no signed releases.
 - The console is plain HTTP on the LAN and the setup hotspot; HTTPS is the tunnel's job.
+- A unit's hostname left out of the Access application is flagged (Status, and the fleet's Overview), not prevented.
 - Wi-Fi passwords, the alert URL and the page link sit in `tvlink.conf`, readable by anyone with the card and every
   local account. The alert URL is set on stdin, never on a command line, and never shown back (`tvlink show`, the
   console and `tvlink doctor` say only whether it is set, or its host); a leaked one lets someone post to the alert
