@@ -20,6 +20,16 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Saved Networks at a Glance
+
+`cb006fd`, 2026-12-11
+
+The Network page lists the networks the unit joins, in order, with the one it is on marked, and removes one safely.
+
+- New: **Network** lists *Saved Networks*: Network 1, Network 2, then any set in Imager, the one in use marked
+  *Connected*; *Remove* asks first, warning when it is the one in use.
+- Improved: a new network name needs its own password, or *Clear* for an open one; Wi-Fi Country sits under *More*.
+
 ## A Clearer Settings Page
 
 `56e1482`, 2026-12-11
