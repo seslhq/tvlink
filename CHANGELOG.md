@@ -20,6 +20,17 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Zone Codes and Fewer Tokens to Copy
+
+`234b3fe`, 2026-12-11
+
+Every time says which zone it is in, and adding a unit to the fleet takes its console password instead of a token.
+
+- New: The fleet's **New Unit** takes the unit's *Console Password*: the fleet makes its own API token on the unit
+  and keeps no password. Pasting a token still works.
+- Improved: **Times** on the TV, the console, `tvlink doctor` and alerts carry the zone's code, eg *Taken 14:17:29
+  AEDT*.
+
 ## A Changelog Page
 
 `d99da9b`, 2026-12-11
