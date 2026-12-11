@@ -17,7 +17,7 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 - Any URL full screen in Chromium, eg a dashboard; the page refreshes itself.
 - An honest badge: live, or how old what is on screen is. A crashed, frozen or error page (5xx too) goes back to the
   splash and returns by itself; the TV never shows a browser error, except a server's own empty 404 or 410, marked
-  `Board not found`.
+  `Board Not Found`.
 - A splash that says what it is waiting for, with the unit's name and IP for whoever is fixing it.
 - A new page link loads in the background and swaps in once loaded; optional daily browser restart.
 

@@ -194,7 +194,7 @@
       $("last").src = "file:///var/lib/tvlink/last.jpg";
     }
     const when = at(new Date(s.last * 1000), {day: "numeric", month: "short"});
-    $("mark-text").textContent = `Offline, from ${when}`;
+    $("mark-text").textContent = `Offline, From ${when}`;
     const [v, h] = /^(top|bottom)-(left|right)$/.test(s.corner) ? s.corner.split("-") : ["bottom", "right"];
     $("mark").style.cssText = `${v}: 24px; ${h}: 24px;`;
     return true;

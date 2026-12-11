@@ -236,7 +236,7 @@ branch of it.
 - No picture or the wrong modes after a cut while the TV was off or on another input: `sudo tvlink edid capture` and
   `HDMI_FORCE_HOTPLUG=1` ([setup](setup.md#tv-settings-and-hdmi-cec)); `sudo tvlink doctor` says `(reboot to apply)`
   until the kernel uses them.
-- A server page such as 404 on the TV: the page answered, so tvlink shows its answer, with `Board not found` on the
+- A server page such as 404 on the TV: the page answered, so tvlink shows its answer, with `Board Not Found` on the
   badge; an empty 404 or 410 shows as Chromium's error page then, the one browser error the TV shows. A 5xx page
   goes back to the splash instead.
 - `Can't Show the Board` on the splash: the probe says the page answers but Chromium keeps failing to show it (eg a
@@ -285,7 +285,7 @@ partition (`bootfs`) opens on Windows, macOS and Linux.
   partition, which Windows and macOS can't open; a reimage needs them set again.
 - With `USB_CONTENT=1`, a USB stick with a `tvlink` folder of images or videos plays while it is plugged in (when the
   page is down, or with `SOURCE=folder`), no PC needed.
-- A full-screen picture with a red `Offline, from ...` badge is the last good screen (`LAST_GOOD=1`): the page has not
+- A full-screen picture with a red `Offline, From ...` badge is the last good screen (`LAST_GOOD=1`): the page has not
   answered since the Pi started.
 - To report a fault, give the device name and IP shown at the bottom left of the logo screen.
 
