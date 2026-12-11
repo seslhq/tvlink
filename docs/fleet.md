@@ -11,12 +11,13 @@ console password (or one made there) and, behind Cloudflare Access, a service to
 
 | Page | Shows or does |
 | --- | --- |
-| Overview | Every unit: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
-| Units | The units and their addresses; New Unit adds one, Remove forgets one |
-| A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Wi-Fi and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
+| Overview | How many units are in each state (eg `3 units: 2 Live, 1 Unreachable`), then every unit, Unreachable and warnings first: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), what it shows (the board's host or its local content), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
+| Units | The units, their addresses and when each last answered; New Unit adds one, Remove forgets one |
+| A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Network and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
 
 The overview asks every unit at once and waits at most 4 s: a unit that is down shows as Unreachable without slowing
-the page, and a slow answer shows on the next look. API tokens of a unit are managed on the unit itself.
+the page, and a slow answer shows on the next look. Wall View (`/?wall=1`) loads it again every minute, to keep it
+open on a screen (the login still ends after 12 h). API tokens of a unit are managed on the unit itself.
 
 ## Install
 
