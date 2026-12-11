@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Changelog Page
+
+`d99da9b`, 2026-12-11
+
+The console says what changed in each update, and the Wi-Fi page is now called Network.
+
+- New: A **Changelog** page in the console lists what changed, newest first, and marks the commit this unit runs.
+- Improved: The console's *Wi-Fi* page is now **Network**, as it holds the setup hotspot too.
+
 ## OLED Burn-In Care
 
 `4bd691b`, 2026-12-11
