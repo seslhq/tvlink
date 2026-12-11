@@ -182,6 +182,7 @@ echo "== Install"
 command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
 ./install.sh >/var/log/tvlink-test-install.log 2>&1 || { tail -20 /var/log/tvlink-test-install.log; exit 1; }
 # Updates on the timer alone: no hold list in apt's settings, no tvlink stage in its units (or left by an earlier build)
+check "journal on the card, for the boot before" test -d "/var/log/journal/$(cat /etc/machine-id)"
 check "apt: the bootloader the only package held back" test "$(grep Blacklist /etc/apt/apt.conf.d/52tvlink)" = \
   'Unattended-Upgrade::Package-Blacklist { "rpi-eeprom$"; };'
 check "... apt's units without tvlink stage" \

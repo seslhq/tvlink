@@ -231,8 +231,8 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   server. Nothing upgrades under the read-only root, so `tvlink doctor` says when updates last ran.
 - **Cards last.** The kiosk session's `HOME` is the service's runtime dir in RAM, emptied at every start: Chromium's
   profile and crash reports, NSS and Mesa's shader cache (capped at 16 MB) all land there. Component downloads are
-  off, so `/run` never fills. The journal is volatile (install.sh sets `Storage=volatile`, 32 MB at most, also on
-  plain Debian, which keeps it on the card), the console logs only its server errors, not a line a request, and
+  off, so `/run` never fills. The journal is on the card so the boot before can be read (48 MB and 2 weeks at most;
+  in RAM with the read-only root), the console logs only its server errors, not a line a request, and
   boot-partition writes are rare and atomic.
 - **The kiosk user is boxed in.** The browser runs as `kiosk`: the render group only, no polkit rights, no cron, a
   home owned by root that it can't write (so nothing it plants runs later: user units, Python's user site,
@@ -362,6 +362,6 @@ The threat model these serve, with the accepted risks in one place, is in [secur
 | A repo's `signed-by` key limits who signs, not which packages it can supply | Cloudflare's repo pinned to cloudflared, its key to a fingerprint |
 | Pi OS calls itself `debian`; only its sources tell it from plain Debian | get.sh looks for `archive.raspberrypi.com` |
 | Wi-Fi power save is on by default | Turned off in raspi-config's own file |
-| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes; diagnose live; install.sh keeps the journal in RAM, Pi OS supplies the zram swap |
+| Trixie keeps the journal in RAM and uses zram swap | Fewer card writes, but the nightly reboot lost the night's log; install.sh keeps it on the card, capped at 48 MB, Pi OS supplies the zram swap |
 | Before systemd 254, kernel and namespace settings give a `User=` service no new privileges, so sudo refuses | install.sh turns them off for the console there |
 | `NetworkManager-wait-online` waits for NetworkManager's start, not for profiles loaded after it | `tvlink net` loads first and waits up to 15 s for a connection |

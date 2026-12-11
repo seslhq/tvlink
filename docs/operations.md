@@ -201,6 +201,8 @@ branch of it.
 
 ## Troubleshooting
 
+- Logs survive a reboot (48 MB, 2 weeks at most): `tvlink logs` and the console's Logs page span it, and
+  `journalctl -b -1` is the boot before, eg the night before the 03:30 reboot or a crash.
 - The splash says what it is waiting for, and the kiosk log has the same: `journalctl -t tvlink -b`.
   `Splash: network` means no route, `Splash: waiting 000` no answer (DNS, connection, or a wrong clock breaking
   HTTPS: check `timedatectl`), `Splash: waiting 5xx` the server is up but failing. All retry by themselves.
