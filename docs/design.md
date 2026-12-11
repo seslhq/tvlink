@@ -183,22 +183,22 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   skipped for up to a week while a configured page is down with the unit's own network up (a default route, no setup
   hotspot), so an outage keeps the last good screen. With no route or the hotspot up the fault may be the unit's
   (wedged Wi-Fi, NetworkManager), so it reboots.
-- **Read-only root: raspi-config's overlay, root partition only, updates refused.** `tvlink overlay` wraps
-  `raspi-config nonint enable_overlayfs` and `disable_overlayfs` (overlayroot), never `do_overlayfs`, which also
-  makes the boot partition read-only and so would freeze tvlink.conf, `tvlink set` and the local content folder. Under
-  it `tvlink update`, install.sh and `TUNNEL_TOKEN` refuse with how to proceed, rather than tvlink running off,
-  reboot, update, on, reboot by itself: that chain needs a marker that survives the overlay (on the FAT partition),
-  two unattended reboots, and a network that holds between them, and a failure anywhere leaves a unit in a state
-  nobody chose, either writable or with a half-done update; while a person turns it off, updates and turns it on, each
-  step shows in the console. Nightly security updates are skipped (`ExecCondition` drop-ins on apt's units): they
-  would fill RAM and the reboot would undo them. tvlink's state on the root partition (overrides, learned IR codes,
-  the console's password and tokens, synced content, the last good screen) stays where it is: the secrets can't move
-  to the FAT partition any PC reads, and the overlay is meant for units that are set up and left alone. What is
-  written while it is on lasts until the next reboot, and the commands that write it say so; so does what is removed:
-  a revoked API token or a reset console password works again after it, and the console and `tvlink console reset`
-  say so. `tvlink overlay on` refuses while the console has no password (every boot would put it back in claim mode,
-  its code on the TV), and `tvlink edid` refuses under it (the files would come back or go while `cmdline.txt`, on
-  the boot partition, keeps the change). Content sync pauses, as a new set would sit in RAM.
+- **Read-only root: raspi-config's overlay, root partition only, updates refused.** `tvlink overlay` wraps `raspi-config
+  nonint enable_overlayfs` and `disable_overlayfs` (overlayroot), never `do_overlayfs`, which also makes the boot
+  partition read-only and so would freeze tvlink.conf, `tvlink set` and the local content folder. Under it `tvlink
+  update`, install.sh, `TUNNEL_TOKEN` and new API tokens refuse with how to proceed, rather than tvlink running off,
+  reboot, update, on, reboot by itself: that chain needs a marker that survives the overlay (on the FAT partition), two
+  unattended reboots, and a network that holds between them, and a failure anywhere leaves a unit in a state nobody
+  chose, either writable or with a half-done update; while a person turns it off, updates and turns it on, each step
+  shows in the console. Nightly security updates are skipped (`ExecCondition` drop-ins on apt's units): they would fill
+  RAM and the reboot would undo them. tvlink's state on the root partition (overrides, learned IR codes, the console's
+  password and tokens, synced content, the last good screen) stays where it is: the secrets can't move to the FAT
+  partition any PC reads, and the overlay is meant for units that are set up and left alone. What is written while it is
+  on lasts until the next reboot, and the commands that write it say so; so does what is removed: a revoked API token or
+  a reset console password works again after it, and the console and `tvlink console reset` say so. `tvlink overlay on`
+  refuses while the console has no password (every boot would put it back in claim mode, its code on the TV), and
+  `tvlink edid` refuses under it (the files would come back or go while `cmdline.txt`, on the boot partition, keeps the
+  change). Content sync pauses, as a new set would sit in RAM.
 - **A one-line installer, not an image.** A unit is stock Raspberry Pi OS plus `get.sh`, which fetches an archive of
   the repo over HTTPS only (redirects included) and runs its install.sh; the same line updates it. The script is one
   function called on its last line, so a download cut short runs nothing; the archive is unpacked whole into a
