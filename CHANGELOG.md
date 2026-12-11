@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Stronger Console Passwords
+
+`bae7e25`, 2026-12-11
+
+A new console password follows NIST's current advice: longer, any characters you like, and nothing easy to guess.
+
+- Improved: **Claiming** a unit or fleet console asks for a password of 15 to 256 characters and refuses a common
+  one, a run or repeat, or the unit's name. A password set before still logs in.
+
 ## Settings Save Themselves
 
 `4d7d1b2`, 2026-12-11
