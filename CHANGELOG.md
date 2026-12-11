@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Badges in Title Case
+
+`6b4ab01`, 2026-12-11
+
+The badge on the TV reads like every other label.
+
+- Fixed: the **badge** says *Clock Not Set*, *Board Not Found*, *Offline, Showing* and *Offline, From*, in Title Case
+  like *Live* and *Cached*.
+
 ## Problems First in the Fleet
 
 `b6c93a3`, 2026-12-11
@@ -265,7 +274,7 @@ show the badge as the TV does.
 - Improved: **Content sync** keeps files a failed try already fetched, and won't start when the card would drop below
   512 MB free.
 - Improved: `tvlink doctor` and the *Status* page say when **OS updates** last ran, and warn after 14 days without them.
-- Improved: The fleet's **Overview** and the *Status* page show the badge as the TV does, eg *Board not found* or *Clock
+- Improved: The fleet's **Overview** and the *Status* page show the badge as the TV does, eg *Board Not Found* or *Clock
   not set*.
 - Improved: The nightly OS updates never flash the **bootloader**; update it by hand if you need to.
 - Fixed: The **read-only root** can't be turned on before the console is claimed, which would bring claim mode back at
@@ -376,7 +385,7 @@ page link swaps in without a blank.
   file's size and SHA-256 checked and the set swapped in whole; *Status* shows the last sync.
 - New: `tvlink content manifest DIR` makes the **manifest** for a folder, and `sudo tvlink content sync` syncs now.
 - New: **Last good screen** with `LAST_GOOD=1`: a start with no network and no local content shows the last live page,
-  marked *Offline, from* when it was taken.
+  marked *Offline, From* when it was taken.
 - New: A **daily browser restart** at `BROWSER_RESTART`, for pages that leak memory.
 - Improved: A **new page link** loads in the background and swaps in once loaded, with no splash; a link that fails to
   load keeps the old page.
@@ -442,7 +451,7 @@ it is.
   by itself, so the TV never shows a browser error.
 - New: A **splash** that says what it is waiting for, eg *Ready to Set Up*, *No Network* or *Can't Reach the Board*,
   with the unit's name and IP.
-- New: A **status badge** in the corner: live, or *Cached* or *Offline, showing* with the time of what is on screen;
+- New: A **status badge** in the corner: live, or *Cached* or *Offline, Showing* with the time of what is on screen;
   `OVERLAY_CORNER` moves or hides it.
 - New: `RESOLUTION` sets the **HDMI mode** (`auto`: the TV's own), and `SLIDE_SECONDS` and `FIT` set how long each image
   shows and whether it fills the screen.
