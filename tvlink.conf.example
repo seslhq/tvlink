@@ -101,3 +101,6 @@ ALERT_URL=
 # package by hand, sudo apt-mark hold <package>); anything else counts as blank. Edit here, then rerun install.sh:
 # tvlink set and a reboot do not apply it.
 UPDATE_DAY=
+# 1: install tvlink's main at 02:00 on UPDATE_DAY (every night when blank), once GitHub's checks on that commit passed.
+# A failed install goes back by itself and alerts. 0: update by hand (the console's Update page).
+AUTO_UPDATE=0

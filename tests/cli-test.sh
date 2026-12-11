@@ -30,6 +30,7 @@ while [ $# -gt 1 ]; do [ "$1" != -o ] || exec cp "$TL_FILE" "$2"; shift; done\n'
 chmod 755 "$t"/bin/*
 export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$t/edid TVLINK_LOCK=$t/lock TL_ACTIVE=''
 export TL_FILE='' TL_FAIL='' TVLINK_TUNNEL=$t/none # no tunnel, whatever this host has
+export TVLINK_AUTOUPDATE=$t/autoupdate.conf # AUTO_UPDATE's timer, as tvlink updateday writes it
 # The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
 printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
 tl() { "$PWD/tvlink" "$@" 2>&1; }
@@ -612,6 +613,39 @@ out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=wed); check "... not a da
   says 'UPDATE_DAY is Mon to Sun'
 out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=)
 check "... blank: every night" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$t/ntp/up.conf"
+out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=Thu)
+check "... and the auto-update the same day, at 02:00" grep -qx 'OnCalendar=Thu \*-\*-\* 02:00' "$TVLINK_AUTOUPDATE"
+TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY= >/dev/null
+# Auto-update: GitHub's answers from a stand-in curl (main, then its checks); the archive download fails
+mkdir "$t/au"
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh\ncase "$*" in *check-runs*) echo "$TL_RUNS" ;; *commits/main*) echo one call >>%s; echo %s ;;
+  *) exit 22 ;; esac\n' "$t/au/calls" \
+  "$(printf %040d 0 | tr 0 c)" >"$t/au/curl"
+chmod 755 "$t/au/curl"
+au() { PATH=$t/au:$PATH TL_RUNS=$1 TVLINK_RELEASE=$t/au/release TVLINK_LAST_INSTALL=$t/au/last tl autoupdate; }
+run='{"status": "completed", "conclusion": "success"}'
+out=$(au "{\"check_runs\": [$run]}"); check "autoupdate: off unless AUTO_UPDATE=1" says '^Auto-update is off'
+tl set AUTO_UPDATE=1 >/dev/null
+out=$(au "{\"check_runs\": [$run]}")
+check "... checks passed: main installed" says "Download failed: .*/cccccc*.tar.gz"
+check "... one GitHub call for where main is, not two" test "$(grep -c 'one call' "$t/au/calls")" = 1
+check "... and an install that did not start: said" says 'Auto-update: cccccc. did not start'
+echo '2026-01-02 02:30 failed, put back 66cd5b5' >"$t/au/last"
+out=$(au "{\"check_runs\": [$run]}"); check "... a main that failed to install: waits for main to move" \
+  says 'failed to install: waiting'
+rm "$t/au/last" && mkdir -p "$t/au/release.prev" && printf %040d 0 | tr 0 c >"$t/au/release.prev/commit"
+out=$(au "{\"check_runs\": [$run]}"); check "... a main this unit went back from: waits" says 'went back from'
+rm -r "$t/au/release.prev"
+out=$(au '{"check_runs": []}'); check "... no checks run yet: waits" says 'has not passed its checks yet'
+out=$(au "{\"check_runs\": [$run, {\"status\": \"completed\", \"conclusion\": \"failure\"}]}")
+check "... one failed: not installed" says 'has not passed its checks yet'
+out=$(au "{\"check_runs\": [{\"status\": \"in_progress\", \"conclusion\": null}]}")
+check "... one still running: not yet" says 'has not passed its checks yet'
+out=$(au 'not json'); check "... an answer it can't read: not installed" says 'has not passed its checks yet'
+out=$(TVLINK_MOUNTS=$t/mounts au "{\"check_runs\": [$run]}"); check "... under the read-only root: skipped" \
+  says 'read-only root is on'
+tl set AUTO_UPDATE=0 >/dev/null
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"

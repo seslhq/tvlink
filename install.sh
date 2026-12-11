@@ -35,7 +35,8 @@ for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-h
 done
 for f in tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
   tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
-  tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.service tvlink-watch.timer; do
+  tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.service tvlink-watch.timer \
+  tvlink-autoupdate.service tvlink-autoupdate.timer; do
   put+=(644 "$f" "/etc/systemd/system/$f")
 done
 targets=() added=() placed=0
@@ -67,6 +68,7 @@ finish() {
     result "installed $(version)"
   elif [ "$placed" = 1 ] && [ -d "$PREV" ]; then
     echo "The install failed: putting back the version it replaced" >&2
+    for f in "${added[@]}"; do [[ $f != *.timer ]] || systemctl disable --now "${f##*/}"; done # enabled above
     rm -f "${added[@]}"
     find "$PREV" -type f | while IFS= read -r f; do
       f=${f#"$PREV"} && cp -a "$PREV$f" "$f.tvlink-new" && mv -f "$f.tvlink-new" "$f"
@@ -261,11 +263,12 @@ for ((i = 0; i < 60; i++)); do
 done
 apt_settings
 systemctl enable tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.timer tvlink-console.service \
-  tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.timer
+  tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.timer \
+  tvlink-autoupdate.timer
 # What ran before, so the checks below ask the new version only for that (a first install starts the kiosk at boot)
 kiosk_was=$(systemctl is-active tvlink.service || true) tunnel_was=$(./tvlink tunnel)
 restart
-systemctl start tvlink-watch.timer
+systemctl start tvlink-watch.timer tvlink-autoupdate.timer
 # The console is the way back in, and the kiosk the point: each must come up and stay up (the same process 17 s on;
 # Restart= hides a crash loop from is-active), and a tunnel that was connected must connect again within 60 s. Else
 # the old version goes back.

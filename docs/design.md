@@ -32,6 +32,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink-content` (`tvlink-content.service`) | root, no capabilities | Optional: syncs the files `CONTENT_URL`'s manifest lists to `/var/lib/tvlink/content` |
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
+| `tvlink autoupdate` (`tvlink-autoupdate.timer`) | root | Optional (`AUTO_UPDATE=1`): installs main at 02:00 on `UPDATE_DAY`, once GitHub's checks on it passed |
 | `tvlink check` (`tvlink-reboot.timer`) | root | Gate for the nightly reboot at 03:30; skips it while an install runs, or while the page is down with the network and tunnel up |
 | `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; reboots for a kiosk that keeps failing to start; then, with `ALERT_URL`, posts alerts |
 | `tvlink boot` (`tvlink-boot.service`, at each start) | root | Writes `cmdline.txt` and `config.txt` from the settings; run at each start, by install.sh, `tvlink set` and `tvlink edid` |
