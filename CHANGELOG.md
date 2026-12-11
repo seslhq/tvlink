@@ -26,8 +26,8 @@ WHAT EARNS A LINE
 
 Each setting saves as it changes, so there is no Save button to press.
 
-- Improved: **Settings** save as they change: a switch at once, a list or time a moment later, a text field once you
-  leave it or press Enter. A note in the corner says it saved, or why not; *Clear* on a secret asks first.
+- Improved: **Settings** save as they change: a switch at once, a list or time a moment later, text when you leave
+  it. A note says it saved, or why not; *Clear* on a secret asks first.
 
 ## A Tidier Settings Page
 
