@@ -20,6 +20,18 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Clearer Settings Page
+
+`56e1482`, 2026-12-11
+
+Settings says what the TV shows now and in what order it picks, and keeps rarely used and unused settings out of the way.
+
+- Improved: **Settings** opens Board with *On screen*, spells out the board, local content and last good screen order,
+  and offers Resolution as a list with 1920x1080 recommended.
+- Improved: links run the width of their section; switches line up with the fields beside them, saying On or Off.
+- Improved: a setting that does nothing with the others is dimmed, saying what it needs; rarely changed ones sit
+  under *More*, with a *Reboot to apply* tag.
+
 ## Back On Within Seconds
 
 `ccf26b8`, 2026-12-11
