@@ -717,9 +717,12 @@ def run(argv, conf, splash, memo):
         if now >= next_push and not hung:
             next_push = now + PUSH
             level, text = badge(status, last_ok, network(), page_status, clock_ok())
-            if (level, re.sub(STAMPED, "", text)) != shown:  # log changes of state, not every new time
-                print(f"Badge: {level} {text}", flush=True)
-                shown = (level, re.sub(STAMPED, "", text))
+            # Log changes of state, not every new time; none while the splash shows, which has no badge
+            seen = (level, re.sub(STAMPED, "", text)) if href.startswith("http") else None
+            if seen != shown:
+                if seen:
+                    print(f"Badge: {level} {text}", flush=True)
+                shown = seen
             try:  # as the TV shows it, without the setup line (the hotspot password); {} while the splash shows
                 save(BADGE, json.dumps({"level": level, "text": text} if href.startswith("http") else {}).encode())
             except OSError as e:
@@ -858,6 +861,10 @@ def test_run():
         saved.clear()  # the splash on screen: no badge to tell
         drive(page=lambda now: (board, 200) if now < 50 else ("chrome-error://chromewebdata/", 0), end=70)
         assert [d for p, d in saved if p == BADGE][-1] == b"{}", saved
+        ready, read_status = read_status, lambda: ({"state": "setup", "url": "", "name": "lobby"}, 1.0)
+        out = drive(end=60, page=lambda now: (SPLASH, 200))[2]  # the splash throughout: no badge, none logged
+        read_status = ready
+        assert "Badge:" not in out and "Badge: live" in drive(end=60)[2], out
         # Dark on purpose: no health checks, so no recovery
         _, b, _, _, navs = drive(page=err, dark=True, end=200)
         assert navs == [] and not any(m == "Runtime.evaluate" for _, m, _, _ in b.sent)
