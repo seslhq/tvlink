@@ -60,6 +60,9 @@ Within a few seconds the console's Status and `tvlink doctor` say `Tunnel: conne
   kept: the old one goes back and the console says so. With no connected tunnel before, the new token stays.
 - A tunnel that stays not connected: tvlink-watch restarts cloudflared after two checks 5 min apart, and the nightly
   reboot runs even while the page is down, as the fault may be the unit's.
+- Cloudflare ends a request after 100 s. A change that takes longer (eg waiting on another, or cloudflared's first
+  install) answers at 80 s that it is still applying, and a tunnel token or Wi-Fi change answers within 3 s, before
+  the way in restarts; Logs (Console) then says how it ended. Don't send it again meanwhile.
 - A unit or card lost: delete its tunnel (or refresh its token) in the dashboard, and revoke the unit's API tokens.
 - Be told when a unit goes dark: in the Cloudflare dashboard, Notifications, add one for Tunnel Health Alert (a
   tunnel going down or degraded), by email or webhook. Each unit sends its own alerts too (heat, power, kiosk,

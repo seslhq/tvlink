@@ -16,6 +16,7 @@ own password, claim code (/run/tvlink-fleet/claim) and units list (/var/lib/tvli
 import base64
 import collections
 import concurrent.futures
+import contextlib
 import datetime
 import grp
 import hashlib
@@ -781,11 +782,39 @@ def updates(what, package=""):
 
 
 # What the pages show and do, for this unit; in fleet mode a Remote with the same calls, through the unit's API.
-LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=save, action=action,
+EARLY = 80  # s: Cloudflare cuts a request at 100 s (HTTP 524), and a fleet behind its own tunnel needs some too
+STILL = "Still applying on the unit: see its Logs (Console) in a few minutes for how it ended; don't send it again"
+
+
+def early(fn, wait=lambda *args: EARLY, size=2):
+    """fn, answering within wait(*args) s: past it, ok with STILL, and fn's outcome in the console's log (Logs) when
+    it ends, as through a tunnel the answer would be lost while the change went on. size: fn's answer's length."""
+    def answer(*args):
+        out, late = [], threading.Event()
+
+        def go():
+            out.append(fn(*args))
+            if late.is_set():
+                print(f"{fn.__name__}: {'done' if out[0][0] else 'failed'}: {out[0][1]}", file=sys.stderr, flush=True)
+        job = threading.Thread(target=go, daemon=True)
+        job.start()
+        job.join(wait(*args))
+        late.set()
+        return out[0] if out else (True, STILL, None)[:size]
+    return answer
+
+
+def cuts(changes):
+    """A few s for a change that may cut the way in (a tunnel token, Wi-Fi): answered before it goes."""
+    return 3 if any(k == "TUNNEL_TOKEN" or k.startswith("WIFI") for k in changes) else EARLY
+
+
+LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=early(save, cuts, 3),
+                              action=action,
                               screen=screen, logs=logs,
-                              wifi=wifi, update=update, override=override,
-                              overlay=overlay, rollback=rollback, updates=updates, check=check_main,
-                              update_main=update_main, alert_test=alert_test)
+                              wifi=wifi, update=early(update), override=override,
+                              overlay=early(overlay), rollback=rollback, updates=updates, check=check_main,
+                              update_main=early(update_main), alert_test=alert_test)
 
 
 # Fleet mode: units reached through their API
@@ -2616,7 +2645,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == ("GET", "/api/settings"):
             return self.json(200, schema())
         if route == ("POST", "/api/settings"):
-            ok, msg, key = save({str(k): v for k, v in data.items()})
+            ok, msg, key = LOCAL.save({str(k): v for k, v in data.items()})
             return self.json(200 if ok else 400, {"ok": True, "message": msg} if ok else {"error": msg, "key": key})
         if route == ("POST", "/api/action"):
             if data.get("action") not in ACTIONS:
@@ -2641,13 +2670,13 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = override(data.get("override"), data.get("for", ""), data.get("until", ""))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("POST", "/api/overlay"):
-            ok, msg = overlay(data.get("overlay"))
+            ok, msg = LOCAL.overlay(data.get("overlay"))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("GET", "/api/update"):
             return self.json(200, check_main())
         if route == ("POST", "/api/update"):
-            ok, msg = (update_main(str(data["main"])) if "main" in data else
-                       update(str(data.get("url", "")), str(data.get("sha256", ""))))
+            ok, msg = (LOCAL.update_main(str(data["main"])) if "main" in data else
+                       LOCAL.update(str(data.get("url", "")), str(data.get("sha256", ""))))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
         if route == ("POST", "/api/alert"):
             ok, msg = alert_test()
@@ -3112,6 +3141,17 @@ printf '%s\\n' "$*"
             time.sleep(1.2)
             assert os.path.exists(SUDO + ".term") and not os.path.exists(SUDO + ".late")  # TERM first, to all of it
             assert save({"BOARD_URL": "http://x"}) == (True, "Saved. Note: plain http", None)  # tvlink set's notes
+            # A change past the wait: answered at once, its outcome logged when it ends
+            slow = lambda changes: (time.sleep(0.4), (False, "Can't reach the unit", "WIFI1_SSID"))[1]
+            slow.__name__, log = "save", io.StringIO()
+            with contextlib.redirect_stderr(log):
+                assert early(slow, lambda c: 1, 3)({}) == (False, "Can't reach the unit", "WIFI1_SSID")
+                assert not log.getvalue()
+                assert early(slow, lambda c: 0.1, 3)({"WIFI1_SSID": "x"}) == (True, STILL, None)
+                time.sleep(0.5)
+            assert log.getvalue() == "save: failed: Can't reach the unit\n", log.getvalue()
+            assert early(lambda: (True, "x"), lambda: 0)() in ((True, STILL), (True, "x"))
+            assert cuts({"TUNNEL_TOKEN": ""}) == cuts({"WIFI2_PSK": "p"}) == 3 and cuts({"BOARD_URL": ""}) == EARLY
         finally:
             SUDO = real
     test_api()
