@@ -263,12 +263,17 @@ def save_state(ok, message, path=STATE):
     os.replace(tmp, path)
 
 
+def stamp(t, fmt="%Y-%m-%d %H:%M"):
+    """A time as people read it: in the unit's time zone with its code, eg 2026-12-11 14:17 AEDT."""
+    return time.strftime(f"{fmt} %Z", time.localtime(t))
+
+
 def status(path=STATE):
     """The last sync's result, one line."""
     try:
         with open(path) as f:
             s = json.load(f)
-        return f"{'OK' if s['ok'] else 'Failed'} {time.strftime('%H:%M', time.localtime(s['time']))}: {s['message']}"
+        return f"{'OK' if s['ok'] else 'Failed'} {stamp(s['time'], '%H:%M')}: {s['message']}"
     except (OSError, ValueError, KeyError, TypeError):
         return "not synced yet"
 
@@ -537,7 +542,8 @@ def test():
         state = os.path.join(root, "state.json")
         assert status(state) == "not synced yet"
         save_state(False, "c.png: checksum does not match; kept the set before", state)
-        assert re.fullmatch(r"Failed \d\d:\d\d: c\.png: checksum does not match; kept the set before", status(state))
+        assert re.fullmatch(r"Failed \d\d:\d\d \S+: c\.png: checksum does not match; kept the set before",
+                            status(state))
         # A manifest of a folder, read back
         src = os.path.join(root, "src")
         os.mkdir(src)

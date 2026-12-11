@@ -208,8 +208,9 @@ def read_override(path=None, now=None):
     return (power, end) if power in ("on", "off") and now < end <= now + MAX_OVERRIDE + 86400 else None
 
 
-def when(ts):
-    return time.strftime("%a %d %b %H:%M", time.localtime(ts))  # eg Tue 10 Nov 07:00
+def stamp(t, fmt="%Y-%m-%d %H:%M"):
+    """A time as people read it: in the unit's time zone with its code, eg 2026-12-11 14:17 AEDT."""
+    return time.strftime(f"{fmt} %Z", time.localtime(t))
 
 
 def override(args, path=None):
@@ -219,7 +220,7 @@ def override(args, path=None):
     path = path or OVERRIDE
     if not args:
         o = read_override(path)
-        return f"{o[0]} until {when(o[1])}" if o else "none"
+        return f"{o[0]} until {stamp(o[1], '%a %d %b %H:%M')}" if o else "none"
     if args != ["clear"]:
         if args[0] not in ("on", "off"):
             raise ValueError("Usage: sudo tvlink override [on|off [DURATION|until HH:MM]|clear]")
@@ -273,7 +274,7 @@ def override(args, path=None):
         if folder is not None:
             os.close(folder)
         os.close(lock)
-    return f"Override: TV {args[0]} until {when(end)}"
+    return f"Override: TV {args[0]} until {stamp(end, '%a %d %b %H:%M')}"
 
 
 def standby_mark(action, out):
@@ -352,7 +353,8 @@ class Power:
             arrived, self.last = presence(self.last, now, moving, self.idle)
         o = self.override() if self.trusted else None
         if (o and o[0]) != self.held:
-            print(f"Override: TV {o[0]} until {when(o[1])}" if o else f"Override over: back to POWER_MODE={self.mode}",
+            until = stamp(o[1], "%a %d %b %H:%M") if o else ""
+            print(f"Override: TV {o[0]} until {until}" if o else f"Override over: back to POWER_MODE={self.mode}",
                   flush=True)
             self.held = o and o[0]
             if not o and self.mode.startswith("manual"):  # its failed on, off or wake is not a manual mode's to resend

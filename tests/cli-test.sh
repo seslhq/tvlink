@@ -145,8 +145,9 @@ shift_js() { # conf line: the status.js the kiosk writes with it
   PATH=$t/kbin:$PATH TVLINK_CONF=$t/shift.conf TVLINK_STATUS=$t/status.js "$PWD/tvlink" kiosk >/dev/null 2>&1
   cat "$t/status.js" 2>/dev/null
 }
-check "status.js: shift true by default" grep -q '"shift":true})$' <(shift_js '')
-check "... false with SCREEN_SHIFT=0" grep -q '"shift":false})$' <(shift_js SCREEN_SHIFT=0)
+check "status.js: shift true by default" grep -q '"shift":true,' <(shift_js '')
+check "... false with SCREEN_SHIFT=0" grep -q '"shift":false,' <(shift_js SCREEN_SHIFT=0)
+check "... the zone code for the splash's times" grep -q '"tz":"AEDT"})$' <(TZ=Australia/Sydney shift_js '')
 cp "$t/conf.was" "$TVLINK_CONF"
 
 echo "== Boot files"
@@ -709,8 +710,9 @@ check "... another failure: sent" says '^Alert sent: install at 2026-01-03'
 echo '2026-01-03 03:30 failed, put back ' >"$TVLINK_LAST_INSTALL" && watch
 check "... a trailing space (no version): sent" says '^Alert sent: install at 2026-01-03 03:30 failed, put back$'
 watch; check "... once" no says Alert
-echo '2026-01-04 02:30 installed 0.1.1' >"$TVLINK_LAST_INSTALL" && watch && watch && watch
-check "... installed: back to normal" says '^Alert sent: back to normal: install at 2026-01-04 02:30 installed 0.1.1$'
+echo '2026-01-04 02:30 AEDT installed abc1234' >"$TVLINK_LAST_INSTALL" && watch && watch && watch
+check "... installed (a line with its zone): back to normal" \
+  says '^Alert sent: back to normal: install at 2026-01-04 02:30 AEDT installed abc1234$'
 # standby: tvlink-power marks when a standby first failed; an alert at 30 min, once, cleared as the others
 echo $(($(date +%s) - 600)) >"$TVLINK_STANDBY" && sent >/dev/null && watch
 check "standby: failing 10 min: nothing" no says standby
