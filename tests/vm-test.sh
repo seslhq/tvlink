@@ -482,6 +482,87 @@ check "cookie not Secure on plain HTTP" quiet test -z "$(cookie | grep '; Secure
 check "another site's name refused (DNS rebinding)" \
   test "$(http_code -H 'Host: rebind.example' http://127.0.0.1/login)" = 421
 check "... its own name answers" test "$(http_code -H "Host: $(hostname).local" http://127.0.0.1/login)" = 200
+# Pi heat: the VM has no thermal zone, fan or voltage monitor, so the real paths say Unknown
+web '/api/status?brief=1' >/dev/null
+check "Pi heat: Unknown in /api/status (no thermal zone)" python3 -c 'import json, sys
+h = json.load(open(sys.argv[1]))["heat"]
+sys.exit(not (h["text"] == "Unknown" and h["level"] == "unknown" and h["temp"] is None))' "$c/body"
+web / >/dev/null
+check "... a Pi Heat row on the Status page" grep -q '<dt>Pi Heat</dt>' "$c/body"
+# Alerts: a webhook stand-in on 127.0.0.1:8082 keeps each POST's JSON, one a line
+a=/run/tvlink-test-alert
+mkdir -p "$a" && : >"$a/got"
+systemctl -q is-active tvlink-test-alert || systemd-run -q --unit tvlink-test-alert python3 -c '
+import http.server, json, sys, time
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        time.sleep(0.3)  # keeps curl alive for the /proc sampler
+        with open(sys.argv[1] + "/got", "a") as f:
+            f.write(json.dumps(json.loads(body)) + "\n")
+        self.send_response(200)
+        self.end_headers()
+    def log_message(self, *a):  # request lines name the path: kept out of the journal
+        pass
+http.server.HTTPServer(("127.0.0.1", 8082), H).serve_forever()' "$a"
+within 10 quiet http_code http://127.0.0.1:8082/
+alerted() { # key=value...: a POST the stand-in got has them all
+  python3 -c 'import json, sys
+want = dict(a.split("=", 1) for a in sys.argv[2:])
+sys.exit(not any(all(str(j.get(k)) == v for k, v in want.items()) for j in map(json.loads, open(sys.argv[1]))))' \
+    "$a/got" "$@"
+}
+hook="http://127.0.0.1:8082/vm-$RANDOM$RANDOM" # its path a secret, as a webhook's is
+key=${hook##*/}
+out=$(printf 'ALERT_URL=%s\n' "$hook" | tvlink set --stdin 2>&1)
+check "ALERT_URL set on stdin, kept in tvlink.conf" grep -qF "$key" /boot/firmware/tvlink.conf
+check "... not shown back" no says "$key"
+web /api/settings >/dev/null
+check "... nor by the console API" no grep -qF "$key" "$c/body"
+check "... nor by tvlink show" test "$(grep -c '^ALERT_URL=(set)$' <(tvlink show))/$(grep -cF "$key" \
+  <(tvlink show))" = 1/0
+web /settings >/dev/null
+check "... Settings offers Send Test Alert" grep -q 'Send Test Alert' "$c/body"
+out=$(tvlink doctor)
+check "... tvlink doctor names its host alone" test "$(grep -c '^Alerts: 127\.0\.0\.1' <<<"$out")/$(grep -cF "$key" \
+  <<<"$out")" = 1/0
+cmdlines "$c/cmdlines" &
+sampler=$!
+sleep 1
+out=$(tvlink alert test 2>&1)
+check "tvlink alert test: sent" says '^Alert sent'
+check "... JSON with event test and the unit's name" alerted event=test state=test "unit=$(hostname)"
+w=$(mktemp -d) && mkdir "$w/hwmon" && echo 81200 >"$w/temp"
+hot() { TVLINK_WATCH=$w TVLINK_ALERTS=$w/alerts TVLINK_THERMAL=$w/temp TVLINK_HWMON=$w/hwmon tvlink "$@" 2>&1; }
+check "doctor: Pi heat from the thermal zone" grep -q '^Pi heat: 81\.2 °C, throttling' <(hot doctor)
+heats() { grep -c '"event": "heat"' "$a/got"; }
+: >"$a/got"
+out=$(hot watch)
+check "tvlink watch at 81.2 °C: a heat alert" alerted event=heat state=on
+check "... once while it stays" test "$(hot watch >/dev/null; heats)" = 1
+echo 86000 >"$w/temp"
+check "... again as it gets worse" test "$(hot watch >/dev/null; heats)/$(alerted event=heat severity=critical &&
+  echo critical)" = 2/critical
+echo 50000 >"$w/temp"
+check "... not cleared by one cool check" test "$(hot watch >/dev/null; heats)" = 2
+check "... back to normal after three" test "$(hot watch >/dev/null; hot watch >/dev/null; heats)/$(alerted \
+  event=heat state=off && echo off)" = 3/off
+kill "$sampler" && wait "$sampler" 2>/dev/null
+check "... its output not naming the URL" no says "$key" # the first watch's
+check "... curl seen by the sampler" grep -q '^curl .*-K -' "$c/cmdlines"
+check "... the URL on no command line (curl's included)" quiet test "$(grep -cF -- "$key" "$c/cmdlines")" = 0
+check "... nor in the journal" quiet test "$(journalctl -q -b | grep -cF -- "$key")" = 0
+echo 81200 >"$w/temp"
+systemctl stop tvlink-test-alert
+out=$(hot watch)
+check "a failed send says so" says '^Alert failed'
+check "... without the URL" no says "$key"
+check "... and keeps no state, to retry" test ! -e "$w/alerts/alert-heat"
+command rm -rf "$w" "$c/cmdlines"
+tvlink set ALERT_URL= >/dev/null
+out=$(tvlink alert test 2>&1)
+check "ALERT_URL cleared: tvlink alert test refuses" test "$?/$out" = "1/No ALERT_URL set"
+check "... tvlink doctor says none" grep -qx 'Alerts: none' <(tvlink doctor)
 }
 
 t_tunnel() {

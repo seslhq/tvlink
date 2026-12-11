@@ -11,7 +11,7 @@ service token.
 
 | Page | Shows or does |
 | --- | --- |
-| Overview | Every unit: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
+| Overview | Every unit: its last screenshot, its badge as on its TV (Live, Cached, Offline, Board not found, Clock not set, or what the splash shows; also with `OVERLAY_CORNER=off`), TV state, Pi heat (eg `52.1 °C, fan 3200 rpm`, amber when hot, red when throttling), when the fleet console last heard from it, and its version; Unreachable, with what it said last, when it does not answer |
 | Units | The units and their addresses; New Unit adds one, Remove forgets one |
 | A unit's pages | Click a unit: its Status, Settings, Actions, Logs, Wi-Fi and Update pages, the same pages as on the unit, served by the fleet console through the unit's API |
 
@@ -85,5 +85,8 @@ token. Nothing in tvlink depends on it: any domain on Cloudflare works the same 
 - What the fleet console last heard from each unit, and the screenshots, are kept in memory: after a restart, a unit
   that is down shows no last seen until it answers again.
 - Thumbnails are the units' full screenshots, fetched once per new screenshot.
-- No alerts: the overview shows the state when you look. Cloudflare's tunnel health notifications tell you when a
-  unit's tunnel goes down ([Cloudflare](cloudflare.md)).
+- The fleet console sends no alerts: the overview shows the state when you look. Each unit sends its own: set
+  `ALERT_URL` on every unit (the same webhook for all, or one per site), from its Settings page here, for heat,
+  undervoltage, a kiosk crashing in a loop, a tunnel down or a failed install
+  ([alerts](operations.md#alerts)). A unit that is off or offline can't send one: Cloudflare's tunnel health
+  notifications cover that ([Cloudflare](cloudflare.md)), so turn on both.
