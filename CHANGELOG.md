@@ -20,6 +20,18 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Tidier Settings Page
+
+`a041f5e`, 2026-12-11
+
+Settings come in sections, on and off settings are switches, and the day a unit takes OS updates can be set there.
+
+- New: **Update Day** in Settings: blank takes OS updates every night, a day takes them weekly, days after the
+  canaries.
+- Improved: **Settings** come in sections (Board, Local Content, Screen, TV Power, Remote Access and Alerts,
+  Maintenance), with a switch for each on and off setting, a time picker for times and *Save* always in view.
+- Improved: The **Logs** page leaves out Chromium's start-up noise.
+
 ## Zone Codes and Fewer Tokens to Copy
 
 `234b3fe`, 2026-12-11
