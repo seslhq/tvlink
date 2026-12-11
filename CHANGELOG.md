@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Back On Within Seconds
+
+`ccf26b8`, 2026-12-11
+
+A TV that turns itself off during on-hours comes back within about half a minute instead of five.
+
+- Improved: **TV power** notices a TV dropping its HDMI link in on-hours and wakes it about 10 s later, by CEC or IR;
+  `tvlink logs power` names the TV's own Auto Power Off as the likely cause.
+
 ## Stronger Console Passwords
 
 `bae7e25`, 2026-12-11
