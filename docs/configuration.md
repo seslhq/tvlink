@@ -65,7 +65,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `NTP_SERVER` | (blank) | Time servers, by name or address, separated by spaces, eg `ntp.example.com`, for a network that blocks public NTP; a wrong clock breaks HTTPS and the tunnel. Applied by `tvlink set` and at each boot. Blank: Debian defaults. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
 | `ALERT_URL` | (blank) | A webhook that gets the unit's alerts: a JSON POST with the message in `text` ([below](#alerts)). A secret, kept in this file like the Wi-Fi passwords; set it on stdin. Blank: no alerts. |
-| `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, days after the canaries, with whatever is newest then: canaries warn, they don't pin versions; hold a bad package by hand ([operations](operations.md#updates)). Hand edit only (not `tvlink set` or the console), then rerun install.sh. |
+| `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, days after the canaries, with whatever is newest then: canaries warn, they don't pin versions; hold a bad package by hand ([operations](operations.md#updates)). `tvlink set` (or the console's Update Day) rewrites the upgrade timer at once; a hand edit, at the next boot. |
 
 Settings that change `cmdline.txt` or `config.txt` (`RESOLUTION`, `HDMI_FORCE_HOTPLUG`, `POWER_METHOD`, the IR
 pins) say `Reboot to apply` when they do; `tvlink set` writes those files the same safe way as the settings file.

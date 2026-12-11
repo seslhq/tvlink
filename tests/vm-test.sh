@@ -196,7 +196,7 @@ python3 -c 'import PIL' 2>/dev/null || # reads the screenshots
 modprobe -r g_mass_storage 2>/dev/null
 networkctl reconfigure eth0 >/dev/null 2>&1 # Ethernet's route, if the Wi-Fi or hotspot checks stopped with it gone
 tvlink set POWER_METHOD=cec POWER_MODE=schedule IR_CODES=learned HDMI_FORCE_HOTPLUG=0 SOURCE=auto USB_CONTENT=0 \
-  CONTENT_URL= LAST_GOOD=0 BROWSER_RESTART= BOARD_URL= HOTSPOT=0 HOTSPOT_MIN=5 >/dev/null
+  CONTENT_URL= LAST_GOOD=0 BROWSER_RESTART= BOARD_URL= HOTSPOT=0 HOTSPOT_MIN=5 UPDATE_DAY= >/dev/null
 for u in tvlink tvlink-power tvlink-net tvlink-console; do
   check "$u running" within 10 systemctl -q is-active "$u"
 done
@@ -790,14 +790,17 @@ check "... cmdline.txt without it" quiet test "$(grep -c edid_firmware /boot/fir
 check "... initramfs without it" quiet test "$(initrd | grep -c tvlink-HDMI)" = 0
 # A conf edited on another computer: tvlink-boot applies it at the next boot
 conf=$(cat /boot/firmware/tvlink.conf)
-printf '\nHDMI_FORCE_HOTPLUG=1\nNTP_SERVER=ntp.example.com\n' >>/boot/firmware/tvlink.conf
+printf '\nHDMI_FORCE_HOTPLUG=1\nNTP_SERVER=ntp.example.com\nUPDATE_DAY=Thu\n' >>/boot/firmware/tvlink.conf
 systemctl restart tvlink-boot
+upgrades=/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf
 check "tvlink-boot: a hand-edited HDMI_FORCE_HOTPLUG reaches cmdline.txt" test "$(arg vc4.force_hotplug=1)" = 1
 check "... and NTP_SERVER timesyncd" grep -qx 'NTP=ntp.example.com' /etc/systemd/timesyncd.conf.d/tvlink.conf
+check "... and UPDATE_DAY the upgrade timer" grep -qx 'OnCalendar=Thu \*-\*-\* 02:30' "$upgrades"
 printf '%s\n' "$conf" >/boot/firmware/tvlink.conf
 systemctl restart tvlink-boot
-check "... edited back: both gone" test "$(arg vc4.force_hotplug=1)" = 0 -a \
+check "... edited back: all gone" test "$(arg vc4.force_hotplug=1)" = 0 -a \
   ! -e /etc/systemd/timesyncd.conf.d/tvlink.conf
+check "... the upgrade timer every night again" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$upgrades"
 }
 
 t_content() {

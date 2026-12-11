@@ -175,9 +175,11 @@ out=$("$PWD/tvlink" keys --json 2>/dev/null) # stdout only, as the console reads
 json() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.argv[2])' "$out" "$1"; }
 check "parses" json 'assert d["version"] and d["keys"]'
 check "lists every key tvlink show does" json "assert [k['key'] for k in d['keys']] == '$(tl show |
-  sed -n 's/=.*//p' | grep -vxE 'VERSION|UPDATE_DAY' | paste -sd' ' -)'.split()"
+  sed -n 's/=.*//p' | grep -vx VERSION | paste -sd' ' -)'.split()"
 check "a quote, backslash and dollar as given" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI1_SSID'] \
 == 'a #b\"c\\\\d\$x '"
+check "- in a list of choices: blank" json "assert {k['key']: k for k in d['keys']}['UPDATE_DAY']['choices'][:2] \
+== ['', 'Mon']"
 check "a tab kept" json "assert {k['key']: k['value'] for k in d['keys']}['WIFI2_SSID'] == 'a\\tb'"
 
 echo "== Local content, USB sticks and the read-only root"
@@ -582,6 +584,12 @@ out=$(TVLINK_NTP=$t/ntp/tvlink.conf tl set 'NTP_SERVER=ntp.example.com 192.0.2.1
 check "NTP_SERVER: timesyncd's drop-in" test "$(cat "$t/ntp/tvlink.conf")" = $'[Time]\nNTP=ntp.example.com 192.0.2.123'
 out=$(TVLINK_NTP=$t/ntp/tvlink.conf tl set NTP_SERVER=); check "... blank removes it" test ! -e "$t/ntp/tvlink.conf"
 out=$(tl set 'NTP_SERVER=a;b'); check "... not a name: refused" says 'NTP_SERVER is time servers'
+out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=Wed)
+check "UPDATE_DAY: weekly on that day at 02:30" grep -qx 'OnCalendar=Wed \*-\*-\* 02:30' "$t/ntp/up.conf"
+out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=wed); check "... not a day as written: refused" \
+  says 'UPDATE_DAY is Mon to Sun'
+out=$(TVLINK_UPGRADES=$t/ntp/up.conf tl set UPDATE_DAY=)
+check "... blank: every night" grep -qx 'OnCalendar=\*-\*-\* 02:30' "$t/ntp/up.conf"
 get() { "$PWD/get.sh" "$@" 2>&1; }
 out=$(get --force feature/x-1.2)
 check "get.sh: a branch with a slash goes on" says "Download failed: $gh/feature/x-1.2.tar.gz"
