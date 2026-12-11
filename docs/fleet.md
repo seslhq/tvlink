@@ -50,8 +50,9 @@ Update: copy the new `tvlink-console` over the old one and `sudo systemctl resta
    unit's console password, and, behind Access, the service token's client ID and secret
    ([Cloudflare](cloudflare.md#a-service-token-for-the-fleet-console)).
    The fleet console logs in to the unit with the password, as a browser would, makes its own API token there (named
-   `fleet` and its server's hostname, eg `fleet fleet-01`, on the unit's API Tokens page), logs out and forgets the
-   password. Or give an API token made on the unit's API Tokens page instead of the password.
+   `fleet` and its server's hostname, eg `fleet fleet-01`, listed as used by that fleet on the unit's API Tokens page,
+   at the foot of Settings), logs out and forgets the password. For a unit whose password you can't give, Use an API
+   token instead takes a token made on that page.
    To change one, remove it and add it again: added again with the password, its new token replaces the old one, so
    keep one entry per unit. A unit with its read-only root on keeps the token only until its next reboot: the Units
    page says so; turn the read-only root off first.
