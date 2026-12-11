@@ -28,6 +28,7 @@ export TVLINK_LOCKED=1
 # cut leaves the old file or the new one, never an empty one. Mode, file here, target; three at a time.
 put=(440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
   644 90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules 644 splash.html /usr/share/tvlink/splash.html
+  644 CHANGELOG.md /usr/share/tvlink/CHANGELOG.md
   755 tvlink-motd /etc/update-motd.d/50-tvlink)
 for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot; do
   put+=(755 "$f" "/usr/local/bin/$f")
