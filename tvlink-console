@@ -62,7 +62,20 @@ BADGE = os.path.join(os.path.dirname(STATUS), "badge.json")  # the agent's: the 
 THERMAL = "/sys/class/thermal/thermal_zone0/temp"  # the SoC's, millidegrees C; none in a VM
 HWMON = "/sys/class/hwmon"  # pwmfan (the Active Cooler's fan1_input, rpm), rpi_volt (in0_lcrit_alarm: undervoltage)
 ITERATIONS = 600_000  # PBKDF2-SHA256, OWASP's 2023 figure
-MIN_PASSWORD = 10
+MIN_PASSWORD, MAX_PASSWORD = 15, 256  # NIST SP 800-63B-4 for a password alone: 15 at least, 64 or more allowed
+# NIST's blocklist of common, expected and context-specific passwords: a new one must keep 8 characters once these
+# (and the unit's name), repeats and runs of 4 or more are taken out, as typed and with leet undone (p4$$w0rd).
+WEAK_WORDS = ("password", "passw0rd", "p@ssword", "passwort", "tvlink", "console", "admin", "administrator", "welcome",
+              "changeme", "letmein", "qwerty", "iloveyou", "raspberry", "default", "secret", "monkey", "dragon",
+              "sunshine", "football", "baseball", "superman", "batman", "starwars", "princess", "shadow", "master",
+              "trustno1", "hello", "login", "spring", "summer", "autumn", "winter")
+RUNS = ("abcdefghijklmnopqrstuvwxyz", "0123456789" * 3, "qwertyuiopasdfghjklzxcvbnm", "qwertyuiop", "asdfghjkl",
+        "zxcvbnm", "1qaz2wsx3edc4rfv5tgb6yhn7ujm8ik9ol0p", "qazwsxedcrfvtgbyhnujmikolp", "1q2w3e4r5t6y7u8i9o0p",
+        "!@#$%^&*()", "!qaz@wsx#edc$rfv%tgb^yhn&ujm*ik,(ol.)p;/", "q1w2e3r4t5y6u7i8o9p0", "qweasdzxc",
+        "a1b2c3d4e5f6g7h8i9j0", "1a2b3c4d5e6f7g8h9i0j")
+RUNS += tuple(r[::-1] for r in RUNS)
+LEET = str.maketrans("4@31!0$57", "aaeiiosst")
+SEPARATORS = re.compile(r"[\s\-_.,/+]")  # between words: they add little
 SESSION_TTL, KNOWN_TTL = 12 * 3600, 365 * 86400  # a session; a browser that has logged in (the shared limit spares it)
 TRIES, WINDOW = 5, 300  # failed logins or claims per client per 5 min; four times that from everyone
 MAX_CLIENTS = 10_000  # clients the login limit remembers, the stalest dropped first
@@ -1229,6 +1242,39 @@ def claim_code(gid=None, now=None):
         return code
 
 
+def hard_part(text, words):
+    """text without the words, repeats (aaa, abab, 123123: once) and runs of 4 or more (abcd, 4321, qwer)."""
+    for w in words:
+        text = text.replace(w, "")
+    text = re.sub(r"(.+?)\1+", r"\1", text)
+    i, rest = 0, ""
+    while i < len(text):
+        j = i
+        while j < len(text) and any(text[i:j + 1] in r for r in RUNS):
+            j += 1
+        if j - i >= 4:
+            i = j
+        else:
+            rest, i = rest + text[i], i + 1
+    return rest
+
+
+def password_problem(password, host=""):
+    """Why a new console password won't do, or None. NIST SP 800-63B-4: 15 to 256 characters (Unicode code points),
+    any characters (no rules on which), and not common, expected or the unit's own name (host)."""
+    if len(password) < MIN_PASSWORD:
+        return f"Use at least {MIN_PASSWORD} characters: a few unrelated words make a good one"
+    if len(password) > MAX_PASSWORD:
+        return f"Use at most {MAX_PASSWORD} characters"
+    parts = SEPARATORS.split(host.lower())
+    words = sorted({*WEAK_WORDS, "".join(parts), *(p for p in parts if len(p) > 3)} - {""}, key=len, reverse=True)
+    flat = SEPARATORS.sub("", password.lower())
+    plain = hard_part(flat, words)  # then leet undone: on the whole (p4ssw0rd), and on what's left (m0nk3y1234)
+    if min(len(plain), len(hard_part(flat.translate(LEET), words)), len(hard_part(plain.translate(LEET), words))) < 8:
+        return "Too easy to guess: choose one that isn't a common password, a run or repeat, or the unit's name"
+    return None
+
+
 def claim(code, password, repeat):
     """Set the first password with the claim code: an error, or None."""
     with CLAIM_LOCK:
@@ -1238,8 +1284,8 @@ def claim(code, password, repeat):
             return "The claim code has expired"
         if not code_matches(code, (read_file(os.path.join(RUN, "claim")) or "").strip()):
             return "Wrong claim code"
-        if len(password) < MIN_PASSWORD:
-            return f"Use at least {MIN_PASSWORD} characters"
+        if problem := password_problem(password, socket.gethostname()):
+            return problem
         if password != repeat:
             return "The passwords don't match"
         write_file(os.path.join(STATE, "password"), hash_password(password) + "\n")
@@ -1880,8 +1926,9 @@ class Handler(BaseHTTPRequestHandler):
                 f'<div class="field"><label for="code">Claim Code</label><input id="code" name="code" '
                 f'autocomplete="off" autocapitalize="characters" placeholder="ABC-123" required></div>'
                 f'<div class="field"><label for="password">New Password</label><input type="password" id="password" '
-                f'name="password" autocomplete="new-password" minlength="{MIN_PASSWORD}" required>'
-                f'<p class="hint">At least {MIN_PASSWORD} characters.</p></div>'
+                f'name="password" autocomplete="new-password" minlength="{MIN_PASSWORD}" '
+                f'required><p class="hint">At least {MIN_PASSWORD} characters, any you like: a few unrelated words '
+                f'make a good one. Not a common password or the unit\'s name.</p></div>'
                 f'<div class="field"><label for="repeat">Repeat Password</label><input type="password" id="repeat" '
                 f'name="repeat" autocomplete="new-password" required></div><button>{title}</button>'
                 f'</form>{self.plain()}</div>')
@@ -2704,17 +2751,31 @@ def test():
         # It expires: gone from its file (and so the splash), and a claim then fails; a restart makes a new one
         assert claim_code(now=CLAIM["until"]) == "" and not os.path.exists(os.path.join(tmp, "claim"))
         CLAIM["until"] = time.monotonic() - 1
-        assert claim(code, "long enough pw", "long enough pw") == "The claim code has expired"
+        assert claim(code, "four word phrase", "four word phrase") == "The claim code has expired"
         CLAIM["until"] = None
         code = claim_code(-1)
         assert code and CLAIM["until"] > time.monotonic() + CLAIM_MIN * 60 - 60
-        assert claim("AAA-AAA" if code != "AAA-AAA" else "BBB-BBB", "long enough pw", "long enough pw") == \
+        assert claim("AAA-AAA" if code != "AAA-AAA" else "BBB-BBB", "four word phrase", "four word phrase") == \
             "Wrong claim code"
         assert claim(code, "short", "short").startswith("Use at least")
-        assert claim(code, "long enough pw", "other one") == "The passwords don't match"
-        assert claim(code, "long enough pw", "long enough pw") is None and claimed()
-        assert check_password("long enough pw", read_file(os.path.join(tmp, "password")))
-        assert claim_code() == "" and claim(code, "long enough pw", "long enough pw") == "Already claimed"
+        assert claim(code, "four word phrase", "other one") == "The passwords don't match"
+        assert claim(code, "password", "password").startswith("Use at least 15")  # NIST SP 800-63B-4
+        for weak in ("password1234567", "passwordpassword", "123456789012345", "qwertyuiopasdfgh",
+                     "aaaaaaaaaaaaaaaa", "Tvlink-Console-2026", "lobby-tv-01 lobby", "1qaz2wsx3edc4rfv",
+                     "welcome 1234567890", "p@ssword!!!!!!!!!", "Pass Word 12345678", "p-a-s-s-w-o-r-d-1",
+                     "Pa$$w0rd12345678", "P4ssw0rd2026!!!!", "qwertyuiop123456", "aaaaaaaaaaaaaaab",
+                     "baseball12345678", "password !@#$%^&*", "1qaz!QAZ2wsx@WSX", "112233445566778899",
+                     "m0nk3ysh4d0w12345678", "q1w2e3r4t5y6u7i8", "a1b2c3d4e5f6g7h8", "Summer2024Summer2024"):
+            assert password_problem(weak, "lobby-tv-01").startswith("Too easy"), weak
+        for fine in ("four word phrase", "correct horse battery staple", "пароль из четырёх слов",
+                     "7mQ#kd2!xPz9v4L", "#%&*!)(?<>~^]{|", "".join(chr(0x1F600 + 7 * i) for i in range(15)),
+                     "\u0915\u094b\u0908 \u092c\u093e\u0924 \u0928\u0939\u0940\u0902 \u0939\u0948"):
+            assert password_problem(fine, "lobby-tv-01") is None, fine
+        assert password_problem("k3!" + "zq9#Lm2v" * 31 + "x") is None  # 252: well past NIST's 64
+        assert password_problem("k3!" + "zq9#Lm2v" * 32 + "x").startswith("Use at most 256")
+        assert claim(code, "four word phrase", "four word phrase") is None and claimed()
+        assert check_password("four word phrase", read_file(os.path.join(tmp, "password")))
+        assert claim_code() == "" and claim(code, "four word phrase", "four word phrase") == "Already claimed"
         test_server(tmp)
     assert duration(59) == "0 min" and duration(3700) == "1 h 1 min" and duration(90000) == "1 d 1 h"
     # Overrides: only these arguments reach sudo; a time wins over a length; clear takes none
@@ -2781,7 +2842,7 @@ def test_server(tmp):
     password again for a token, a negative Content-Length, slow clients and too many at once."""
     import http.client
     global check_password, overlay_on
-    stored = hash_password("long enough pw", 1000)
+    stored = hash_password("four word phrase", 1000)
     write_file(os.path.join(tmp, "password"), stored + "\n")
     checked, real, tunnel = [], check_password, [None]
     host_ro, overlay_on = overlay_on, lambda: False  # the host's root may be overlayfs (CI's container is)
@@ -2814,7 +2875,7 @@ def test_server(tmp):
         csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
         login = lambda pw, **h: call("POST", "/login", f"csrf={csrf}&password={pw}",
                                      **{"Cookie": cookie, "Content_Type": form, **h})
-        code, cookies, _, _ = login("long+enough+pw")
+        code, cookies, _, _ = login("four+word+phrase")
         known = next(c.split(";")[0] for c in cookies if c.startswith("tvlink_known="))
         session = next(c.split(";")[0] for c in cookies if c.startswith("tvlink="))
         assert code == 303 and known == f"tvlink_known={known_mark(stored)}" and "Max-Age" in cookies[1]
@@ -2835,9 +2896,9 @@ def test_server(tmp):
         for i in range(4 * TRIES - TRIES):
             assert "Wrong password" in login("x", Cf_Connecting_IP=f"198.51.100.{i}")[2]
         assert Quiet.limiter.busy()  # 20 failures from everyone: a new browser is refused, a known one gets in
-        code, _, page, _ = login("long+enough+pw", Cf_Connecting_IP="203.0.113.9")
+        code, _, page, _ = login("four+word+phrase", Cf_Connecting_IP="203.0.113.9")
         assert code == 401 and "a browser that has logged in here before" in page
-        code, _, page, _ = login("long+enough+pw", Cf_Connecting_IP="203.0.113.9", Cookie=f"{cookie}; {known}")
+        code, _, page, _ = login("four+word+phrase", Cf_Connecting_IP="203.0.113.9", Cookie=f"{cookie}; {known}")
         assert code == 303, page
         assert call("GET", "/login", Host="attacker.example")[0] == 200  # through the tunnel: any name
         tunnel[0] = None
@@ -2848,7 +2909,7 @@ def test_server(tmp):
         *_, h = call("GET", "/api/tokens", Cookie=session)
         api = lambda body: call("POST", "/api/tokens", json.dumps(body), Cookie=session, X_CSRF_Token=h["X-CSRF-Token"])
         assert api({"name": "x"})[0] == 403 and api({"name": "x", "password": "nope"})[0] == 403
-        code, _, page, _ = api({"name": "x", "password": "long enough pw"})
+        code, _, page, _ = api({"name": "x", "password": "four word phrase"})
         assert code == 200 and json.loads(page)["token"].startswith("tvl_") and "warning" not in json.loads(page)
         # Under the read-only root a revocation is undone at the next boot: the answer says so
         ro, overlay_on = overlay_on, lambda: True
@@ -2928,7 +2989,7 @@ def test_api():
             assert call("GET", "/api/tokens", **bearer)[0] == 200
             unit = Remote("unit", {"url": f"http://127.0.0.1:{srv.server_port}", "token": ""})
             try:  # a fleet adding it with a console password: there is none yet
-                unit.enrol("long enough pw")
+                unit.enrol("four word phrase")
                 raise AssertionError("enrolled unclaimed")
             except UnitError as err:
                 assert "claim it first" in str(err), err
@@ -2936,7 +2997,7 @@ def test_api():
             code, page, h = call("GET", "/claim")
             anon, csrf, right = cookie(h), csrf_of(page), claim_code()
             post = lambda c, t=csrf: call("POST", "/claim", urllib.parse.urlencode(
-                {"csrf": t, "code": c, "password": "long enough pw", "repeat": "long enough pw"}), Cookie=anon,
+                {"csrf": t, "code": c, "password": "four word phrase", "repeat": "four word phrase"}), Cookie=anon,
                 Content_Type=form)
             assert "The form expired" in post(right, "x")[1] and not claimed()
             for _ in range(TRIES):
@@ -2946,7 +3007,7 @@ def test_api():
             code, _, h = post(right)
             assert code == 303 and h["Location"] == "/" and claimed()
             session = cookie(h)
-            write_file(os.path.join(STATE, "password"), hash_password("long enough pw", 1000) + "\n")  # faster
+            write_file(os.path.join(STATE, "password"), hash_password("four word phrase", 1000) + "\n")  # faster
             # A fleet's token, made with the console password as a browser would: logged out after; made again, it
             # replaces the old one of the same name
             try:
@@ -2955,13 +3016,13 @@ def test_api():
             except UnitError as err:
                 assert str(err) == "unit refused the console password: Wrong password", err
             n = len(Api.sessions.data)
-            first, warning = unit.enrol("long enough pw")
+            first, warning = unit.enrol("four word phrase")
             fleet = Api.tokens.check(first)
             assert first.startswith("tvl_") and fleet.startswith("fleet ") and len(Api.sessions.data) == n
             assert warning == ""
             overlay_on = lambda: True  # the read-only root: the unit's warning comes back with the token
             try:
-                second, warning = unit.enrol("long enough pw")
+                second, warning = unit.enrol("four word phrase")
             finally:
                 overlay_on = lambda: False
             assert "undone at the next reboot" in warning, warning
@@ -3029,7 +3090,7 @@ def test_api():
             assert code == 500 and json.loads(page) == {"error": "Not a commit"}, (code, page)
             write_file(SUDO, f'#!/bin/sh\ncat >/dev/null\nprintf "root %s\\n" "$*" >>"{log}"\n', 0o755)
             # A token made with a session (the password again), then revoked: refused from then on
-            code, page, _ = call("POST", "/api/tokens", json.dumps({"name": "phone", "password": "long enough pw"}),
+            code, page, _ = call("POST", "/api/tokens", json.dumps({"name": "phone", "password": "four word phrase"}),
                                  Cookie=session, X_CSRF_Token=hx)
             phone = {"Authorization": f"Bearer {json.loads(page)['token']}"}
             assert code == 200 and call("GET", "/api/tokens", **phone)[0] == 200

@@ -16,8 +16,10 @@ one-time code, so someone on the network who can't see the TV can't take the uni
 1. Find the code. The splash shows it with the console's address, eg `Console: http://tv-lobby-01.local Code: K7M-4QX`.
    A unit already showing its page puts it on screen with `sudo tvlink identify`; on the unit, `sudo tvlink console
    claim` prints it.
-2. Open the address (or `http://<IP>` where `.local` names don't resolve), enter the code and choose a password of at
-   least 10 characters. The code then stops working and leaves the splash.
+2. Open the address (or `http://<IP>` where `.local` names don't resolve), enter the code and choose a password: 15
+   to 256 characters, any you like (a few unrelated words make a good one), but not a common password, a run or
+   repeat (`1234...`, `abab...`), or the unit's name, as NIST SP 800-63B-4 asks of a password that is the only factor.
+   The code then stops working and leaves the splash. A password set before these rules still logs in.
 
 The code works for an hour after the console starts (at boot), then leaves the splash, so a unit put to work without
 being claimed can't be claimed later by whoever sees its TV. For a new code, restart the unit (unplug it and plug it
