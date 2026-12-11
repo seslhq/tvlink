@@ -16,7 +16,8 @@ UA="tvlink/$VERSION (+https://github.com/seslhq/tvlink)" # every request tvlink 
 CONF=${TVLINK_CONF:-/boot/firmware/tvlink.conf}
 CONTENT=${TVLINK_BOOT:-/boot/firmware}/tvlink # local content on the card (the CLI test widens it)
 # Keys tvlink set may change. CEC is read only as the old switch: CEC=0 with no POWER_METHOD means none.
-KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD IR_CODES IR_TX_PIN"
+KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION_PIN POWER_METHOD INPUT_RETURN IR_CODES"
+KEYS+=" IR_TX_PIN"
 KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER SCREEN_SHIFT WIFI_COUNTRY WIFI1_SSID WIFI1_PSK"
 KEYS+=" WIFI2_SSID WIFI2_PSK HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD"
 KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL UPDATE_DAY AUTO_UPDATE"
@@ -69,7 +70,7 @@ BOARD_URL='' SOURCE=auto SLIDE_SECONDS=10 FIT=contain POWER_MODE=schedule TV_ON=
 # shellcheck disable=SC2034
 MOTION_PIN=17 CEC=1 RESOLUTION=1920x1080@60 UPDATE_DAY='' AUTO_UPDATE=0 OVERLAY_CORNER=bottom-right POWER_METHOD=''
 # shellcheck disable=SC2034
-IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0 SCREEN_SHIFT=1
+IR_CODES=learned IR_TX_PIN=18 IR_RX_PIN=23 HDMI_FORCE_HOTPLUG=0 SCREEN_SHIFT=1 INPUT_RETURN=0
 # shellcheck disable=SC2034
 USB_CONTENT=0 CONTENT_URL='' CONTENT_SYNC_MIN=15 LAST_GOOD=0 BROWSER_RESTART='' HOTSPOT=0 HOTSPOT_MIN=5
 for k in $KEYS CEC; do printf -v "DEF_$k" %s "${!k}"; done # defaults: read_conf and tvlink keys
@@ -90,6 +91,8 @@ IDLE_MIN|number|Idle Minutes|Motion modes: quiet minutes before standby or the n
 MOTION_PIN|number|Motion Pin|GPIO (BCM number) wired to the motion sensor.
 POWER_METHOD|cec ir signal none|Power Method|How the Pi turns the TV on and off. cec: HDMI-CEC. ir: infrared codes. \
 signal: the HDMI signal off and on. none: never touch the TV.
+INPUT_RETURN|number|Input Return|CEC: minutes the TV may show another device in on-hours before it goes back to \
+this one. 0: never.
 IR_CODES|BRANDS learned|IR Codes|Built-in power codes for a TV brand, or learned: recorded with tvlink ir learn.
 IR_TX_PIN|number|IR Transmitter Pin|GPIO (BCM number) driving the IR LED. A change needs a reboot.
 IR_RX_PIN|number|IR Receiver Pin|GPIO (BCM number) of the IR receiver, to learn codes. Blank: none. Reboot to apply.
@@ -217,6 +220,7 @@ check_conf() {
   [[ $TV_ON =~ ^(([01]?[0-9]|2[0-3]):[0-5][0-9])?$ ]] || { echo "TV_ON ignored: not HH:MM" >&2; TV_ON=06:00; }
   [[ $TV_OFF =~ ^(([01]?[0-9]|2[0-3]):[0-5][0-9])?$ ]] || { echo "TV_OFF ignored: not HH:MM" >&2; TV_OFF=22:00; }
   [[ $IDLE_MIN =~ ^[0-9]+$ ]] || IDLE_MIN=15
+  [[ $INPUT_RETURN =~ ^[0-9]+$ ]] || INPUT_RETURN=0
   [[ $MOTION_PIN =~ ^([2-9]|1[0-9]|2[0-7])$ ]] ||
     { echo "MOTION_PIN ignored: not a GPIO from 2 to 27" >&2; MOTION_PIN=17; }
   [[ $SLIDE_SECONDS =~ ^[1-9][0-9]{0,4}$ ]] || SLIDE_SECONDS=10
@@ -505,6 +509,35 @@ tv_cec() {
     else
       echo "$dev: no answer"
     fi
+  done
+}
+
+# CEC: which input the TV shows, from the device that answers Request Active Source: pi (this unit's address), other
+# and its address, none (no answer: this unit, which the kernel does not answer for, the TV's own tuner or apps, or the
+# TV in standby), or unknown (no CEC). input: claim the TV's input (Active Source) for this unit.
+cec_source() {
+  local devs dev out pa
+  devs=$(cec_devs 2>/dev/null) || { echo unknown; return; }
+  cec_lock || { echo unknown; return; }
+  for dev in $devs; do
+    cec-ctl -d "$dev" --playback >/dev/null 2>&1 || continue
+    pa=$(cec-ctl -d "$dev" | awk '/Physical Address/ {print $NF; exit}')
+    out=$(cec-ctl -d "$dev" --to 15 --request-active-source 2>/dev/null | awk '/phys-addr:/ {print $2; exit}')
+    [ -n "$out" ] || continue
+    if [ "$out" = "$pa" ]; then echo pi; else echo "other $out"; fi
+    return
+  done
+  echo none
+}
+cec_input() {
+  local devs dev pa
+  devs=$(cec_devs) || return 1
+  cec_lock || { echo "CEC busy (another tvlink held it for 30 s): nothing sent" >&2; return 1; }
+  for dev in $devs; do
+    cec-ctl -d "$dev" --playback >/dev/null 2>&1
+    pa=$(cec-ctl -d "$dev" | awk '/Physical Address/ {print $NF; exit}')
+    if cec_send -d "$dev" --to 15 --active-source phys-addr="$pa"; then echo "$dev: input claimed"; else
+      echo "$dev: no answer"; fi
   done
 }
 
@@ -1572,7 +1605,7 @@ set_check() {
         die "POWER_MODE is always, schedule, motion, manual or manual+motion"
         mode=$value ;;
       TV_ON | TV_OFF) [[ -z $value || $value =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || die "$key is HH:MM, eg 06:00" ;;
-      IDLE_MIN) [[ $value =~ ^[0-9]+$ ]] || die "IDLE_MIN is a whole number" ;;
+      IDLE_MIN | INPUT_RETURN) [[ $value =~ ^[0-9]+$ ]] || die "$key is a whole number" ;;
       MOTION_PIN) [[ $value =~ ^([2-9]|1[0-9]|2[0-7])$ ]] || die "MOTION_PIN is a GPIO from 2 to 27 (BCM number)"
         pin=$value ;;
       POWER_METHOD) [[ $value =~ ^(cec|ir|signal|none)$ ]] || die "POWER_METHOD is cec, ir, signal or none"
@@ -1726,6 +1759,8 @@ case $1 in
   browser) browser ;;
   on | off | wake) tv "$1" ;;
   status) status ;;
+  source) cec_source ;;
+  input) cec_input ;;
   show) show ;;
   net) net ;;
   doctor) doctor ;;

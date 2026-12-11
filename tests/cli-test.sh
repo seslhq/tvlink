@@ -532,6 +532,15 @@ out=$(cec status); check "... root with no lock: unknown, nothing asked" says '^
 out=$(PATH=$t/user:$PATH cec status); check "... not root: asked without the lock, which it can't open" says '^on$'
 out=$(PATH=$t/user:$PATH cec on)
 check "... and tvlink on the same, not CEC busy" says 'cec0: TV already on'
+# tvlink source: the device answering Request Active Source, against this unit's address (TL_SRC: the answer)
+# shellcheck disable=SC2016 # the stub's own $
+printf '#!/bin/sh\ncase "$*" in *request-active*) [ -z "$TL_SRC" ] || printf "\\tphys-addr: %%s\\n" "$TL_SRC" ;;
+  *active-source*) printf "\\tSequence: 1\\n" ;; *) echo "Physical Address : 1.0.0.0" ;; esac\n' >"$t/cbin/cec-ctl"
+unset lock
+out=$(TL_SRC=2.0.0.0 cec source); check "tvlink source: another device" says '^other 2.0.0.0$'
+out=$(TL_SRC=1.0.0.0 cec source); check "... this unit" says '^pi$'
+out=$(TL_SRC='' cec source); check "... no answer: none" says '^none$'
+out=$(cec input); check "tvlink input: this unit's input claimed" says 'cec0: input claimed'
 # tvlink net: profiles in a folder here; nmcli and nm-online note their calls.
 mkdir -p "$t/run/NetworkManager/system-connections" "$t/nbin"
 for c in nmcli nm-online iw; do

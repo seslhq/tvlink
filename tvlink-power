@@ -311,7 +311,7 @@ def tv(action):
     answered). A hung cec-ctl raises after 60 s and systemd restarts the service, which resumes from STARTED."""
     p = subprocess.run([CLI, action], stdout=subprocess.PIPE, text=True, timeout=60)
     out = p.stdout.strip()
-    if action == "status":
+    if action in ("status", "source"):
         return out
     if out:
         print(out, flush=True)
@@ -324,7 +324,7 @@ class Power:
     runs this loop itself. cut_end: when the post-power-cut window ends (after_power_cut)."""
 
     def __init__(self, mode, on, off, idle, cut_end, tv=tv, pir=None, clock=clock_ok, override=read_override,
-                 wall=datetime.now, mono=time.monotonic, mark=mark_cut, link=hdmi_link):
+                 wall=datetime.now, mono=time.monotonic, mark=mark_cut, link=hdmi_link, ret=0):
         self.mode, self.on, self.off, self.idle, self.cut_end, self.tv, self.pir = mode, on, off, idle, cut_end, tv, pir
         self.clock, self.override, self.wall, self.mono, self.mark = clock, override, wall, mono, mark
         self.link, self.linked, self.dropped = link, None, None  # HDMI hotplug; when it dropped in on-time
@@ -337,6 +337,7 @@ class Power:
         self.cut_try = 0.0  # manual modes: the next post-cut wake
         self.hold_until = mono() + CUT  # ... how long it may wait for the clock to judge an off override
         self.last = mono()  # manual+motion: anyone here at a start (power cut, reboot, tvlink set) is already here
+        self.ret, self.next_src, self.away, self.missed = ret, 0.0, None, 0  # INPUT_RETURN (s): since when on another
 
     def set_cut(self, end):
         self.cut_end = end
@@ -429,7 +430,33 @@ class Power:
             self.send(action, now)
         elif self.retry and now >= self.retry[1]:
             self.send(self.retry[0], now)
+        # INPUT_RETURN: on-hours alone (no motion wake), no override, the clock set; else the wait starts over
+        back = self.ret and want and not self.held and self.trusted and want_on(self.mode, self.wall(), self.on,
+                                                                                  self.off, None, 0)
+        if not back:
+            self.away, self.missed = None, 0
+        elif not action and not self.retry and now >= self.next_src:
+            self.input_return(now)
         self.next_check, self.prev = nxt or check_at(action, now, self.next_check), want
+
+    def input_return(self, now):
+        """INPUT_RETURN, in on-hours with no override, once a minute: the TV on another device's input for ret s is
+        switched back to this one. No answer twice in a row (this unit, the TV's own apps, standby) starts it over."""
+        self.next_src = now + 60
+        seen = self.tv("source") or ""
+        if not seen.startswith("other"):
+            self.missed = 0 if seen == "pi" else self.missed + 1
+            if seen == "pi" or self.missed >= 2:
+                self.away = None
+            return
+        self.missed = 0
+        if self.away is None:
+            self.away = now
+            print(f"TV on another input ({seen[6:]}): back to this one in {self.ret // 60} min", flush=True)
+        elif now - self.away >= self.ret:
+            print("TV still on another input: switching it back", flush=True)
+            if self.tv("input") is not None:  # else tried again at the next check
+                self.away = None
 
     def manual(self, now, arrived):
         """Manual modes with no override. After a power cut, wake the TV (it may still be starting up) every 30 s for
@@ -490,7 +517,9 @@ def main():
         if glob.glob("/dev/cec*"):
             break
         time.sleep(1)
-    power = Power(mode, on, off, idle, cut_end, pir=pir)
+    ret = conf.get("INPUT_RETURN", "0")
+    ret = int(ret) * 60 if ret.isdigit() and method == "cec" else 0
+    power = Power(mode, on, off, idle, cut_end, pir=pir, ret=ret)
     if mode.startswith("manual"):
         print(f"POWER_MODE={mode} by {method}: "
               + ("power cut, waking the TV" if cut_end > time.monotonic() else "leaving the TV alone"), flush=True)
@@ -570,7 +599,7 @@ def test():
         motion_detected = False
 
     def sim(mode, method="cec", hours=24, cut=0.0, power="on", answers=None, fails=(), at=None, every=30,
-            clock=lambda t: True, override=lambda t: None, pir=None, link=lambda t, tv: None):
+            clock=lambda t: True, override=lambda t: None, pir=None, link=lambda t, tv: None, ret=0, source=None):
         """main()'s loop (Power) from 03:00 for hours, a tick every `every` s, with a fake TV: what each method reports
         (CEC the truth, IR nothing, signal the last send) or answers(t, power); the sends numbered in fails fail;
         at(t, tv) changes things first. Returns the sends as (seconds, action), a failed one marked !, the windows
@@ -578,6 +607,8 @@ def test():
         t, tvs, sent, marks, log = [0], {"power": power}, [], [], io.StringIO()
 
         def fake(action):
+            if action == "source":
+                return source(t[0]) if source else "none"
             if action == "status":
                 if answers:
                     return answers(t[0], tvs["power"])
@@ -592,7 +623,7 @@ def test():
         with contextlib.redirect_stdout(log):
             p = Power(mode, six, ten, 900, cut, tv=fake, pir=pir, clock=lambda: clock(t[0]),
                       override=lambda: override(t[0]), wall=lambda: d(3) + timedelta(seconds=t[0]), mono=lambda: t[0],
-                      mark=marks.append, link=lambda: link(t[0], tvs))
+                      mark=marks.append, link=lambda: link(t[0], tvs), ret=ret)
             while t[0] < hours * 3600:
                 if at:
                     at(t[0], tvs)
@@ -600,6 +631,26 @@ def test():
                 t[0] += every
         return sent, marks, log.getvalue()
     hour = lambda t: (3 + t // 3600) % 24
+    # INPUT_RETURN: another device's input from 04:00 to 05:00 is switched back after 10 min; none without it, under an
+    # override, or off-hours; no answer twice (the TV's own apps, say) starts the wait over
+    away = lambda t: "other 2.0.0.0" if 3600 <= t < 7200 else "pi"
+    for kw, want in (({}, []), ({"ret": 600}, [10]), ({"ret": 600, "override": lambda t: ("on", 2e9)}, []),
+                     ({"ret": 600, "mode": "schedule"}, [])):
+        kw = {"mode": "always", **kw}
+        got = [t // 60 % 60 for t, a in sim(kw.pop("mode"), hours=3, source=away, **kw)[0] if a == "input"]
+        assert got[:1] == want, (kw, got)
+    flaky = lambda t: "none" if t in range(3900, 4020) else away(t)  # two misses at 05 and 06 past
+    got = [t // 60 for t, a in sim("always", hours=3, ret=600, source=flaky)[0] if a == "input"]
+    assert got[:1] == [67 + 10], got  # seen again at 07 past
+    # an override from 04:05 to 04:30 starts the wait over; a claim that failed is sent again a minute later; a
+    # motion wake off-hours (someone always there) never switches
+    held = lambda t: ("on", 2e9) if 3900 <= t < 5400 else None
+    got = [t // 60 % 60 for t, a in sim("always", hours=3, ret=600, source=away, override=held)[0] if a == "input"]
+    assert got[:1] == [40], got
+    got = [(t // 60 % 60, a) for t, a in sim("always", hours=3, ret=600, source=away, fails=(1,))[0] if "input" in a]
+    assert got[:2] == [(10, "input!"), (11, "input")], got
+    here = type("Pir", (), {"motion_detected": True})()
+    assert not [a for t, a in sim("motion", hours=3, ret=600, source=away, pir=here)[0] if a == "input"]
     # Each method through a day from a power cut at 03:00, the TV back on by itself after the cut, and turned off at
     # 12:00 (the remote; the console for signal).
     for mode in ("always", "schedule", "motion"):

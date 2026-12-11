@@ -43,6 +43,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `TV_ON` | `06:00` | Start of on-hours, Pi local time. Blank: always on. |
 | `TV_OFF` | `22:00` | End of on-hours. Earlier than `TV_ON` runs past midnight. |
 | `IDLE_MIN` | `15` | `motion`: minutes without motion before standby outside on-hours. `manual+motion`: quiet minutes before motion wakes the TV again. |
+| `INPUT_RETURN` | `0` | `cec`: minutes the TV may show another device's input in on-hours (always, schedule, motion; not a motion wake outside them) before the Pi takes it back. Checked each minute; an override, or the end of on-hours, starts the wait over; never in the manual modes, nor when the TV is on its own apps or tuner (they don't answer over CEC). `0`: never |
 | `MOTION_PIN` | `17` | GPIO (BCM number, 2 to 27) wired to the motion sensor's output; not an IR pin with `ir`. |
 | `POWER_METHOD` | `cec` | How the Pi turns the TV on and off: `cec`, `ir`, `signal` or `none` ([below](#power-methods)). The old `CEC=0` still means `none` when this key is absent. |
 | `IR_CODES` | `learned` | `ir`: a brand's built-in codes (`lg`, `samsung`, `sony`, `toshiba`), or `learned` (`tvlink ir learn`). |
