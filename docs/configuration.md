@@ -189,6 +189,10 @@ Every power mode works with every method; only what the Pi can learn about the T
 - `ir` codes: built-in discrete codes for `lg`, `samsung`, `sony` and `toshiba` (sources in `tvlink`), sent three
   times 40 ms apart. Other brands, or a model that ignores them, use learned codes
   ([learning](setup.md#ir-transmitter-and-receiver)). `sudo tvlink ir test on` sends once.
+- `ir` remote (Actions, `sudo tvlink key KEY`): the arrows, OK, Back, Home, Menu, volume, Mute and Input, once a
+  press (Sony's three times, as its TVs want). Built in for Samsung (all), LG (no Home), Sony (no Menu) and Toshiba
+  (volume, Mute and Input only); a key with no code: `sudo tvlink ir learn KEY`, used where the brand has none.
+  CEC can't do this: most TVs ignore keys from the devices on their inputs (a 2021 Samsung did).
   Panasonic (Kaseikyo, which `ir-ctl` can't encode), Philips, Hisense and TCL have no built-in codes: learn them.
 - `signal`: the Pi knows only what it sent. A signal turned off from the console in on-time comes back within 5 min;
   a TV turned off with its own remote still has a signal, so the Pi can't wake it. The signal also comes on whenever

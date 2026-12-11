@@ -86,7 +86,10 @@ CLAIM_BRAKE = 1  # s each claim try waits while everyone's failures are past the
 MAX_CONNS, MAX_PER_CLIENT, READ_SECS = 64, 16, 30  # connections at once, from one address; s to send a whole request
 TUNNEL_USER = "tvlink-tunnel"  # cloudflared's (tvlink-tunnel.service): only its requests name the visitor
 HOSTS = os.environ.get("TVLINK_CONSOLE_HOSTS", "").replace(",", " ").split()  # more names it answers to
-ACTIONS = ("reload", "identify", "screenshot", "on", "off", "reboot")
+ACTIONS = ("reload", "identify", "screenshot", "on", "off", "input", "reboot")
+# The remote on Actions (tvlink key, its IR_KEYS), laid out as a TV remote: arrows round OK, then the rest
+KEYS = {"up": "Up", "left": "Left", "ok": "OK", "right": "Right", "down": "Down", "back": "Back", "home": "Home",
+        "menu": "Menu", "volume-down": "Volume Down", "mute": "Mute", "volume-up": "Volume Up", "input": "Input"}
 LOGS = {"kiosk": "Kiosk", "power": "TV Power", "net": "Network", "tunnel": "Tunnel", "console": "Console",
         "update": "Installs and OS Updates", "recovery": "Recovery (Watch, Nightly Reboot, Boot Files)"}
 # POWER_METHOD: its name, and what TV On and TV Off do with it
@@ -716,6 +719,13 @@ def action(name):
     return run(name, timeout=60)
 
 
+def key(name):
+    """(ok, message): one key of the TV's remote by infrared."""
+    if not isinstance(name, str) or name not in KEYS:  # a list or object from JSON can't even be looked up
+        return False, f"key is one of {', '.join(KEYS)}"
+    return run("key", name, timeout=20)
+
+
 def override_args(power, length="", at=""):
     """tvlink override's arguments: power on, off or clear; for a length (eg 4h) or until a time (HH:MM, which wins);
     neither: until the next TV On or TV Off. Raises ValueError."""
@@ -840,7 +850,7 @@ def cuts(changes):
 
 
 LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=early(save, cuts, 3),
-                              action=action,
+                              action=action, key=key,
                               screen=screen, logs=logs,
                               wifi=wifi, update=early(update), override=override,
                               overlay=early(overlay), rollback=rollback, updates=updates, check=check_main,
@@ -1212,6 +1222,9 @@ class Remote:
     def action(self, name):
         return self.done(*self.json("POST", "/api/action", {"action": name}, timeout=90))
 
+    def key(self, name):
+        return self.done(*self.json("POST", "/api/key", {"key": name}, timeout=30))
+
     def override(self, power, length="", at=""):
         return self.done(*self.json("POST", "/api/override", {"override": power, "for": length, "until": at},
                                     timeout=90))
@@ -1533,6 +1546,12 @@ button.danger { background: var(--bad); color: var(--ink); }
 .actions { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
 .actions .card { display: flex; flex-direction: column; align-items: flex-start; }
 .actions .card p { margin: .25rem 0 .75rem; font-size: .9rem; flex: 1; }
+.remote { display: grid; gap: .5rem; grid-template-columns: repeat(3, minmax(0, 8.5rem)); grid-template-areas:
+  ". up ." "left ok right" ". down ." "back home menu" "volume-down mute volume-up" ". input ."; }
+.remote button { padding: .6rem .25rem; } .k-up { grid-area: up; } .k-left { grid-area: left; }
+.k-ok { grid-area: ok; } .k-right { grid-area: right; } .k-down { grid-area: down; } .k-back { grid-area: back; }
+.k-home { grid-area: home; } .k-menu { grid-area: menu; } .k-volume-down { grid-area: volume-down; }
+.k-mute { grid-area: mute; } .k-volume-up { grid-area: volume-up; } .k-input { grid-area: input; }
 .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
 .flash { padding: .6rem .9rem; border-radius: .4rem; margin-bottom: 1rem; background: var(--panel);
   border-left: 4px solid var(--paper); white-space: pre-wrap; }
@@ -1724,6 +1743,36 @@ JS = """"use strict";
   document.addEventListener("input", update);
   document.addEventListener("change", update);
   update(); // values a browser restored on reload fire no event
+})();
+// The remote on Actions: each key sent as it is pressed, the page kept (without this script, each press reloads it)
+(() => {
+  const form = document.querySelector("form[data-remote]");
+  if (!form) return;
+  const toast = Object.assign(document.createElement("div"), {className: "toast"});
+  toast.setAttribute("role", "status");
+  document.body.append(toast);
+  let hide, chain = Promise.resolve();
+  const send = async body => {
+    let r;
+    try {
+      const res = await fetch(form.action, {method: "POST", headers: {Accept: "application/json"}, body});
+      r = (res.headers.get("Content-Type") || "").startsWith("application/json") ? await res.json() :
+        {ok: false, message: res.redirected || res.status === 403 ? "logged out or the page expired: reload it" :
+          `HTTP ${res.status}`};
+    } catch {
+      r = {ok: false, message: "can't reach the console"};
+    }
+    toast.textContent = r.message || r.error;
+    toast.classList.toggle("bad", !r.ok);
+    toast.classList.add("on");
+    clearTimeout(hide);
+    hide = setTimeout(() => toast.classList.remove("on"), r.ok ? 2000 : 10000);
+  };
+  form.addEventListener("submit", ev => { // one press at a time, in order: Down, Down, OK must reach the TV so
+    ev.preventDefault();
+    const body = new URLSearchParams(new FormData(form, ev.submitter)); // the key pressed: known only now
+    chain = chain.then(() => send(body));
+  });
 })();
 """
 
@@ -2383,6 +2432,11 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and "override" in form:
             ok, msg = self.unit.override(form["override"], form.get("for", ""), form.get("until", ""))
             return self.flash_back(self.base + "/actions", msg, not ok)
+        if method == "POST" and "key" in form:  # the remote: answered in JSON for console.js, so the page stays
+            ok, msg = self.unit.key(form["key"])
+            if "application/json" in self.headers.get("Accept", ""):
+                return self.json(200 if ok else 400, {"ok": ok, "message": msg})
+            return self.flash_back(self.base + "/actions", msg, not ok)
         if method == "POST":
             action, back = form.get("action", ""), form.get("back")
             back = back if back in (self.base + "/", self.base + "/actions") else self.base + "/actions"
@@ -2392,11 +2446,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.flash_back(back, msg, not ok)
         flash, bad = self.take_flash()
         sch = self.unit.schema()
-        _, on, off = METHODS.get(power_method(sch), METHODS["cec"])
+        method = power_method(sch)
+        _, on, off = METHODS.get(method, METHODS["cec"])
         cards = [("reload", "Reload Page", "Reloads the page on the TV."),
                  ("identify", "Identify", "The unit's name and IP across the TV for up to a minute."),
                  ("screenshot", "Take Screenshot", "What the TV shows now, on the Status page."),
                  ("on", "TV On", on), ("off", "TV Off", off + " The power mode may wake it again.")]
+        if method == "cec":
+            cards.append(("input", "Show This Unit", "Switches the TV to this unit's input now, from any other."))
         csrf = csrf_input(self.sess)
         body = '<div class="actions">' + "".join(
             f'<form method="post" action="{self.base}/actions" class="card">{csrf}<strong>{label}</strong><p>{hint}</p>'
@@ -2404,9 +2461,20 @@ class Handler(BaseHTTPRequestHandler):
         body += ('<div class="card"><strong>Reboot</strong><p>The TV shows the splash for about a minute.</p>'
                  + self.confirm("Reboot", "Reboot now? The TV shows the splash for about a minute.",
                                 f"{self.base}/actions", "action", "reboot", "Reboot Now") + '</div></div>')
+        if method == "ir":
+            body += self.remote_form(setting(sch, "IR_CODES") or "learned")
         s = self.unit.status(brief=True)
         body += self.override_form(sch, s.get("override", "unknown")) + self.overlay_form(s.get("overlay", "unknown"))
         self.reply(200, self.page("Actions", body, "/actions", flash, bad))
+
+    def remote_form(self, codes):
+        """The Remote section (Power Method ir): the TV remote's keys, each sent by infrared as it is pressed."""
+        keys = "".join(f'<button name="key" value="{k}" class="quiet k-{k}">{label}</button>'
+                       for k, label in KEYS.items())
+        return (f'<h2>Remote</h2><form method="post" action="{self.base}/actions" class="card" data-remote>'
+                f'{csrf_input(self.sess)}<p>The TV remote\'s keys, sent by infrared ({e(codes)} codes). A key with '
+                f'no code for this TV: learn it from its remote (sudo tvlink ir learn KEY).</p>'
+                f'<div class="remote">{keys}</div></form>')
 
     def confirm(self, label, question, action, name, value, button=None, cls="danger", extra=""):
         """A button that asks first, in a dialog over the page (a popover: no script): its confirm button posts
@@ -2781,6 +2849,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200, logs((which,) if which else LOGS))
         if route == ("GET", "/api/wifi"):
             return self.json(200, wifi())
+        if route == ("POST", "/api/key"):
+            ok, msg = LOCAL.key(data.get("key"))
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
         if route == ("POST", "/api/override"):
             ok, msg = override(data.get("override"), data.get("for", ""), data.get("until", ""))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg} if ok else {"error": msg})
@@ -3614,6 +3685,31 @@ def test_api():
             assert calls() == []
             code, _, h = call("POST", "/actions", f"csrf={hx}&action=identify", Cookie=session, Content_Type=form)
             assert code == 303 and calls() == ["tvlink identify"]
+            # Show This Unit with CEC (the default); the Remote with ir instead
+            page = call("GET", "/actions", Cookie=session)[1]
+            assert 'value="input">Show This Unit</button>' in page and "<h2>Remote</h2>" not in page
+            cli = read_file(CLI)
+            write_file(CLI, '#!/bin/sh\necho \'{"version": "", "keys": [{"key": "POWER_METHOD", "value": "ir"}, '
+                       '{"key": "IR_CODES", "value": "samsung"}]}\'\n', 0o755)
+            page = call("GET", "/actions", Cookie=session)[1]
+            assert "<h2>Remote</h2>" in page and "(samsung codes)" in page and "Show This Unit" not in page
+            assert page.count('<button name="key"') == len(KEYS) and "data-remote" in page
+            write_file(CLI, cli, 0o755)
+            calls()
+            # Each key: in JSON for console.js (the page stays), else back to the page; only the remote's keys
+            code, page, _ = call("POST", "/actions", f"csrf={hx}&key=up", Cookie=session, Content_Type=form,
+                                 Accept="application/json")
+            assert code == 200 and json.loads(page)["ok"] is True and calls() == ["tvlink key up"], page
+            code, _, h = call("POST", "/actions", f"csrf={hx}&key=mute", Cookie=session, Content_Type=form)
+            assert code == 303 and h["Location"] == "/actions" and calls() == ["tvlink key mute"]
+            code, page, _ = call("POST", "/actions", f"csrf={hx}&key=reboot", Cookie=session, Content_Type=form,
+                                 Accept="application/json")
+            assert code == 400 and "key is one of" in json.loads(page)["message"] and calls() == []
+            assert call("POST", "/actions", "key=up", Cookie=session, Content_Type=form)[0] == 403 and calls() == []
+            code, page, _ = call("POST", "/api/key", json.dumps({"key": "volume-up"}), **bearer)
+            assert code == 200 and json.loads(page)["ok"] is True and calls() == ["tvlink key volume-up"], page
+            code, page, _ = call("POST", "/api/key", json.dumps({"key": ["up"]}), **bearer)
+            assert code == 400 and "key is one of" in json.loads(page)["error"] and calls() == []
             # A revoke with no name (a broken client): no such token, not an error
             for body in (f"csrf={hx}", f"csrf={hx}&revoke=nope"):
                 code, _, h = call("POST", "/tokens", body, Cookie=session, Content_Type=form)
@@ -3628,6 +3724,8 @@ def test_api():
         save({"IDLE_MIN": "5"})
         for name in ACTIONS:
             action(name)
+        key("volume-up")
+        assert key("../x") == (False, f"key is one of {', '.join(KEYS)}")
         for args in (("on",), ("off", "4h"), ("on", "", "07:00"), ("clear",)):
             override(*args)
         overlay("on")
@@ -3642,7 +3740,10 @@ def test_api():
         assert updates("hold", "-x") == updates("stop") == (
             False, "updates is pause or resume, or hold or unhold with a package name")
         made = calls()
-        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
+        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 1 + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
+        cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink")
+        if os.path.exists(cli):  # the remote's keys are tvlink's
+            assert sorted(re.search(r'^IR_KEYS="([^"]*)"', read_file(cli), re.M)[1].split()) == sorted(KEYS)
         sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink-console.sudoers")
         if os.path.exists(sudoers):  # beside us in the repo, not once installed
             alias = re.search(r"^Cmnd_Alias TVLINK_CONSOLE = (.*)$", read_file(sudoers).replace("\\\n", " "), re.M)
@@ -3825,6 +3926,7 @@ def test_fleet():
     n = len(seen)
     assert fast.screen()[0] == b"\xff\xd8JPEG" and len(seen) == n  # the same screenshot is fetched once
     assert fast.action("reload") == (True, "did reload")
+    assert fast.key("up") == (True, "did None") and seen[-1][0] == "/fast/api/key"
     assert fast.save({"OVERLAY_CORNER": "middle"}) == (False, "OVERLAY_CORNER is ...", "OVERLAY_CORNER")
     waits = []  # the fleet waits longer than the unit lets tvlink set run, a first tunnel token included
     rec = Remote("rec", at("rec"))
