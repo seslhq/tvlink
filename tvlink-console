@@ -173,6 +173,12 @@ class Store:
             return {}
 
 
+def token_use(name):
+    """Who a token is for, by its name: a fleet's own (Remote.enrol names it fleet HOST), else made here, for a script
+    or a fleet given it: the console can't tell which."""
+    return f"The fleet on {name[6:]}" if name.startswith("fleet ") and name[6:] else "Made here"
+
+
 class Tokens(Store):
     """API tokens by name, stored as SHA-256 only. The token itself is shown once, when made."""
 
@@ -947,7 +953,8 @@ class Remote:
             raise UnitError(f"{self.name} does not answer to the name in its URL: use its tunnel, its IP or "
                             "NAME.local, or add the name to TVLINK_CONSOLE_HOSTS on the unit (docs/console.md)")
         if code == 401 and ctype == "application/json":
-            raise UnitError(f"{self.name} refused its API token: make a new one on its API Tokens page")
+            raise UnitError(f"{self.name} refused its API token: remove it on Units and add it again, with its "
+                                "console password or a new API token")
         if ctype != "application/json":
             raise UnitError(f"{self.name} answered HTTP {code}, not as a tvlink console" +
                             (": check its Cloudflare Access service token" if code == 403 else ""))
@@ -1344,7 +1351,7 @@ e = html.escape
 MARK = ('<svg viewBox="0 0 174 110" aria-hidden="true"><rect x="7" y="10" width="160" height="90" rx="16" fill="none" '
         'stroke="currentColor" stroke-width="14"/><circle cx="141" cy="74" r="12" fill="#2FD07A"/></svg>')
 NAV = (("/", "Status"), ("/settings", "Settings"), ("/actions", "Actions"), ("/logs", "Logs"), ("/wifi", "Network"),
-       ("/update", "Update"), ("/changelog", "Changelog"), ("/tokens", "API Tokens"))
+       ("/update", "Update"), ("/changelog", "Changelog"))  # API Tokens: from Settings, as few need them
 FLEET_NAV = (("/", "Overview"), ("/units", "Units"))
 CSS = """:root { --ink: #0E1116; --paper: #F4F6F8; --muted: #9AA4B2; --live: #2FD07A; --warn: #F5A524; --bad: #F04438;
   --panel: #171B22; --line: #2A303A; color-scheme: dark; }
@@ -2018,7 +2025,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not m[2]:
                     return self.redirect(f"/u/{m[1]}/")
                 self.unit, self.base, self.name = Remote(m[1], units[m[1]]), f"/u/{m[1]}", m[1]
-                self.nav = [(self.base + href, label) for href, label in NAV if href not in ("/tokens", "/changelog")]
+                self.nav = [(self.base + href, label) for href, label in NAV if href != "/changelog"]
                 handler, path = unit.get(m[2]), m[2]
         else:
             handler = {**unit, "/tokens": self.tokens_page, "/tokens/new": self.token_new_page,
@@ -2232,6 +2239,10 @@ class Handler(BaseHTTPRequestHandler):
             flash, bad = sch["error"], True
         form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra, not wifi,
                                   "" if wifi else now_line(self.unit.on_screen()))
+        if not wifi and not self.base:  # the unit's API tokens, few need: from here rather than the menu
+            n = len(self.tokens.list())
+            body += (f'<h2>API Tokens</h2><section><p>{n or "No"} token{"" if n == 1 else "s"}, for fleet consoles '
+                     'and scripts. <a href="/tokens">API Tokens</a></p></section>')
         if any(k["key"] == "ALERT_URL" for k in keys):  # the Send Test Alert button's form
             form_html += (f'<form id="alert-test" method="post" action="{self.base}{path}">{csrf_input(self.sess)}'
                           '</form>')
@@ -2422,17 +2433,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.flash_back("/tokens", f"Revoked {name}" + (f". {RO_NOTE}" if overlay_on() else ""), False)
         flash, bad = self.take_flash()
         rows = "".join(
-            f'<tr><td>{e(t["name"])}</td><td>{e(t["created"])}</td><td>'
-            + self.confirm("Revoke", f"Revoke {e(t['name'])}? Whatever uses it can no longer reach the unit.",
-                           "/tokens", "revoke", t["name"], cls="quiet") + '</td></tr>'
-            for t in self.tokens.list()) or '<tr><td colspan="3">None Yet</td></tr>'
-        body = ('<p>For fleet management and scripts: send <code>Authorization: Bearer TOKEN</code> to /api/. A token '
-                'can do anything the console can.</p>'
+            f'<tr><td>{e(t["name"])}</td><td>{e(token_use(t["name"]))}</td><td>{e(t["created"])}</td><td>'
+            + self.confirm("Revoke", f"Revoke {e(t['name'])}? Whatever uses it can no longer reach the unit"
+                           + (": that fleet then needs the unit added again." if token_use(t["name"]) != "Made here"
+                              else "; a fleet given it then needs the unit added again."), "/tokens", "revoke",
+                           t["name"], cls="quiet") + '</td></tr>'
+            for t in self.tokens.list()) or '<tr><td colspan="4">None</td></tr>'
+        body = ('<p>A fleet console makes its own when the unit is added there with the console password; make one '
+                'here for a script, which sends <code>Authorization: Bearer TOKEN</code> to /api/. A token can do '
+                'anything the console can, updates included: treat it as root on the unit.</p>'
                 + (f'<p class="hint">Tokens made or revoked now: {e(RO_NOTE)}</p>' if overlay_on() else "") +
                 '<p><a class="button" href="/tokens/new">New Token</a></p>'
-                f'<section><table><thead><tr><th>Name</th><th>Created</th><th></th></tr></thead><tbody>{rows}</tbody>'
-                f'</table></section>')
-        self.reply(200, self.page("API Tokens", body, "/tokens", flash, bad))
+                '<section><table><thead><tr><th>Name</th><th>Used By</th><th>Created</th><th></th></tr></thead>'
+                f'<tbody>{rows}</tbody></table></section><p><a href="/settings">Back to Settings</a></p>')
+        self.reply(200, self.page("API Tokens", body, "/settings", flash, bad))
 
     def token_new_page(self, method, form):
         flash = ""
@@ -2446,14 +2460,15 @@ class Handler(BaseHTTPRequestHandler):
                         f'<p class="hint">Copy it now: it is shown only once.'
                         f'{" " + e(RO_NOTE) if overlay_on() else ""}</p></section>'
                         f'<p><a href="/tokens">Back to API Tokens</a></p>')
-                return self.reply(200, self.page("New Token", body, "/tokens"))
+                return self.reply(200, self.page("New Token", body, "/settings"))
             except ValueError as err:
                 flash = str(err)
         body = (f'<form method="post" action="/tokens/new" class="card">{csrf_input(self.sess)}<div class="field">'
-                f'<label for="name">Name</label><input id="name" name="name" maxlength="40" placeholder="fleet" '
-                f'value="{e(form.get("name", ""))}" required></div>{self.password_field()}<button>Create Token</button>'
-                f'</form>')
-        self.reply(400 if flash else 200, self.page("New Token", body, "/tokens", flash, bool(flash)))
+                f'<label for="name">Name</label><input id="name" name="name" maxlength="40"'
+                f' placeholder="backup-script"'
+                f' value="{e(form.get("name", ""))}" required></div>{self.password_field()}'
+                '<button>Create Token</button></form>')
+        self.reply(400 if flash else 200, self.page("New Token", body, "/settings", flash, bool(flash)))
 
     # Fleet mode
 
@@ -2461,7 +2476,7 @@ class Handler(BaseHTTPRequestHandler):
         units = self.units.load()
         if not units:
             return self.reply(200, self.page("Overview", '<p>No units yet. <a href="/units/new">Add the first one</a>: '
-                                             'its address and an API token made in its console.</p>', "/"))
+                                             'its address and its console password.</p>', "/"))
         cards = []
         for name, (s, err) in sorted(poll(units).items()):
             seen = SEEN.get(name)
@@ -2518,16 +2533,22 @@ class Handler(BaseHTTPRequestHandler):
                    "HTTP)."),
                   ("password", "Console Password", "password", "", "The one you log in to the unit's console with. "
                    "The fleet uses it once to make its own API token on the unit, and does not keep it."),
-                  ("token", "API Token", "password", "tvl_...", "Or a token made on the unit's API Tokens page."),
                   ("access_id", "Access Client ID", "text", "", "Optional: a Cloudflare Access service token in front "
                    "of the unit."),
                   ("access_secret", "Access Client Secret", "password", "", "Optional, with the client ID.")]
-        body = (f'<form method="post" action="/units/new" class="card">{csrf_input(self.sess)}' + "".join(
+        show = lambda fs: "".join(
             f'<div class="field"><label for="{k}">{label}</label><input type="{t}" id="{k}" name="{k}" '
             f'placeholder="{p}" autocomplete="{"new-password" if t == "password" else "off"}"'  # no saved login
             + (f' value="{e(form.get(k, ""))}"' if t == "text" else "") +
             f'{" required" if k in ("name", "url") else ""}><p class="hint">{hint}</p></div>'
-            for k, label, t, p, hint in fields) + '<div class="field"><label class="check"><input type="checkbox" '
+            for k, label, t, p, hint in fs)
+        body = (f'<form method="post" action="/units/new" class="card">{csrf_input(self.sess)}{show(fields[:3])}'
+                f'<details class="more"{" open" * bool(form.get("token"))}><summary>Use an API token instead</summary>'
+                + show([("token", "API Token", "password", "tvl_...", "Made on the unit (Settings, API Tokens), for "
+                         "a unit you can't give the password for: name it fleet and this server's hostname to have the "
+                         "unit list it as this fleet's. Leave Console Password blank.")])
+                + f'</details>{show(fields[3:])}'
+            + '<div class="field"><label class="check"><input type="checkbox" '
             f'name="plain"{" checked" if form.get("plain") else ""}> Plain HTTP</label><p class="hint">For an http:// '
             'URL: the console password or API token then crosses the network unencrypted, so on a trusted network '
             'only.</p></div>'
@@ -3358,6 +3379,17 @@ def test_api():
             assert code == 200 and call("GET", "/api/tokens", **phone)[0] == 200
             assert call("DELETE", "/api/tokens/phone", Cookie=session, X_CSRF_Token=hx)[0] == 200
             assert call("GET", "/api/tokens", **phone)[0] == 401
+            # API Tokens: off the menu, reached from Settings; a fleet's own token named as such
+            Api.tokens.create("fleet fleet-01")
+            page = call("GET", "/tokens", Cookie=session)[1]
+            assert '<td>fleet fleet-01</td><td>The fleet on fleet-01</td>' in page and "<td>Made here</td>" in page
+            assert "that fleet then needs the unit added again" in page
+            assert 'href="/tokens"' not in page.split("<main")[0]  # not in the menu
+            page = call("GET", "/settings", Cookie=session)[1]
+            assert '<h2>API Tokens</h2><section><p>2 tokens, for fleet consoles' in page and 'href="/tokens"' in page
+            assert "API Tokens" not in call("GET", "/wifi", Cookie=session)[1]
+            Api.tokens.revoke("fleet fleet-01")
+            calls()  # the pages' own status reads
             # The pages' forms: without the session's token refused, nothing run
             assert call("POST", "/actions", "action=reboot", Cookie=session, Content_Type=form)[0] == 403
             assert call("POST", "/actions", f"csrf={hx}x&action=reboot", Cookie=session, Content_Type=form)[0] == 403

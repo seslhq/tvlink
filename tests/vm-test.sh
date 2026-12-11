@@ -720,6 +720,8 @@ web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-fleet >/dev/null
 web -H "X-CSRF-Token: $t" -d "{\"name\": \"vm-fleet\", \"password\": \"$PASSWORD\"}" /api/tokens >/dev/null
 token=$(field token)
 fweb /units/new >/dev/null
+check "fleet: New Unit asks for the console password, a token only on request" grep -q \
+  '<summary>Use an API token instead</summary><div class="field"><label for="token">' "$c/body"
 f=$(csrf)
 check "fleet: an http unit only when Plain HTTP is ticked" test "$(fweb -d "csrf=$f" -d name=vm-unit \
   -d url=http://127.0.0.1 -d "token=$token" /units/new)" = 400
@@ -736,6 +738,8 @@ check "fleet: adds the unit with its console password" test "$(fweb -d "csrf=$f"
 check "... the unit's Status page through it" test "$(fweb /u/vm-unit2/)" = 200
 web /api/tokens >/dev/null
 check "... with the token it made on the unit" grep -qF "\"name\": \"$fname\"" "$c/body"
+web /tokens >/dev/null
+check "... named on its API Tokens page as the fleet's" grep -qF "<td>$fname</td><td>The fleet on " "$c/body"
 check "... but not the password" no grep -qF ": \"$PASSWORD\"" "$UNITS"
 fweb -d "csrf=$f" -d remove=vm-unit2 /units >/dev/null
 web -H "X-CSRF-Token: $t" -X DELETE "/api/tokens/${fname// /%20}" >/dev/null
