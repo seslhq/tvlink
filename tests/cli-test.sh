@@ -67,6 +67,7 @@ out=$(printf 'WIFI1_PSK=%s\n' "$(printf 'ab%.0s' {1..32})" | tl set --stdin); ch
 out=$(tl set 'BOARD_URL=https://e.example/d?f[0]=1&a={x,y}'); check "BOARD_URL with [ ] and { } saved" \
   setting 'BOARD_URL=https://e.example/d?f[0]=1&a={x,y}'
 check "... probed as it is, not as curl ranges" grep -qx -- -gsS "$t/curl.args"
+check "... as tvlink and its version" grep -qx "tvlink/[^ ]* (+https://github.com/seslhq/tvlink)" "$t/curl.args"
 out=$(tl set BOARD_URL=http://e.example/); check "... plain http: a note" says '^Note: BOARD_URL is plain http'
 tl set BOARD_URL= >/dev/null
 out=$(TL_FAIL=1 tl set IDLE_MIN=5); check "a part that can't restart: says so" says "can't restart tvlink-power"
