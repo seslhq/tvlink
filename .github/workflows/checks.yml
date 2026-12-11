@@ -16,7 +16,9 @@ jobs:
       LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
     steps:
       # Unpinned on purpose: Trixie's versions stay fixed within the release, and the archive is signed
-      - run: apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd git
+      - run: >-
+          apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd git
+          ca-certificates
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
