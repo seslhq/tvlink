@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Back to the Board
+
+`42fb33e`, 2026-12-11
+
+A TV left on another device's input in on-hours goes back to the board by itself after a while.
+
+- New: **Input Return** (`INPUT_RETURN`, Settings, *TV Power*, CEC only) takes the TV back after that many minutes
+  on another input; an override, or the end of on-hours, starts the wait over.
+
 ## Updates Itself Overnight
 
 `402ba12`, 2026-12-11
