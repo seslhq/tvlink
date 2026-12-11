@@ -120,6 +120,10 @@ out=$(tl set "WIFI1_SSID=$(printf '\342\202\254%.0s' {1..12})"); check "... of 1
   says 'at most 32 bytes'
 out=$(tl set "WIFI1_SSID=$(printf 'x%.0s' {1..32})"); check "... of 32 taken" says '^WIFI1_SSID=x'
 out=$(printf 'WIFI1_PSK=1234567\n' | tl set --stdin); check "a password of 7 refused" says 'WIFI1_PSK is 8 to 63'
+flock "$TVLINK_LOCK" sleep 4 & sleep 0.5 # another change under way
+start=$(date +%s) && out=$(printf 'WIFI1_PSK=1234567\n' | tl set --stdin)
+check "... at once, not after another change" test $(($(date +%s) - start)) -le 2
+wait
 out=$(printf 'WIFI1_PSK=%s\n' "$(printf 'g%.0s' {1..64})" | tl set --stdin); check "... 64 that aren't hex too" \
   says 'WIFI1_PSK is 8 to 63'
 out=$(tl set IR_TX_PIN=23 IR_RX_PIN=23); check "IR_TX_PIN and IR_RX_PIN the same: refused" says "can't be the same"
@@ -563,7 +567,7 @@ case "$*" in *20241/ready*) ;; *) exit 22 ;; esac
 ' "$t" "$t" >"$t/flap/curl"
 : >"$t/flap/cloudflared"
 chmod 755 "$t"/flap/*
-flap() { PATH=$t/flap:$PATH TVLINK_WAIT=${TVLINK_WAIT:-2} TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
+flap() { PATH=$t/flap:$PATH TVLINK_WAIT=${TVLINK_WAIT:-2} TVLINK_GRACE=0 TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
 tl set WIFI1_SSID=Office >/dev/null
 touch "$t/up"
 out=$(flap set WIFI1_SSID=Typo); check "Wi-Fi changed, the unit unreachable after: the old network back" \
