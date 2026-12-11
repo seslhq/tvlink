@@ -117,7 +117,7 @@ plus the `X-CSRF-Token` header on changes (every page sends the token in that re
 | `GET /api/logs?part=kiosk` | | `{"kiosk": "..."}`; `part` is `kiosk`, `power`, `net`, `tunnel`, `console`, `update` or `recovery`; without it, all of them |
 | `GET /api/wifi` | | `networks`: `ssid`, `signal` (%), `security` |
 | `POST /api/update` | `{"url": "https://github.com/seslhq/tvlink/archive/COMMIT.tar.gz", "sha256": "..."}`; `url` may be the commit alone; with a session, also `"password"` | `ok` and `message` (the install started); `400` with `"ok": false` and its `message` (eg a bad checksum, not a commit, an install already running); `403` with a session and no or a wrong password |
-| `GET /api/update` | | Where `main` is on GitHub: `main` (commit), `date`, `subject`, `installed` (the unit's commit) and `current`; or `error` |
+| `GET /api/update` | | Where `main` is on GitHub: `main` (commit), `date` (the unit's local time, to the minute), `subject`, `installed` (the unit's commit), `current` and `behind` (commits on main it lacks, or null); or `error` |
 | `POST /api/update` | `{"main": "COMMIT"}`: the commit `GET /api/update` found; with a session, also `"password"` | As above; `400` if `main` has moved on since |
 | `POST /api/rollback` | `{}`; with a session, `{"password": "..."}` | `ok` and `message` (the rollback started), or `400` (eg none kept) |
 | `POST /api/updates` | `{"updates": "pause"}` or `resume`; `{"updates": "hold", "package": "chromium"}` or `unhold` | `ok` and `message`, or `400` with `error` |

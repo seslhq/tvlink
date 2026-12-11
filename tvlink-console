@@ -16,6 +16,7 @@ own password, claim code (/run/tvlink-fleet/claim) and units list (/var/lib/tvli
 import base64
 import collections
 import concurrent.futures
+import datetime
 import grp
 import hashlib
 import hmac
@@ -681,20 +682,34 @@ def update(url, sha256):
     return run("update", url.strip(), sha256.strip().lower(), timeout=330)
 
 
+def github(url):
+    """JSON from GitHub's API."""
+    req = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json", "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
 def check_main():
-    """main on GitHub against the installed commit: {main, date, subject, installed, current}, or {error}."""
+    """main on GitHub against the installed commit: {main, date (local, to the minute), subject, installed, current,
+    behind (commits on main the unit lacks, or None)}, or {error}."""
     installed = schema().get("version") or ""  # the commit, or dev from a copied folder
-    req = urllib.request.Request(MAIN_API, headers={"Accept": "application/vnd.github+json", "User-Agent": UA})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            d = json.load(r)
+        d = github(MAIN_API)
         main, c = d["sha"], d["commit"]
-        found = {"main": main, "date": c["committer"]["date"][:10], "subject": c["message"].splitlines()[0]}
+        when = datetime.datetime.fromisoformat(c["committer"]["date"]).astimezone()
+        found = {"main": main, "date": when.strftime("%Y-%m-%d %H:%M %Z"), "subject": c["message"].splitlines()[0]}
     except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError) as err:
         return {"error": f"Can't ask GitHub where main is: {err}"}
     if not re.fullmatch(r"[0-9a-f]{40}", str(main)):
         return {"error": "GitHub did not say where main is"}
-    return {**found, "installed": installed, "current": bool(installed) and main.startswith(installed)}
+    known = re.fullmatch(r"[0-9a-f]{7,40}", installed) is not None
+    current, behind = known and main.startswith(installed), None
+    if known and not current:  # how far behind: one more call, left out if it fails
+        try:
+            behind = int(github(f"{MAIN_API.rsplit('/commits/', 1)[0]}/compare/{installed}...{main}")["ahead_by"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return {**found, "installed": installed, "current": current, "behind": behind}
 
 
 def update_main(commit):
@@ -1793,10 +1808,15 @@ class Handler(BaseHTTPRequestHandler):
             latest = (f'<p class="error">{e(found["error"])}</p><form method="post" action="{here}">{csrf}'
                       f'<button name="check" value="1">Check Again</button></form>')
         elif found.get("current"):
-            latest = f'<p>Up to date: main is at {e(found["main"][:7])}.</p>'
+            latest = (f'<p>Up to date: this unit runs {e(found["main"][:7])}, the latest on main '
+                      f'({e(found["subject"])}, {e(found["date"])}).</p>')
         else:
-            what = f'{e(found["main"][:7])}, {e(found["date"])}: {e(found["subject"])}'
-            latest = (f'<p>main is at {what}. This unit has {e(found["installed"] or "a copied folder")}.</p>'
+            what = f'{e(found["main"][:7])} ({e(found["subject"])}, {e(found["date"])})'
+            n, inst = found.get("behind"), text(found.get("installed")) or "an unknown commit"
+            n = n if type(n) is int and 0 < n < 10**6 else None  # a fleet unit's answer: checked here
+            has = ("This unit runs a copied folder (dev)" if inst == "dev" else
+                   f'This unit runs {e(inst)}' + (f', {n} commit{"s" * (n != 1)} behind' if n else ''))
+            latest = (f'<p>Update available. Latest on main: {what}. {has}.</p>'
                       + self.confirm(f'Update to {e(found["main"][:7])}',
                                      f'Install main ({what}) on this unit? It is trusted as the one-line installer '
                                      f'is: as GitHub serves it over HTTPS.', here, "main", found["main"], "Update",
@@ -2095,8 +2115,19 @@ def main():
 
 def test():
     import tempfile
-    global STATE, RUN, SUDO, THERMAL, HWMON
+    global STATE, RUN, SUDO, THERMAL, HWMON, github, schema
     assert re.fullmatch(r"tvlink/\S+ \(\+https://github\.com/seslhq/tvlink\)", UA) and "unknown" not in UA, UA
+    main, calls, real = "5b5154c" + "0" * 33, [], (github, schema)  # the Update page's check, GitHub stubbed
+    github = lambda url: calls.append(url) or ({"ahead_by": 4} if "/compare/" in url else {"sha": main, "commit": {
+        "committer": {"date": "2026-12-11T03:32:10Z"}, "message": "Use the commit\n\nMore."}})
+    for have, current, behind, n in (("183ca54", False, 4, 2), ("5b5154c", True, None, 1), ("dev", False, None, 1)):
+        calls.clear()
+        schema = lambda: {"version": have}
+        r = check_main()
+        assert (r["current"], r["behind"], len(calls), r["subject"]) == (current, behind, n, "Use the commit"), r
+        assert re.fullmatch(r"2026-12-1[01] \d\d:\d\d \S+", r["date"]), r  # local time, to the minute
+    assert calls == [MAIN_API]
+    github, schema = real
     stored = hash_password("correct horse", 1000)
     assert stored.startswith("pbkdf2_sha256$1000$") and check_password("correct horse", stored)
     assert not check_password("wrong horse", stored) and not check_password("x", "") and not check_password("x", None)
