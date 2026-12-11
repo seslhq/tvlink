@@ -57,6 +57,8 @@ PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it
 SCREEN = os.path.join(os.path.dirname(STATUS), "screen.jpg")
 BADGE = os.path.join(os.path.dirname(STATUS), "badge.json")  # the agent's: the badge on the page, every 15 s
+THERMAL = "/sys/class/thermal/thermal_zone0/temp"  # the SoC's, millidegrees C; none in a VM
+HWMON = "/sys/class/hwmon"  # pwmfan (the Active Cooler's fan1_input, rpm), rpi_volt (in0_lcrit_alarm: undervoltage)
 ITERATIONS = 600_000  # PBKDF2-SHA256, OWASP's 2023 figure
 MIN_PASSWORD = 10
 SESSION_TTL, KNOWN_TTL = 12 * 3600, 365 * 86400  # a session; a browser that has logged in (the shared limit spares it)
@@ -485,6 +487,50 @@ def tv_badge(path=BADGE, now=None):
     return "", ""
 
 
+def hwmon(name, file):
+    """A whole number from the hwmon dir whose name is name, or None."""
+    try:
+        dirs = sorted(os.listdir(HWMON))
+    except OSError:
+        return None
+    for d in dirs:
+        try:
+            if (read_file(os.path.join(HWMON, d, "name")) or "").strip() == name:
+                return int(read_file(os.path.join(HWMON, d, file)))
+        except (TypeError, ValueError):  # missing, or not a number
+            return None
+    return None
+
+
+def heat_of(temp, fan, undervoltage):
+    """{temp, fan, undervoltage, level, text} from readings, any of them None (unknown)."""
+    word = next((w for t, w in ((85, "critical"), (80, "throttling"), (75, "hot")) if temp is not None and temp >= t),
+                "")
+    level = ("bad" if undervoltage or word in ("critical", "throttling") else "warn" if word else
+             "ok" if temp is not None else "unknown")
+    parts = ["Unknown" if temp is None else f"{temp:.1f} °C", word, "" if fan is None else f"fan {fan} rpm",
+             "undervoltage" if undervoltage else ""]
+    return {"temp": temp, "fan": fan, "undervoltage": undervoltage, "level": level,
+            "text": ", ".join(p for p in parts if p)}
+
+
+def heat():
+    """The Pi's temperature, fan and undervoltage now, from sysfs (no root, no tvlink call)."""
+    try:
+        temp = round(int(read_file(THERMAL)) / 1000, 1)
+    except (TypeError, ValueError):
+        temp = None
+    uv = hwmon("rpi_volt", "in0_lcrit_alarm")
+    return heat_of(temp, hwmon("pwmfan", "fan1_input"), None if uv is None else uv == 1)
+
+
+def heat_html(h):
+    """A heat dict as the pages show it: its text, with a pill coloured by level when known."""
+    h = h or {}
+    cls = {"ok": "live", "warn": "", "bad": "bad"}.get(h.get("level"))
+    return e(h.get("text") or "Unknown") if cls is None else f'<span class="pill {cls}">{e(h.get("text", ""))}</span>'
+
+
 def screen():
     """(JPEG bytes, mtime) of the last screenshot, or (None, None)."""
     return kiosk_file(SCREEN, 16 * 2**20)
@@ -539,7 +585,7 @@ def status(brief=False):
             "code": s.get("code", ""), "host": s.get("host", ""),
             "tv": tv or "unknown", "method": power_method(sch), "tunnel": tunnel or "unknown", "uptime": uptime(),
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
-            "overlay": ro or "unknown", "hotspot": hotspot(),
+            "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(),
             "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None}
 
@@ -625,6 +671,11 @@ def overlay_next(text):
     return words[0] if words and words[0] in ("on", "off") else ""
 
 
+def alert_test():
+    """(ok, message) of tvlink alert test: a test alert to ALERT_URL."""
+    return run("alert", "test", timeout=40)  # curl's 15 s, and some
+
+
 def update(url, sha256):
     """(ok, message) of tvlink update. The checksum in any case, as tools print it (tvlink takes lower case)."""
     return run("update", url.strip(), sha256.strip().lower(), timeout=330)
@@ -671,7 +722,7 @@ def updates(what, package=""):
 LOCAL = types.SimpleNamespace(status=status, schema=schema, save=save, action=action, screen=screen, logs=logs,
                               networks=networks, update=update, override=override,
                               overlay=overlay, rollback=rollback, updates=updates, check=check_main,
-                              update_main=update_main)
+                              update_main=update_main, alert_test=alert_test)
 
 
 # Fleet mode: units reached through their API
@@ -750,6 +801,14 @@ def number(v, top=2**32):
     return v if type(v) is int and 0 <= v <= top else 0
 
 
+def remote_heat(h):
+    """A unit's heat from its JSON, its readings typed and its level and text made here: else unknown."""
+    h = h if isinstance(h, dict) else {}
+    temp, fan, uv = h.get("temp"), h.get("fan"), h.get("undervoltage")
+    temp = round(float(temp), 1) if type(temp) in (int, float) and -100 <= temp <= 200 else None  # NaN fails both
+    return heat_of(temp, fan if type(fan) is int and 0 <= fan <= 100_000 else None, uv if type(uv) is bool else None)
+
+
 # A unit's status as the pages use it: these keys, these types, whatever the unit sent
 STATUS_TEXT = {"name": "", "ip": "", "version": "", "state": "", "screen": "Unknown", "badge": "", "badge_level": "",
                "code": "", "host": "", "tv": "unknown", "method": "", "tunnel": "", "content": "", "sync": "",
@@ -820,6 +879,7 @@ class Remote:
             raise UnitError(text(s.get("error")) or f"{self.name} answered HTTP {code}")
         hs, health = s.get("hotspot"), s.get("health")
         s = {**{k: text(s.get(k), d) for k, d in STATUS_TEXT.items()}, "uptime": number(s.get("uptime")),
+             "heat": remote_heat(s.get("heat")),
              "screenshot": number(s.get("screenshot")) or None,
              "health": [text(line) for line in health] if isinstance(health, list) else [],
              "hotspot": {k: text(hs.get(k)) for k in ("ssid", "password", "url")} if isinstance(hs, dict) else None}
@@ -867,6 +927,9 @@ class Remote:
 
     def update(self, url, sha256):
         return self.done(*self.json("POST", "/api/update", {"url": url, "sha256": sha256}, timeout=360))
+
+    def alert_test(self):
+        return self.done(*self.json("POST", "/api/alert", {}, timeout=70))
 
     def rollback(self):
         return self.done(*self.json("POST", "/api/rollback", {}, timeout=90))
@@ -1077,7 +1140,7 @@ figcaption { display: flex; justify-content: space-between; align-items: center;
 pre { background: var(--panel); border: 1px solid var(--line); border-radius: .6rem; padding: .75rem; margin: 0;
   overflow-x: auto; font-size: .8rem; line-height: 1.45; max-height: 28rem; }
 label { display: block; font-weight: 600; margin-bottom: .25rem; }
-.field { margin-bottom: 1rem; }
+.field { margin-bottom: 1rem; } .field > button { margin-top: .5rem; }
 input, select { width: 100%; font: inherit; color: var(--paper); background: var(--ink); border: 1px solid var(--muted);
   border-radius: .4rem; padding: .5rem .6rem; }
 input:focus, select:focus, button:focus-visible { outline: 2px solid var(--paper);
@@ -1145,8 +1208,10 @@ def field(k, value=None, error=""):
         lst = ' list="ssids"' if key.endswith("_SSID") else ""
         inp = f'<input type="text" {attrs} value="{e(value)}"{mode.get(kind, "")}{lst} autocomplete="off">'
     err = f'<p class="error" id="{e(key)}-error">{e(error)}</p>' if error else ""
+    test = ('<button class="quiet" form="alert-test" name="alert" value="test">Send Test Alert</button>'
+            if key == "ALERT_URL" else "")  # its own form (settings_page), so Enter in a field still saves
     return (f'<div class="field"><label for="{e(key)}">{e(k["label"])}</label>{inp}{err}'
-            f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p></div>')
+            f'<p class="hint" id="{e(key)}-hint">{e(hint)}</p>{test}</div>')
 
 
 def form_changes(keys, form):
@@ -1532,6 +1597,7 @@ class Handler(BaseHTTPRequestHandler):
                 ("Tunnel", e(s.get("tunnel", "").title())), ("Read-Only Root", e(cap(s.get("overlay", "")))),
                 ("Setup Hotspot", e(f'On: {s["hotspot"]["ssid"]}' if isinstance(s.get("hotspot"), dict) else "Off")),
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
+                ("Pi Heat", heat_html(s.get("heat"))),
                 ("Name", e(s["name"])), ("IP", e(s["ip"] or "None")),
                 ("Version", e(s["version"] or "")), ("Uptime", duration(s["uptime"]))]
         body = (f'<div class="grid"><figure>{shot}<figcaption><span>{taken}</span>'
@@ -1545,6 +1611,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def settings_page(self, method, form, wifi=False):
         path, title = ("/wifi", "Wi-Fi") if wifi else ("/settings", "Settings")
+        if method == "POST" and form.get("alert") == "test":  # Send Test Alert: to the saved ALERT_URL
+            ok, msg = self.unit.alert_test()
+            return self.flash_back(self.base + path, msg, not ok)
         sch = self.unit.schema()
         keys = page_keys(sch, wifi)
         flash, bad, error, at = "", False, "", None
@@ -1582,6 +1651,9 @@ class Handler(BaseHTTPRequestHandler):
         if sch.get("error"):
             flash, bad = sch["error"], True
         form_html = settings_form(keys, self.sess, self.base + path, form, error, at, extra)
+        if any(k["key"] == "ALERT_URL" for k in keys):  # the Send Test Alert button's form
+            form_html += (f'<form id="alert-test" method="post" action="{self.base}{path}">{csrf_input(self.sess)}'
+                          '</form>')
         self.reply(400 if bad and method == "POST" else 200,
                    self.page(title, intro + form_html + body, path, flash, bad))
 
@@ -1800,6 +1872,7 @@ class Handler(BaseHTTPRequestHandler):
             shot = (f'<img src="/u/{e(name)}/screenshot.jpg?{e(str(last["screenshot"]))}" alt="What {e(name)} shows">'
                     if last.get("screenshot") else '<div class="noshot">No screenshot</div>')
             rows = [("TV", e(str(last.get("tv", "")).capitalize() or "Unknown")),
+                    ("Pi Heat", heat_html(last.get("heat"))),
                     ("Last Seen", ago(seen["time"]) if seen else "Not since the fleet started"),
                     ("Version", e(str(last.get("version") or "Unknown")))]
             cards.append(f'<a class="card{" stale" if s is None else ""}" href="/u/{e(name)}/">{shot}'
@@ -1917,6 +1990,9 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = (update_main(str(data["main"])) if "main" in data else
                        update(str(data.get("url", "")), str(data.get("sha256", ""))))
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
+        if route == ("POST", "/api/alert"):
+            ok, msg = alert_test()
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg})
         if route == ("POST", "/api/rollback"):
             ok, msg = rollback()
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
@@ -2007,7 +2083,7 @@ def main():
 
 def test():
     import tempfile
-    global STATE, RUN, SUDO
+    global STATE, RUN, SUDO, THERMAL, HWMON
     stored = hash_password("correct horse", 1000)
     assert stored.startswith("pbkdf2_sha256$1000$") and check_password("correct horse", stored)
     assert not check_password("wrong horse", stored) and not check_password("x", "") and not check_password("x", None)
@@ -2092,6 +2168,34 @@ def test():
             write_file(path("badge"), bad)
             assert tv_badge(path("badge")) == ("", ""), bad
         assert tv_badge(path("none")) == tv_badge(path("fifo")) == ("", "")
+    # Pi heat from sysfs: levels by temperature, the fan and undervoltage when there; missing files: unknown, no error
+    was = THERMAL, HWMON
+    with tempfile.TemporaryDirectory() as tmp:
+        THERMAL, HWMON = os.path.join(tmp, "temp"), os.path.join(tmp, "hwmon")
+        assert heat() == {"temp": None, "fan": None, "undervoltage": None, "level": "unknown", "text": "Unknown"}
+        for d, name, f, v in (("hwmon0", "cpu_thermal", "temp1_input", "1"), ("hwmon2", "pwmfan", "fan1_input", "3200"),
+                              ("hwmon3", "rpi_volt", "in0_lcrit_alarm", "0")):
+            os.makedirs(os.path.join(HWMON, d))
+            write_file(os.path.join(HWMON, d, "name"), name + "\n")
+            write_file(os.path.join(HWMON, d, f), v + "\n")
+        for milli, level, said in (("52140", "ok", "52.1 °C, fan 3200 rpm"), ("74949", "ok", "74.9 °C, fan 3200 rpm"),
+                                   ("79000", "warn", "79.0 °C, hot, fan 3200 rpm"),
+                                   ("80000", "bad", "80.0 °C, throttling, fan 3200 rpm"),
+                                   ("85500", "bad", "85.5 °C, critical, fan 3200 rpm")):
+            write_file(THERMAL, milli + "\n")
+            h = heat()
+            assert (h["level"], h["text"], h["undervoltage"]) == (level, said, False), (milli, h)
+        assert heat()["temp"] == 85.5 and heat()["fan"] == 3200
+        write_file(os.path.join(HWMON, "hwmon3", "in0_lcrit_alarm"), "1\n")
+        write_file(THERMAL, "junk")
+        os.remove(os.path.join(HWMON, "hwmon2", "fan1_input"))  # no Active Cooler
+        assert heat() == {"temp": None, "fan": None, "undervoltage": True, "level": "bad",
+                          "text": "Unknown, undervoltage"}
+        write_file(THERMAL, "61000")
+        assert heat()["text"] == "61.0 °C, undervoltage" and heat()["level"] == "bad"
+    THERMAL, HWMON = was
+    assert heat_html({"level": "warn", "text": "<b>"}) == '<span class="pill ">&lt;b&gt;</span>'
+    assert heat_html(None) == "Unknown" and 'class="pill live"' in heat_html(heat_of(50.0, None, None))
     # Rate limit: per client, and the window slides; past everyone's limit busy, which by itself refuses no one
     lim = Limiter(3, 60, most=50)
     for _ in range(3):
@@ -2123,6 +2227,8 @@ def test():
     assert "<option selected>schedule</option>" in out and 'value="https://e.example/&quot;&lt;"' in out
     assert 'placeholder="(set)"' in out and 'name="clear_WIFI1_PSK"' in out and 'name="NEW_KEY"' in out
     assert "Default: y." in out and re.search(r'<input type="password"[^>]*>', out).group().count("value=") == 0
+    assert 'form="alert-test"' not in out and 'form="alert-test" name="alert" value="test">Send Test Alert' in field(
+        {"key": "ALERT_URL", "type": "secret", "label": "Alert URL", "hint": "", "value": "", "default": ""})
     assert 'aria-invalid="true"' in field(keys[0], "bogus", "POWER_MODE is ...") and "<option selected>bogus" in field(
         keys[0], "bogus")
     form = {"POWER_MODE": "always", "BOARD_URL": 'https://e.example/"<', "WIFI1_PSK": "", "NEW_KEY": "x"}
@@ -2442,6 +2548,16 @@ def test_api():
                 assert call("GET", "/api/tokens", Authorization=bad)[0] == 401, bad
             assert act("identify", **bearer) == 200 and calls() == ["tvlink identify"]
             assert act("rm", **bearer) == 400 and calls() == []
+            # A test alert: the API, and the Settings page's button (its own form, with the CSRF token)
+            code, page, _ = call("POST", "/api/alert", "{}", **bearer)
+            assert code == 200 and json.loads(page)["ok"] and calls() == ["tvlink alert test"]
+            assert call("POST", "/api/alert", Cookie=session)[0] == 403 and calls() == []
+            assert call("POST", "/settings", "alert=test", Cookie=session, Content_Type=form)[0] == 403
+            code, _, h = call("POST", "/settings", f"csrf={hx}&alert=test", Cookie=session, Content_Type=form)
+            assert code == 303 and h["Location"] == "/settings" and calls() == ["tvlink alert test"]
+            code, page, _ = call("GET", "/", Cookie=session)
+            assert code == 200 and "<dt>Pi Heat</dt>" in page, page
+            calls()
             for body in ("[]", '"x"', "{", "\xff", "[" * 30000 + "]" * 30000):
                 assert call("POST", "/api/action", body, **bearer)[0] == 400, body[:9]
             with socket.create_connection(("127.0.0.1", srv.server_port), timeout=5) as sock:
@@ -2491,6 +2607,7 @@ def test_api():
         overlay("off")
         update(gh, "ab" * 32)
         rollback()
+        alert_test()
         update_main("ab" * 20)
         assert update_main("main") == (False, "main is the commit a check found: 40 hex digits")
         for args in (("pause",), ("resume",), ("hold", "chromium"), ("unhold", "chromium")):
@@ -2498,7 +2615,7 @@ def test_api():
         assert updates("hold", "-x") == updates("stop") == (
             False, "updates is pause or resume, or hold or unhold with a package name")
         made = calls()
-        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1 + 1 + 1 + 4, made
+        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
         sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink-console.sudoers")
         if os.path.exists(sudoers):  # beside us in the repo, not once installed
             alias = re.search(r"^Cmnd_Alias TVLINK_CONSOLE = (.*)$", read_file(sudoers).replace("\\\n", " "), re.M)
@@ -2553,7 +2670,9 @@ def test_fleet():
     # Remote, against stand-in units: the tokens it sends, redirects never followed, every failure says what to check
     seen = []
     evil = {"api/status": {"state": ["x"], "tv": 5, "method": {}, "uptime": "9", "screenshot": "1; x", "name": None,
-                           "health": "<b>", "hotspot": {"ssid": 7}},
+                           "health": "<b>", "hotspot": {"ssid": 7},
+                           "heat": {"temp": float("nan"), "fan": -1, "undervoltage": "yes", "level": "bad",
+                                    "text": "<script>"}},
             "api/settings": {"version": 1, "error": {}, "keys": [5, {"key": "<b>"}, {"key": "FIT", "type": 3,
                                                                                       "choices": "ab", "value": [1]}]},
             "api/wifi": {"networks": [{"ssid": 1, "signal": "<h1>", "security": None}, "x"]},
@@ -2632,6 +2751,7 @@ def test_fleet():
     assert rec.save({"TUNNEL_TOKEN": "x"})[0] and rec.save({"A": "1"})[0]
     assert waits[0] > save_timeout({"TUNNEL_TOKEN": "x"}) and waits[1] > save_timeout({"A": "1"})
     assert fast.override("on", "4h")[0] and seen[-1][0] == "/fast/api/override"
+    assert fast.alert_test() == (True, "did None") and seen[-1][0] == "/fast/api/alert"
     n = len(seen)
     for kind, says in (("access", "Cloudflare Access service token"), ("deny", "HTTP 403"),
                        ("revoked", "refused its API token"), ("misnamed", "TVLINK_CONSOLE_HOSTS")):
@@ -2652,6 +2772,14 @@ def test_fleet():
     assert s["state"] == "" and s["tv"] == "unknown" and s["uptime"] == 0 and s["screenshot"] is None
     assert s["name"] == "evil" and s["health"] == [] and s["hotspot"] == {"ssid": "", "password": "", "url": ""}
     assert badge(s) == ("warn", "Unknown") and SEEN["evil"]["status"] == s
+    assert s["heat"] == heat_of(None, None, None) and s["heat"]["text"] == "Unknown"
+    # heat's level and text are made here, from its typed readings: never the unit's own
+    assert remote_heat({"temp": 81.24, "fan": 3200, "undervoltage": False, "level": "ok", "text": "<b>"}) == {
+        "temp": 81.2, "fan": 3200, "undervoltage": False, "level": "bad", "text": "81.2 °C, throttling, fan 3200 rpm"}
+    for bad in ("x", [1], None, {"temp": True}, {"temp": "50"}, {"temp": float("inf")}, {"temp": 1e300},
+                {"fan": 2.5}, {"fan": True}, {"undervoltage": 1}):
+        assert remote_heat(bad)["level"] == "unknown", bad
+    assert remote_heat({"undervoltage": True})["level"] == "bad" and remote_heat({"temp": 76})["level"] == "warn"
     sch = ev.schema()
     assert sch["version"] == "" and "error" not in sch and [k["key"] for k in sch["keys"]] == ["FIT"]
     assert sch["keys"][0]["type"] == "text" and sch["keys"][0]["value"] == "" and 'name="FIT"' in field(sch["keys"][0])
