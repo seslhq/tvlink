@@ -37,8 +37,8 @@ MOTION_PIN=17
 #   signal  the HDMI signal off and on, for a TV that sleeps without one and wakes with it
 #   none    never touch the TV
 POWER_METHOD=cec
-# cec: minutes the TV may show another device (a games console, say) in on-hours before it goes back to the Pi's
-# input; checked every minute, never under an override or in the manual modes. 0: never.
+# cec: in on-hours, switch the TV back to the Pi after this many minutes on another input (a games console, say);
+# checked every minute, so 1 takes 1 to 2 min. Never under an override or in the manual modes. 0: off, it stays there.
 INPUT_RETURN=0
 # ir: built-in codes for a brand (lg, samsung, sony, toshiba), or learned (sudo tvlink ir learn on, then off). The
 # pins are GPIO (BCM) numbers; IR_RX_PIN (a receiver, to learn codes) may be blank. Pin changes need a reboot.
