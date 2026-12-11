@@ -1,28 +1,50 @@
-name: checks
+name: Test Suite
+# Five layers, each a job of its own so a red run says which broke (full guide: docs/testing.md#checks):
+#   Lint          120 columns, no em dashes, shellcheck, pyflakes        · the whole tree      · seconds
+#   Self-Tests    python3 tvlink-<program> test, one job per program     · pure logic, stubs   · seconds each
+#   CLI Tests     tests/cli-test.sh                                      · tvlink, install.sh and get.sh against
+#                 temp files and stand-ins; visudo and systemd-analyze verify on the sudoers file and every unit
+#   Consistency   CHANGELOG.md commits and days, read_conf and stamp the same in every program
+#   checks        the gate: green only when every layer above is (the branch ruleset requires this name)
+# Not here: tests/vm.sh (Lima, vivid's CEC, hwsim Wi-Fi, a real kiosk), Apple silicon only: run it locally for the
+# changes docs/testing.md lists.
+#
+# WHAT RUNS WHEN: every push to main, every pull request, and by hand (gh workflow run test-suite.yml). The repo is
+# public, so minutes are free: the layers run in parallel, not merged to save billing.
+#
+# Every job runs in Debian Trixie, as the units do (Python 3.13, shellcheck, systemd), pinned by digest so a run changes
+# only with a commit. Bump it by hand for a point release or monthly: docker buildx imagetools inspect debian:trixie
+# gives the new digest. apt is unpinned on purpose: Trixie's versions stay fixed within the release, and the archive is
+# signed. Every `uses:` is pinned to a full commit SHA with its release as a comment; .github/dependabot.yml bumps both.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+# Read only: the suite checks out and reads; nothing here can push
 permissions:
   contents: read
+
+# A newer push to the same ref cancels the run still going: its result would be stale
+concurrency:
+  group: test-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
+
 jobs:
-  checks:
+  lint:
+    name: Lint
     runs-on: ubuntu-latest
-    # Trixie, as the units run: Python 3.13, shellcheck, systemd. By digest, so a run changes only with a commit. Bump
-    # it by hand for a point release or monthly: docker buildx imagetools inspect debian:trixie gives the new digest.
     container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
     timeout-minutes: 5
-    env:
-      LC_ALL: C.UTF-8 # characters, not bytes, for the text checks
     steps:
-      # Unpinned on purpose: Trixie's versions stay fixed within the release, and the archive is signed
-      - run: >-
-          apt-get update && apt-get install -y --no-install-recommends python3 shellcheck pyflakes3 sudo systemd git
-          ca-certificates
+      - run: apt-get update && apt-get install -y --no-install-recommends shellcheck pyflakes3 git ca-certificates
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-          fetch-depth: 0 # the changelog's commits
       - name: 120 columns (Markdown tables aside)
         run: |
           grep -nE '.{121}' tvlink tvlink-* tvlink.* install.sh get.sh splash.html *.rules tests/* .github/*/* \
@@ -30,18 +52,59 @@ jobs:
           grep -nE '.{121}' *.md docs/*.md .github/*/*.md | grep -vE '^[^:]+:[0-9]+:\|' && exit 1 || test $? = 1
       - name: No em dashes
         run: "grep -rnIP --exclude-dir=.git '\\x{2014}' . && exit 1 || test $? = 1"
-      - run: shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
-      # Also visudo on the sudoers file and systemd-analyze verify on the units: their section fails without them
-      - run: tests/cli-test.sh
-      - name: Python static checks (unused names, undefined names)
+      - name: shellcheck
+        run: shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
+      - name: pyflakes (unused names, undefined names)
         run: pyflakes3 tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot
-      - run: python3 tvlink-power test
-      - run: python3 tvlink-agent test
-      - run: python3 tvlink-console test
-      - run: python3 tvlink-content test
-      - run: python3 tvlink-hotspot test
-      - name: Each changelog entry names a commit, on the day it was made
+
+  self-tests:
+    name: Self-Tests (${{ matrix.program }})
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    timeout-minutes: 5
+    # every program's result, not the first failure's alone
+    strategy:
+      fail-fast: false
+      matrix:
+        program: [tvlink-power, tvlink-agent, tvlink-console, tvlink-content, tvlink-hotspot]
+    steps:
+      # as CLI Tests: tvlink-power's read_conf test runs the real tvlink, and the console's its sudo and systemd calls
+      - run: >-
+          apt-get update && apt-get install -y --no-install-recommends python3 sudo systemd git ca-certificates
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: python3 ${{ matrix.program }} test
+
+  cli:
+    name: CLI Tests
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    timeout-minutes: 5
+    steps:
+      # sudo for visudo, systemd for systemd-analyze verify: their section fails without them here
+      - run: >-
+          apt-get update && apt-get install -y --no-install-recommends python3 sudo systemd git ca-certificates
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - run: tests/cli-test.sh
+
+  consistency:
+    name: Consistency
+    runs-on: ubuntu-latest
+    container: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+    timeout-minutes: 5
+    defaults:
+      run:
         shell: bash
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the changelog's commits
+      - name: Each changelog entry names a commit, on the day it was made
         run: |
           git config --global --add safe.directory "$PWD"
           sed -n 's/^`\([0-9a-f]\{7\}\)`, \([0-9-]\{10\}\)$/\1 \2/p' CHANGELOG.md | while read -r c d; do
@@ -49,14 +112,29 @@ jobs:
             [ "$day" = "$d" ] || { echo "CHANGELOG.md: $c is not a commit of $d"; exit 1; }
           done
       - name: read_conf the same in every program (tvlink-power's self-test covers it)
-        shell: bash
         run: |
           for f in tvlink-agent tvlink-content tvlink-hotspot; do
             diff <(sed -n '/^def read_conf/,/^$/p' tvlink-power) <(sed -n '/^def read_conf/,/^$/p' "$f") || exit 1
           done
       - name: stamp the same in every program that shows a time
-        shell: bash
         run: |
           for f in tvlink-agent tvlink-console tvlink-content; do
             diff <(sed -n '/^def stamp/,/^$/p' tvlink-power) <(sed -n '/^def stamp/,/^$/p' "$f") || exit 1
           done
+
+  # THE GATE. The main branch ruleset requires a check named `checks`: this job keeps that name, so the layers above can
+  # be split, renamed or added to without touching the ruleset. Green only when every layer passed; a skipped or
+  # cancelled layer fails it too.
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    needs: [lint, self-tests, cli, consistency]
+    if: ${{ always() }}
+    steps:
+      - name: Every layer passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Layers: $RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done

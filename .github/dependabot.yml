@@ -1,5 +1,5 @@
 # Weekly pull requests for the SHA-pinned actions in .github/workflows. The CI image's digest is bumped by hand: see
-# checks.yml.
+# test-suite.yml.
 version: 2
 updates:
   - package-ecosystem: github-actions

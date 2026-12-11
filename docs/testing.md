@@ -4,10 +4,11 @@ Three levels, from seconds to a real TV.
 
 ## Checks
 
-Run before every change; CI runs the same on Debian Trixie (its container image pinned by digest, bumped by hand),
-plus a 120-column check (Markdown tables aside), a no-em-dash check, pyflakes over the Python programs and a diff that
-keeps `read_conf` the same in each of them, on every push and pull request. Dependabot proposes updates to the pinned
-GitHub Actions weekly.
+Run before every change. CI's Test Suite (.github/workflows/test-suite.yml) runs the same on Debian Trixie (its
+container image pinned by digest, bumped by hand) on every push and pull request, a job per layer: Lint (120 columns,
+Markdown tables aside; no em dashes; shellcheck; pyflakes), Self-Tests (one job per program), CLI Tests and Consistency
+(changelog commits and days; `read_conf` and `stamp` the same in every program), then `checks`, the gate the branch
+ruleset requires, green only when every layer is. Dependabot proposes updates to the pinned GitHub Actions weekly.
 
 ```bash
 shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh

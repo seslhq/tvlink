@@ -7,9 +7,9 @@ Before a pull request, run the checks in [docs/testing.md](docs/testing.md#check
 changes listed there (Apple silicon only: if you can't, say so in the pull request and the maintainer will).
 
 `main` is what new units install (get.sh), so it is protected: a branch ruleset requires a pull request and the
-`checks` job of [checks.yml](.github/workflows/checks.yml) to pass before a merge, with no direct or force pushes and
-no deletion, for maintainers too. Keep it so when changing the repository's settings, and check it after moving or
-forking the repository.
+`checks` job of the [Test Suite](.github/workflows/test-suite.yml) (its gate: every layer passed) before a merge,
+with no direct or force pushes and no deletion, for maintainers too. Keep it so when changing the repository's
+settings, and check it after moving or forking the repository.
 
 A change people would notice (the screen, a console page, a setting, a command, an alert, installing or updating)
 gets a line in [CHANGELOG.md](CHANGELOG.md): its header says how, and what earns a line.
