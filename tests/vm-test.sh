@@ -750,11 +750,25 @@ check "fleet: overview" test "$(fweb /)" = 200
 check "... the unit is live" grep -q 'class="pill live">Live<' "$c/body"
 check "... a unit that is down shows as unreachable" grep -q '>Unreachable<' "$c/body"
 check "... and doesn't hold up the page" test $(($(date +%s) - start)) -le 6
+check "... counted at the top, problems first" grep -q '<p>2 units: 1 Unreachable, 1 Live. Problems first' "$c/body"
+check "... the one that is down before the live one" test "$(grep -o '<strong>vm-[a-z]*' "$c/body" | paste -sd' ')" = \
+  "<strong>vm-down <strong>vm-unit"
+check "... what the live one shows" grep -q '<dt>Showing</dt><dd>127.0.0.1:8080</dd>' "$c/body"
+check "... not loading again by itself" no grep -q 'http-equiv="refresh"' "$c/body"
+fweb '/?wall=1' >/dev/null
+check "... but every minute in Wall View" grep -q '<meta http-equiv="refresh" content="60">' "$c/body"
+fweb /units >/dev/null
+check "fleet: Units says when each was last seen" grep -q '<td>Just now</td>' "$c/body"
 check "fleet: Take Screenshot through it" test "$(fweb -d "csrf=$f" -d action=screenshot -d back=/u/vm-unit/ \
   /u/vm-unit/actions)" = 303
 check "fleet: the unit's Status page" test "$(fweb /u/vm-unit/)" = 200
 check "... with its health" grep -q 'Tunnel: off' "$c/body"
-check "... and its screenshot" test "$(fweb /u/vm-unit/screenshot.jpg)" = 200
+shot=$(fweb /u/vm-unit/ >/dev/null && grep -o 'screenshot[.]jpg?[0-9]*' "$c/body" | head -n 1)
+check "... and its screenshot" test "$(fweb "/u/vm-unit/$shot")" = 200
+check "... kept by the browser, as its URL names it" grep -qi '^cache-control: private, max-age=86400' \
+  <(curl -s -D - -o /dev/null -b "$c/fjar" "http://127.0.0.1:8081/u/vm-unit/$shot")
+check "... not so without the time" grep -qi '^cache-control: no-store' \
+  <(curl -s -D - -o /dev/null -b "$c/fjar" http://127.0.0.1:8081/u/vm-unit/screenshot.jpg)
 since=$(date '+%F %T')
 check "fleet: an action through it" test "$(fweb -d "csrf=$f" -d action=reload /u/vm-unit/actions)" = 303
 check "... the page reloads" within 10 logged 'Request: reload'
