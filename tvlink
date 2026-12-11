@@ -98,11 +98,12 @@ to apply.
 OVERLAY_CORNER|bottom-right bottom-left top-right top-left off|Badge Corner|Corner of the status badge.
 SCREEN_SHIFT|1 0|Screen Shift|The page moves up to 3 px every 3 min and a steady badge dims, against burn-in on \
 OLED TVs.
-WIFI_COUNTRY|text|Wi-Fi Country|Two-letter code, eg AU. Blank keeps the one set in Imager.
-WIFI1_SSID|text|Network 1|Wi-Fi network name. Hidden networks work.
-WIFI1_PSK|secret|Password 1|Blank: an open network.
-WIFI2_SSID|text|Network 2|A second network, eg the next one when the site changes its Wi-Fi.
-WIFI2_PSK|secret|Password 2|Blank: an open network.
+WIFI_COUNTRY|text|Wi-Fi Country|Two-letter code, eg AU: the channels and power the radio may use there. Blank \
+keeps the one set in Imager.
+WIFI1_SSID|text|Network 1|Joined first when in range. Hidden networks work. Blank: none.
+WIFI1_PSK|secret|Password 1|Blank: an open network, or in the console the one saved.
+WIFI2_SSID|text|Network 2|Joined when Network 1 is out of range, eg the next one when the site changes its Wi-Fi.
+WIFI2_PSK|secret|Password 2|Blank: an open network, or in the console the one saved.
 HOTSPOT|0 1|Setup Hotspot|After Hotspot Minutes with no network, a Wi-Fi hotspot to reach the console from a \
 phone; its name and password show on the TV.
 HOTSPOT_MIN|number|Hotspot Minutes|Minutes with no network before the setup hotspot starts.
