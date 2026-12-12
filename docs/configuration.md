@@ -121,8 +121,10 @@ Consumer TVs are built for a few hours a day, so pick the least on-time that sui
 - On-time starts by waking a TV in standby and switching it to the Pi's input; a TV already on keeps its input.
   During on-time a TV that reports standby is woken again within 5 min, whatever put it there, including the remote.
   One that drops the HDMI link as it goes (most do; not seen with `HDMI_FORCE_HOTPLUG=1`) is checked 10 s later and
-  woken then, by CEC or IR. The Pi can't tell its remote from its own Auto Power Off (TVs turn themselves off after
-  hours without their remote), so the journal says both; twice in 24 h, it says to turn Auto Power Off off.
+  woken then, by CEC or IR. Switching inputs can drop it briefly (a Samsung: some 12 s), so a TV that has answered
+  CEC gets 30 s more for the link to come back and to report on. The Pi can't tell its remote from its own Auto
+  Power Off (TVs turn themselves off after hours without their remote), so the journal says both; twice in 24 h, it
+  says to turn Auto Power Off off.
   One that answered before and then misses two checks 30 s apart is woken too, but keeps its input, since it may be
   on and just silent (eg someone is using another HDMI source).
 - An on or off that does not get through (no CEC answer, the CEC adapter busy, IR can't send) is sent again after
