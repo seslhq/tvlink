@@ -25,6 +25,7 @@ nothing from it.
 | `sudo tvlink key KEY` | A key of the TV's remote by infrared: `volume-up`, `volume-down`, `mute`, `input`, `home`, `menu`, `up`, `down`, `left`, `right`, `ok`, `back` (the console's Remote, on Actions) |
 | `sudo tvlink edid capture\|clear` | Keep the TV's EDID for boot, or forget it; reboot to apply |
 | `sudo tvlink doctor` | Health on one screen: page, services, clock, Pi heat, memory, disk, HDMI, CEC or IR, motion sensor, Wi-Fi, last install, updates and held packages, alerts |
+| `sudo tvlink report > tvlink-report.txt` | One file to send with a bug report: `doctor`, the settings, every `tvlink logs` area, this boot's warnings, failed units, the last boots and the end of the one before. Wi-Fi passwords, the alert link, the tunnel token, the paths of `BOARD_URL` and `CONTENT_URL`, and any link's query or login are hidden; IP addresses, the unit's name and Wi-Fi network names are not. The console's Logs page downloads the same |
 | `sudo tvlink alert test` | Sends a test alert to `ALERT_URL`: `Alert sent`, or `Alert failed:` and why ([alerts](#alerts)) |
 | `sudo tvlink screenshot` | Saves what the TV shows to `/run/tvlink/screen.jpg` |
 | `sudo tvlink identify` | Puts the unit's name and IP across the screen for up to 60 s |

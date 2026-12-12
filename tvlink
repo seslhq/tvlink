@@ -5,7 +5,7 @@
 #        tvlink console claim|reset [--tokens], tvlink ir learn|test on|off|KEY, tvlink edid capture|clear
 #        tvlink key KEY (IR: volume-up volume-down mute input home menu up down left right ok back), tvlink input
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
-#        tvlink overlay on|off|status, tvlink alert test
+#        tvlink overlay on|off|status, tvlink alert test, tvlink report (a file to send with a bug report)
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
 #        set --stdin, wake, watch, rollback show; install.sh and tvlink-boot boot, ntp and tunnel repo)
 # SPDX-License-Identifier: Apache-2.0
@@ -1282,6 +1282,36 @@ logs() {
   [ "$1" != net ] || echo "Now: $(connections | grep . || echo none)"
 }
 
+# One file for a bug report, for whoever looks after tvlink (sudo tvlink report > tvlink-report.txt; the console's Logs
+# page downloads it): health, settings, every log, this boot's warnings, the boots and the end of the one before.
+# Hidden: Wi-Fi passwords, the alert link, the tunnel token, BOARD_URL's and CONTENT_URL's paths (they can hold a key),
+# any link's query or login, and a secret setting given on a command line (sudo logs it). Kept: IP addresses, the
+# unit's name and Wi-Fi network names.
+report() {
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink report > tvlink-report.txt"
+  local out w v u q="[^[:space:]\"'<>]*"
+  out=$(
+    exec 2>&1 # its errors too, eg no boot before: in the file, and through the hiding below
+    echo "tvlink report: $(hostname), $(stamp)"
+    echo; echo "== Doctor"; doctor
+    echo; echo "== Settings"; show
+    for w in kiosk power net tunnel console update recovery; do echo; echo "== Logs: $w"; logs "$w"; done
+    echo; echo "== Warnings this boot"; journalctl -q --no-pager -b -p warning -n 300 -o short-iso
+    echo; echo "== Failed units"; systemctl --failed --no-legend --no-pager
+    echo; echo "== Boots"; journalctl -q --no-pager --list-boots | tail -n 5
+    echo; echo "== End of the boot before"; journalctl -q --no-pager -b -1 -n 50 -o short-iso
+  )
+  for u in "$BOARD_URL" "$CONTENT_URL"; do # first, whole: its scheme and host stay, what it is, not its key
+    v="${u%%://*}://$(board_host "$u")"
+    [[ -z $u || $u == "$v" || $u == "$v/" ]] || out=${out//"$u"/$v/(hidden)}
+  done
+  for v in "$WIFI1_PSK" "$WIFI2_PSK" "$ALERT_URL" "$(cat "$TUNNEL" 2>/dev/null)"; do
+    [ -z "$v" ] || out=${out//"$v"/(hidden)}
+  done
+  sed -E "s#(://)[^/@[:space:]]+@#\1(hidden)@#g; s#(https?://[^?[:space:]]*)\?$q#\1?(hidden)#g
+    /^[A-Z0-9_]+=\(set\)$/!s#((WIFI[12]_PSK|TUNNEL_TOKEN|ALERT_URL)=)[^[:space:]]+#\1(hidden)#g" <<<"$out"
+}
+
 # The connections up now, eg Wired (eth0), Wi-Fi Office (wlan0)
 connections() {
   local type dev name out=()
@@ -1828,6 +1858,7 @@ case $1 in
   set) shift; set_conf "$@" ;;
   keys) keys "${2:-}" ;;
   logs) logs "${2:-}" ;;
+  report) report ;;
   updates) updates_cmd "${2:-}" ;;
   hold | unhold) hold "$@" ;;
   rollback) rollback "${2:-}" ;;
