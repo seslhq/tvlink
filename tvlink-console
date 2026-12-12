@@ -708,6 +708,11 @@ def logs(which=LOGS):
     return dict(zip(which, POOL.map(lambda w: (lambda r: r[1] or r[2])(tvlink("logs", w)), which)))
 
 
+def report():
+    """(ok, text) of tvlink report: one file to send with a bug report, its secrets hidden."""
+    return run("report", timeout=120)
+
+
 def run(*args, timeout):
     """(ok, message) of a root tvlink call."""
     ok, out, err = tvlink(*args, timeout=timeout)
@@ -851,7 +856,7 @@ def cuts(changes):
 
 LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema, save=early(save, cuts, 3),
                               action=action, key=key,
-                              screen=screen, logs=logs,
+                              screen=screen, logs=logs, report=report,
                               wifi=wifi, update=early(update), override=override,
                               overlay=early(overlay), rollback=rollback, updates=updates, check=check_main,
                               update_main=early(update_main), alert_test=alert_test)
@@ -1254,6 +1259,16 @@ class Remote:
     def logs(self, which=LOGS):
         code, r = self.json("GET", "/api/logs")
         return {w: text(r.get(w)) for w in which}
+
+    def report(self):
+        code, data, ctype = self.call("GET", "/api/report", timeout=150)
+        if code == 200 and ctype == "text/plain":
+            return True, data.decode("utf-8", "replace")
+        try:
+            r = json.loads(data)
+        except (ValueError, RecursionError):
+            r = None
+        return False, text(r.get("error") if isinstance(r, dict) else None) or f"{self.name} answered HTTP {code}"
 
     def wifi(self):
         r = self.json("GET", "/api/wifi")[1]
@@ -2178,7 +2193,7 @@ class Handler(BaseHTTPRequestHandler):
                                                  '<a href="/">Start again</a>.</p>'))
         unit = {"/": self.status_page, "/settings": self.settings_page, "/wifi": self.wifi_page,
                 "/actions": self.actions_page, "/logs": self.logs_page, "/update": self.update_page,
-                "/screenshot.jpg": self.screenshot}
+                "/screenshot.jpg": self.screenshot, "/report.txt": self.report_file}
         if FLEET:  # its own pages, and every unit's pages under /u/NAME, through the unit's API
             handler = {"/": self.fleet_page, "/units": self.units_page, "/units/new": self.unit_new_page,
                        "/units/edit": self.unit_new_page}.get(path)
@@ -2521,7 +2536,18 @@ class Handler(BaseHTTPRequestHandler):
     def logs_page(self, method, form):
         body = "".join(f"<h2>{LOGS[w]}</h2><pre>{e(text) or 'Nothing Yet'}</pre>"
                        for w, text in self.unit.logs().items())
-        self.reply(200, self.page("Logs", "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
+        self.reply(200, self.page("Logs", f'<p><a class="button" href="{self.base}/report.txt">Download Report</a></p>'
+                                  "<p>One file with this unit's health, settings and every log, to send with a bug "
+                                  "report. Passwords, tokens and links' keys are hidden; IP addresses, the unit's name "
+                                  "and Wi-Fi network names are not.</p>"
+                                  "<p>The last 200 lines of each, newest last.</p>" + body, "/logs"))
+
+    def report_file(self, method, form):
+        ok, out = self.unit.report()
+        if not ok:
+            return self.reply(500, self.page("Logs", "", "/logs", f"No report: {out}", bad=True))
+        name = f'tvlink-report-{re.sub(r"[^A-Za-z0-9._-]", "-", self.name)}-{datetime.date.today()}.txt'
+        self.reply(200, out, "text/plain; charset=utf-8", [("Content-Disposition", f'attachment; filename="{name}"')])
 
     def changelog_page(self, method, form):
         entries, mine = changelog(), schema().get("version")
@@ -2842,6 +2868,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(500, {"error": err or out})
             data, _ = screen()
             return self.reply(200, data, "image/jpeg") if data else self.json(404, {"error": "No screenshot yet"})
+        if route == ("GET", "/api/report"):
+            ok, out = LOCAL.report()
+            return self.reply(200, out, "text/plain; charset=utf-8") if ok else self.json(500, {"error": out})
         if route == ("GET", "/api/logs"):
             which = query.get("part", "")
             if which and which not in LOGS:
@@ -3710,6 +3739,24 @@ def test_api():
             assert code == 200 and json.loads(page)["ok"] is True and calls() == ["tvlink key volume-up"], page
             code, page, _ = call("POST", "/api/key", json.dumps({"key": ["up"]}), **bearer)
             assert code == 400 and "key is one of" in json.loads(page)["error"] and calls() == []
+            # Download Report on Logs: tvlink report as a file named for the unit and the day; as text in the API
+            assert 'href="/report.txt">Download Report</a>' in call("GET", "/logs", Cookie=session)[1]
+            calls()
+            sudo = read_file(SUDO)
+            write_file(SUDO, f'#!/bin/sh\nprintf "root %s\\n" "$*" >>"{log}"\necho "tvlink report: x"\n', 0o755)
+            code, page, h = call("GET", "/report.txt", Cookie=session)
+            assert code == 200 and page.startswith("tvlink report: x") and calls() == ["tvlink report"], page
+            assert re.fullmatch(r'attachment; filename="tvlink-report-[\w.-]+-\d{4}-\d\d-\d\d\.txt"',
+                                h["Content-Disposition"]), h["Content-Disposition"]
+            code, page, h = call("GET", "/api/report", **bearer)
+            assert code == 200 and page.startswith("tvlink report: x") and h.get_content_type() == "text/plain"
+            write_file(SUDO, '#!/bin/sh\necho "Run as root" >&2\nexit 1\n', 0o755)
+            code, page, _ = call("GET", "/api/report", **bearer)
+            assert code == 500 and json.loads(page)["error"] == "Run as root", page
+            code, page, _ = call("GET", "/report.txt", Cookie=session)
+            assert code == 500 and "No report: Run as root" in page, page
+            write_file(SUDO, sudo, 0o755)
+            calls()
             # A revoke with no name (a broken client): no such token, not an error
             for body in (f"csrf={hx}", f"csrf={hx}&revoke=nope"):
                 code, _, h = call("POST", "/tokens", body, Cookie=session, Content_Type=form)
@@ -3721,6 +3768,7 @@ def test_api():
         # Every call the console makes as root is on the sudoers list: exactly, or a prefix for an entry ending in *
         status()
         logs()
+        report()
         save({"IDLE_MIN": "5"})
         for name in ACTIONS:
             action(name)
@@ -3740,7 +3788,7 @@ def test_api():
         assert updates("hold", "-x") == updates("stop") == (
             False, "updates is pause or resume, or hold or unhold with a package name")
         made = calls()
-        assert len(made) == 3 + len(LOGS) + 1 + len(ACTIONS) + 1 + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
+        assert len(made) == 3 + len(LOGS) + 1 + 1 + len(ACTIONS) + 1 + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
         cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink")
         if os.path.exists(cli):  # the remote's keys are tvlink's
             assert sorted(re.search(r'^IR_KEYS="([^"]*)"', read_file(cli), re.M)[1].split()) == sorted(KEYS)
@@ -3891,6 +3939,8 @@ def test_fleet():
                 return time.sleep(1.5)
             if path == "api/screenshot":
                 return self.answer(200, b"\xff\xd8JPEG", "image/jpeg")
+            if path == "api/report":
+                return self.answer(200, b"tvlink report: fast\n", "text/plain")
             if kind == "evil":  # a unit that sends any JSON type anywhere
                 return self.answer(200, evil.get(path.split("?")[0], evil["api/status"]))
             if kind == "hostile":  # a login form, then a refusal built to make a careless pattern crawl (do_POST)
@@ -3927,6 +3977,7 @@ def test_fleet():
     assert fast.screen()[0] == b"\xff\xd8JPEG" and len(seen) == n  # the same screenshot is fetched once
     assert fast.action("reload") == (True, "did reload")
     assert fast.key("up") == (True, "did None") and seen[-1][0] == "/fast/api/key"
+    assert fast.report() == (True, "tvlink report: fast\n") and seen[-1][0] == "/fast/api/report"
     assert fast.save({"OVERLAY_CORNER": "middle"}) == (False, "OVERLAY_CORNER is ...", "OVERLAY_CORNER")
     waits = []  # the fleet waits longer than the unit lets tvlink set run, a first tunnel token included
     rec = Remote("rec", at("rec"))

@@ -724,6 +724,16 @@ check "... the console answers: left alone" no says 'console has not answered'
 command rm -rf "$w"
 check "tvlink-watch.timer on" systemctl -q is-active tvlink-watch.timer
 check "Logs: the tunnel's" grep -q 'Register tunnel error' <(tvlink logs tunnel)
+logger -p user.warning "vm report check https://ann:pw-9f2@example.com/feed?key=k-7c41 done"
+logger -p user.warning "vm report check COMMAND=/usr/local/bin/tvlink set WIFI1_PSK=old-pw-55 done"
+out=$(tvlink report)
+check "tvlink report: health, settings, every log, warnings, boots" test "$(grep -c '^== ' <<<"$out")" = 13
+check "... the tunnel token hidden" no says "${fake:0:40}"
+check "... a link's login and query hidden" says 'https://(hidden)@example.com/feed?(hidden) done'
+check "... a secret setting on a command line (sudo logs it) hidden" says 'set WIFI1_PSK=(hidden) done'
+check "... nor elsewhere" no grep -qe pw-9f2 -e k-7c41 -e old-pw-55 <<<"$out"
+check "... (set) still says set" grep -qx 'WIFI2_PSK=(set)' <<<"$out"
+out=$(sudo -u nobody "$(command -v tvlink)" report 2>&1); check "... root only" says '^Run as root: sudo tvlink report'
 out=$(tvlink set TUNNEL_TOKEN=); check "clearing it says so" says '^TUNNEL_TOKEN=$'
 check "... stops the tunnel" quiet test "$(systemctl is-active tvlink-tunnel)/$(systemctl is-enabled tvlink-tunnel \
   2>/dev/null)" = inactive/disabled
@@ -827,6 +837,7 @@ check "fleet: the unit's Settings page" test "$(fweb /u/vm-unit/settings)" = 200
 check "... a bad value comes back with its error" test "$(fweb -d "csrf=$f" -d OVERLAY_CORNER=middle \
   /u/vm-unit/settings)" = 400
 check "fleet: the unit's Logs page" test "$(fweb /u/vm-unit/logs)" = 200
+check "... its Download Report" test "$(fweb /u/vm-unit/report.txt)/$(grep -c '^== Logs: ' "$c/body")" = 200/7
 check "... but no Changelog: the fleet's own copy is not the unit's" test "$(fweb /u/vm-unit/changelog)" = 404
 check "fleet: an override through it" test "$(fweb -d "csrf=$f" -d override=off -d for=30m /u/vm-unit/actions)" = 303
 check "... set on the unit" grep -q '^off until ' <(tvlink override)
