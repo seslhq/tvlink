@@ -20,6 +20,16 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Report for Bug Reports
+
+`2ea737e`, 2026-12-12
+
+One file with a unit's health, settings and logs, ready to send to whoever looks after tvlink, passwords and keys
+hidden.
+
+- New: **Download Report** on *Logs* (and `sudo tvlink report`): health, settings, every log, this boot's warnings and
+  the end of the boot before, with Wi-Fi passwords, tokens and links' keys hidden.
+
 ## Input Switches Left Alone
 
 `78c7cf8`, 2026-12-12
