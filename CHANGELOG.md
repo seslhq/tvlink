@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Input Switches Left Alone
+
+`78c7cf8`, 2026-12-12
+
+Switching the TV to another input no longer counts as the TV turning off.
+
+- Fixed: **TV power** no longer wakes the TV, or logs that it went off, when someone switches inputs and the
+  board's HDMI link drops for a moment (seen on a Samsung).
+
 ## A Remote on Actions
 
 `f1fbde4`, 2026-12-12
@@ -135,9 +144,9 @@ the way.
 
 `ccf26b8`, 2026-12-11
 
-A TV that turns itself off during on-hours comes back within about half a minute instead of five.
+A TV that turns itself off during on-hours comes back within a minute instead of five.
 
-- Improved: **TV power** wakes a TV that drops its HDMI link in on-hours 10 s later, by CEC or IR; twice in a day,
+- Improved: **TV power** wakes a TV that drops its HDMI link in on-hours within 40 s, by CEC or IR; twice in a day,
   `tvlink logs power` says to turn off its Auto Power Off.
 
 ## Stronger Console Passwords
