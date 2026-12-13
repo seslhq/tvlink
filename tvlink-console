@@ -1803,7 +1803,7 @@ LABELS = {"SOURCE": {"auto": "Board, else local content", "folder": "Local conte
           "RESOLUTION": {"1920x1080@60": "1920x1080, 60 Hz (recommended)", "1280x720@60": "1280x720, 60 Hz",
                          "3840x2160@30": "3840x2160 (4K), 30 Hz", "auto": "Auto: the TV's own"},
           "POWER_METHOD": {"cec": "HDMI-CEC", "ir": "Infrared", "signal": "HDMI signal", "none": "None"}}
-WIDE = {"BOARD_URL", "CONTENT_URL", "ALERT_URL", "TUNNEL_TOKEN"}
+WIDE = {"BOARD_URL", "CONTENT_URL", "ALERT_URL", "HEARTBEAT_URL", "TUNNEL_TOKEN"}
 # A setting that matters only with others: {other: values it needs}; "!x": any but x; "!": not blank. Dimmed, not
 # hidden, while they say no (console.js follows changes), and still saved: a later change may bring it back. One
 # reason each: Power Mode dims with Power Method none, so its hours need not say so too.
@@ -1904,7 +1904,7 @@ GROUPS = (("Board", ("BOARD_URL", "SOURCE", "LAST_GOOD"), ()),
           ("Screen", ("RESOLUTION", "OVERLAY_CORNER"), ("SCREEN_SHIFT", "HDMI_FORCE_HOTPLUG")),
           ("TV Power", ("POWER_METHOD", "POWER_MODE", "IR_CODES", "TV_ON", "TV_OFF", "IDLE_MIN"),
            ("INPUT_RETURN", "MOTION_PIN", "IR_TX_PIN", "IR_RX_PIN")),
-          ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL"), ()),
+          ("Remote Access and Alerts", ("TUNNEL_TOKEN", "ALERT_URL", "HEARTBEAT_URL"), ()),
           ("Maintenance", ("UPDATE_DAY", "AUTO_UPDATE", "BROWSER_RESTART"), ("NTP_SERVER",)),
           ("Wi-Fi", ("WIFI1_SSID", "WIFI1_PSK", "WIFI2_SSID", "WIFI2_PSK"), ("WIFI_COUNTRY",)),
           ("Setup Hotspot", ("HOTSPOT", "HOTSPOT_MIN"), ()))

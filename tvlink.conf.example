@@ -93,16 +93,20 @@ HOTSPOT_MIN=5
 # read -rs t && printf 'TUNNEL_TOKEN=%s\n' "$t" | sudo tvlink set --stdin
 
 # Alerts (tvlink watch, every 5 min): a JSON POST with text to this webhook (Slack, Discord, ntfy, ...) when the Pi
-# runs hot or throttles, the power is too weak, the kiosk keeps restarting, the tunnel is down or an install fails;
-# again daily while it lasts, and once when it clears. Blank: none. Anyone with the card can read it, as the Wi-Fi
-# passwords; set it in the console, or on stdin, never on the command line: sudo logs it.
+# runs hot or throttles, the power is too weak, the kiosk keeps restarting, the board is off screen, the TV won't turn
+# on or off, the clock or OS updates stall, the tunnel is down or an install fails; again daily while it lasts, and
+# once when it clears. Blank: none. Anyone with the card can read it, as the Wi-Fi passwords; set it in the console,
+# or on stdin, never on the command line: sudo logs it.
 # read -rs u && printf 'ALERT_URL=%s\n' "$u" | sudo tvlink set --stdin && sudo tvlink alert test
 ALERT_URL=
+# Heartbeat: fetched every 5 min, eg a healthchecks.io check's URL, which alerts when the pings stop: the one way to
+# hear of a unit that is off or offline (a unit can't alert then). Blank: none. A secret, set as ALERT_URL is.
+HEARTBEAT_URL=
 
 # Blank: install upgrades every night (canary units). Mon, Tue, Wed, Thu, Fri, Sat or Sun, spelled exactly so: weekly,
 # days after the canaries, with whatever is newest that night (canaries warn, they don't pin versions: hold a bad
-# package by hand, sudo apt-mark hold <package>); anything else counts as blank. Edit here, then rerun install.sh:
-# tvlink set and a reboot do not apply it.
+# package by hand, sudo apt-mark hold <package>); anything else counts as blank. tvlink set (or the console's Update
+# Day) applies it at once; a hand edit here, at the next boot. A lone unit on its own: pick a day.
 UPDATE_DAY=
 # 1: install tvlink's main at 02:00 on UPDATE_DAY (every night when blank), once GitHub's checks on that commit passed.
 # A failed install goes back by itself and alerts. 0: update by hand (the console's Update page).

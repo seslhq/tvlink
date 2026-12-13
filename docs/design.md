@@ -266,7 +266,8 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   one is sent or clearing), so a reboot keeps it: sent on start, on getting worse, daily while on, once when clear
   after 15 min; a failed send leaves it as it was, so the next run tries again. The
   URL is a secret kept in tvlink.conf like the Wi-Fi passwords, so a card swap keeps it; it reaches curl as a config on
-  stdin, never on a command line. A unit that is down can't send: Cloudflare's tunnel health notifications cover that.
+  stdin, never on a command line. A unit that is down can't send: `HEARTBEAT_URL`, fetched each run for a check that
+  alerts when the pings stop (eg healthchecks.io), or Cloudflare's tunnel health notifications cover that.
   The heat itself comes from sysfs, readable by any user, so the console shows it without root; only `vcgencmd
   get_throttled` (root) gives the firmware's throttled flags, in doctor and the watch.
 - **Watchdog and Wi-Fi.** systemd's hardware watchdog reboots a hung kernel; Wi-Fi power save is off.

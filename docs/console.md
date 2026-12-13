@@ -44,8 +44,8 @@ leak: a token made with a stolen login outlives a new password).
 
 ![The Settings page: one field per setting, each with its hint and default](images/console-settings.png)
 
-Secrets (`WIFI1_PSK`, `WIFI2_PSK`, `TUNNEL_TOKEN`, `ALERT_URL`) are write-only: the page shows `(set)` or `(not set)`; a
-blank field keeps the current one, and Clear removes it.
+Secrets (`WIFI1_PSK`, `WIFI2_PSK`, `TUNNEL_TOKEN`, `ALERT_URL`, `HEARTBEAT_URL`) are write-only: the page shows
+`(set)` or `(not set)`; a blank field keeps the current one, and Clear removes it.
 
 ## Security
 

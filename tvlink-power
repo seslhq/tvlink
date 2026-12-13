@@ -27,6 +27,7 @@ LINK_WAIT = 10  # s from the link dropping in on-time to a check; still down, a 
 # (monotonic), 0 when there is none, inf while a manual wake waits for the clock
 STARTED = "/run/tvlink-power"
 STANDBY = "/run/tvlink-power-standby"  # when a standby first failed, until a send gets through: tvlink watch alerts
+WAKE = "/run/tvlink-power-wake"  # the same for a wake (on-time or an on override), until a send gets through
 PLANNED = "/boot/firmware/.tvlink-planned-reboot"  # left by the nightly reboot and tvlink reboot
 SYNCED = "/run/systemd/timesync/synchronized"  # timesyncd creates it once NTP has synced this boot
 RTC = "/sys/class/rtc/rtc0/since_epoch"  # Pi 5 RTC: kept across a warm reboot, across a power cut only with a battery
@@ -404,18 +405,20 @@ def override(args, path=None):
     return f"Override: TV {args[0]} until {stamp(end, '%a %d %b %H:%M')}"
 
 
-def standby_mark(action, out):
-    """STANDBY: the time of the first failed standby, kept through more failures; gone once any send gets through."""
+def standby_mark(action, out, wake=False):
+    """STANDBY (WAKE): the time of the first failed standby (wake), kept through more failures of either; both gone once
+    any send gets through. wake: a failed on or wake is marked (on-time, not a manual mode's)."""
+    mark = STANDBY if action == "off" else WAKE if wake and action in ("on", "wake") else None
     try:
-        if out is not None:
-            if os.path.exists(STANDBY):
-                os.remove(STANDBY)
-        elif action == "off" and not os.path.exists(STANDBY):
-            with open(STANDBY + ".tmp", "w") as f:
+        for p in (STANDBY, WAKE):
+            if out is not None and os.path.exists(p):
+                os.remove(p)
+        if out is None and mark and not os.path.exists(mark):
+            with open(mark + ".tmp", "w") as f:
                 f.write(f"{int(time.time())}\n")
-            os.replace(STANDBY + ".tmp", STANDBY)
+            os.replace(mark + ".tmp", mark)
     except OSError as e:
-        print(f"Can't update {STANDBY}: {e}", flush=True)
+        print(f"Can't update {mark or STANDBY}: {e}", flush=True)
 
 
 def tv(action):
@@ -460,7 +463,7 @@ class Power:
         """tvlink on, off or wake; one that fails is sent again after the next of RETRY's waits."""
         out = self.tv(action)
         if out is not None or not self.unsure:
-            standby_mark(action, out)
+            standby_mark(action, out, not self.mode.startswith("manual") or self.held == "on")
         if out is not None:
             self.retry = None
             return out
@@ -655,9 +658,9 @@ def main():
 def test():
     import contextlib
     import io
-    global STARTED, PLANNED, SYNCED, RTC, CLI, LOCK_WAIT, STANDBY
-    scratch = tempfile.TemporaryDirectory()  # the sims' failed standbys mark here, never in /run
-    STANDBY = os.path.join(scratch.name, "standby")
+    global STARTED, PLANNED, SYNCED, RTC, CLI, LOCK_WAIT, STANDBY, WAKE
+    scratch = tempfile.TemporaryDirectory()  # the sims' failed standbys and wakes mark here, never in /run
+    STANDBY, WAKE = os.path.join(scratch.name, "standby"), os.path.join(scratch.name, "wake")
     with tempfile.TemporaryDirectory() as tmp:  # read_conf, the same in every program: split as bash does
         cli = os.path.join(tmp, "tvlink")
         with open(cli, "w") as f:
@@ -849,18 +852,29 @@ def test():
     p = Power("schedule", six, ten, 900, 0.0, tv=replies.get, clock=lambda: True, mono=lambda: 0, mark=lambda e: None)
     with contextlib.redirect_stdout(io.StringIO()) as log:
         p.send("on", 0)
-        assert not os.path.exists(STANDBY)  # a failed wake: not a standby
+        assert not os.path.exists(STANDBY) and os.path.exists(WAKE)  # a failed wake: marked as one, not a standby
         p.send("off", 0)
         with open(STANDBY) as f:
             assert abs(int(f.read()) - time.time()) < 60
+        assert os.path.exists(WAKE)  # a TV that answers neither: both kept, so neither alert clears falsely
         with open(STANDBY, "w") as f:
             f.write("1000\n")
         p.send("off", 30)
         with open(STANDBY) as f:
             assert f.read() == "1000\n"
+        p.send("wake", 45)
+        assert os.path.exists(WAKE) and os.path.exists(STANDBY)
         replies["on"] = "/dev/cec0: TV woken"
         p.send("on", 60)
-        assert not os.path.exists(STANDBY)
+        assert not os.path.exists(STANDBY) and not os.path.exists(WAKE)
+        m = Power("manual", six, ten, 900, 0.0, tv=replies.get, clock=lambda: True, mono=lambda: 0, mark=lambda e: None)
+        m.send("wake", 75)
+        assert not os.path.exists(WAKE)  # a manual mode's wake (a power cut's, an arrival's): no on-time, no mark
+        m.held = "on"
+        m.send("wake", 80)
+        assert os.path.exists(WAKE)  # ... but an on override's is
+        standby_mark("none", "")  # the override over in a manual mode
+        assert not os.path.exists(WAKE)
         STANDBY = os.path.join(scratch.name, "gone", "standby")
         p.send("off", 90)
     assert f"Can't update {STANDBY}" in log.getvalue(), log.getvalue()

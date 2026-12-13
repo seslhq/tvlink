@@ -12,6 +12,7 @@ unless you show a cheap way to close it. The reasons behind each choice are in [
 | Wi-Fi passwords | `tvlink.conf` on the FAT boot partition; NetworkManager keyfiles in a root-only `/run` folder | Anyone with the card, every local account |
 | Page link and its key | `tvlink.conf`; `/run/tvlink/status.js` (kiosk's, 0640) | Anyone with the card, every local account (the conf), the kiosk and the console |
 | Alert URL (`ALERT_URL`) | `tvlink.conf`, as the Wi-Fi passwords | Anyone with the card, every local account; whoever has it can post to the alert channel |
+| Heartbeat URL (`HEARTBEAT_URL`) | `tvlink.conf`, as the Wi-Fi passwords | Anyone with the card, every local account; whoever has it can ping the check, hiding a unit that is down |
 | Tunnel token | `/etc/tvlink/tunnel-token`, root only; a systemd credential for cloudflared | Root |
 | Console password hash, API token hashes | `/var/lib/tvlink-console` (0700): PBKDF2-SHA256, 600,000 rounds; SHA-256 | The console user |
 | Claim code | `/run/tvlink-console/claim` and `status.js` (0640, kiosk's group); on the TV | Anyone who sees the TV, for an hour after the console starts |

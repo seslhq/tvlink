@@ -675,7 +675,7 @@ command rm -rf "$w" "$c/cmdlines"
 tvlink set ALERT_URL= >/dev/null
 out=$(tvlink alert test 2>&1)
 check "ALERT_URL cleared: tvlink alert test refuses" test "$?/$out" = "1/No ALERT_URL set"
-check "... tvlink doctor says none" grep -qx 'Alerts: none' <(tvlink doctor)
+check "... tvlink doctor says none" grep -qx 'Alerts: none, heartbeat none' <(tvlink doctor)
 }
 
 t_tunnel() {

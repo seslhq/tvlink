@@ -66,6 +66,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 | `NTP_SERVER` | (blank) | Time servers, by name or address, separated by spaces, eg `ntp.example.com`, for a network that blocks public NTP; a wrong clock breaks HTTPS and the tunnel. Applied by `tvlink set` and at each boot. Blank: Debian defaults. |
 | `TUNNEL_TOKEN` | (blank) | A Cloudflare Tunnel token: the console from anywhere over HTTPS ([Cloudflare](cloudflare.md)). Kept root-only in `/etc/tvlink/tunnel-token`, never in this file; set and cleared only with `tvlink set` or the console. Blank: no tunnel. |
 | `ALERT_URL` | (blank) | A webhook that gets the unit's alerts: a JSON POST with the message in `text` ([below](#alerts)). A secret, kept in this file like the Wi-Fi passwords; set it on stdin. Blank: no alerts. |
+| `HEARTBEAT_URL` | (blank) | Fetched every 5 min by `tvlink watch`, eg a [healthchecks.io](https://healthchecks.io) check or an Uptime Kuma push monitor, which alerts when the pings stop: the way to hear of a unit that is off or offline ([below](#alerts)). A secret, as `ALERT_URL`. Blank: none. |
 | `UPDATE_DAY` | (blank) | Blank: updates every night (canary units). `Mon` to `Sun`: weekly on that day, days after the canaries, with whatever is newest then: canaries warn, they don't pin versions; hold a bad package by hand ([operations](operations.md#updates)). `tvlink set` (or the console's Update Day) rewrites the upgrade timer at once; a hand edit, at the next boot. |
 | `AUTO_UPDATE` | `0` | `1`: install tvlink's `main` at 02:00 on `UPDATE_DAY` (every night when blank) once every GitHub check on that commit passed; a failed install goes back by itself and alerts ([operations](operations.md#updates)) |
 
@@ -78,9 +79,9 @@ logged and the TV's own mode stays.
 ## Alerts
 
 With `ALERT_URL` set, `tvlink watch` (every 5 min) posts when something needs a look: the Pi hot or throttling,
-undervoltage, a kiosk restarting in a loop, a tunnel down, a failed install, a TV that won't go to standby; again
-once a day while it lasts, and once when it is back to normal ([operations](operations.md#alerts)). Each is one JSON
-POST that chat services show as is:
+undervoltage, a kiosk restarting in a loop, the board off screen for 10 min, a TV that won't go to standby or turn on,
+the clock not synced, OS updates stalled, a tunnel down, a failed install; again once a day while it lasts, and once
+when it is back to normal ([operations](operations.md#alerts)). Each is one JSON POST that chat services show as is:
 
 ```json
 {"text": "tv-lobby-01: Pi at 81.2 °C, throttling", "content": "tv-lobby-01: Pi at 81.2 °C, throttling",
