@@ -296,14 +296,18 @@ if [ "$tunnel_was" = connected ] && [ "$(./tvlink tunnel)" != connected ]; then
 fi
 
 # This release, kept for tvlink rollback: the files install.sh installs from, its version and commit. The one it
-# replaces becomes release.prev. A failure here only warns: the install itself worked.
+# replaces becomes release.prev, unless it is the same commit (a rerun): the one before stays. A failure here only
+# warns: the install itself worked.
+same=0
+[ -z "${TVLINK_COMMIT:-}" ] || [ "$(cat "$REL/commit" 2>/dev/null)" != "$TVLINK_COMMIT" ] || same=1
 srcs=()
 for ((i = 1; i < ${#put[@]}; i += 3)); do srcs+=("${put[i]}"); done
 {
   rm -rf "$REL.new" && mkdir -p "$REL.new" && cp -p "${srcs[@]}" install.sh tvlink.conf.example "$REL.new/" &&
     version >"$REL.new/version" &&
     echo "${TVLINK_COMMIT:-}" >"$REL.new/commit" && sync &&
-    rm -rf "$REL.prev" && { [ ! -d "$REL" ] || mv "$REL" "$REL.prev"; } && mv "$REL.new" "$REL" && sync
+    if ((same)); then rm -rf "$REL"; else rm -rf "$REL.prev" && { [ ! -d "$REL" ] || mv "$REL" "$REL.prev"; }; fi &&
+    mv "$REL.new" "$REL" && sync
 } || echo "Warning: this release is not kept for tvlink rollback" >&2
 
 echo "Installed tvlink $(version).${first:+ First install: set BOARD_URL if needed, then reboot.}"
