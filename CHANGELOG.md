@@ -20,6 +20,25 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Ready to Be Left Alone
+
+`71f969f`, 2026-12-13
+
+A unit left on its own now says when the board is off screen, the TV won't turn on, or updates stall, and a
+heartbeat tells you when it is off altogether.
+
+- New: **Alerts** when the board has been off screen for 10 min (saying what the TV shows), the TV won't turn on, the
+  clock hasn't synced, or OS updates have stalled for 14 days.
+- New: **Heartbeat URL** (`HEARTBEAT_URL`): fetched every 5 min, so a check such as healthchecks.io alerts when a unit
+  is off or offline.
+- New: `tvlink doctor` shows the time zone, the heartbeat, and a console not yet claimed.
+- Improved: a new page too heavy to load beside the old one goes through the splash instead of waiting for the
+  nightly reboot.
+- Improved: pages can't ask for notifications or the location, and **Rollback** keeps the earlier version when the
+  same version is installed again.
+- Improved: **Run Hours** are saved hourly on the root and daily on the boot partition, which a power cut can't
+  damage as easily.
+
 ## A Report for Bug Reports
 
 `2ea737e`, 2026-12-12
