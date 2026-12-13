@@ -35,7 +35,7 @@ console, is kept root-only on the unit instead. Where that matters, give the scr
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `BOARD_URL` | (blank) | http(s) page to show full screen. Blank: local content only. Prefer https: with plain http anyone on the network path can change what the screen shows (`tvlink set` and `tvlink doctor` warn). |
+| `BOARD_URL` | (blank) | http(s) page to show full screen. Blank: local content only. Prefer https: with plain http anyone on the network path can change what the screen shows (`tvlink set` and `tvlink doctor` warn). It must show with no sign-in and refresh its own data ([below](#the-board-link)). |
 | `SOURCE` | `auto` | `auto` (the page, else local content) or `folder` (local content only). |
 | `SLIDE_SECONDS` | `10` | Seconds per image in local content. |
 | `FIT` | `contain` | `contain` (whole image) or `cover` (fill, crop the edges). |
@@ -106,6 +106,32 @@ sudo tvlink alert test # Alert sent, or Alert failed: and why
 
 The URL is the only key to the channel: keep it off command lines and out of tickets, and make a new one if it leaks.
 Use one per fleet or per site, as you like: each alert names its unit.
+
+A unit that is off, unplugged or offline can't send anything. For that, set `HEARTBEAT_URL` to a check that alerts
+when its pings stop (eg healthchecks.io: a check with a 5 min period and a 15 min grace), or, on a unit with a tunnel,
+add Cloudflare's Tunnel Health Alert ([Cloudflare](cloudflare.md)). A unit left alone needs one of the two:
+
+```bash
+read -rs u && printf 'HEARTBEAT_URL=%s\n' "$u" | sudo tvlink set --stdin # paste the check's ping URL, then Enter
+```
+
+## The board link
+
+The kiosk starts a fresh browser at every boot (03:30 nightly), every browser restart and every recovery: no cookies,
+no saved logins, and no one to type a password or a code. So `BOARD_URL` must:
+
+- Show the board with no sign-in, in a fresh private window. A link that redirects to a login shows the login page,
+  and the badge still says live, as the link answers. Use the service's share or kiosk link with its key in the URL,
+  eg a Grafana public dashboard or anonymous viewer, Power BI Publish to web, Looker Studio sharing, a signed link.
+- Refresh its own data, eg Grafana's `&refresh=1m`, a `<meta http-equiv="refresh">`, Power BI page refresh. tvlink
+  reloads it only at a boot, a `BROWSER_RESTART`, a recovery or `tvlink reload`, and the badge's time is when the link
+  last answered, not how fresh its data is. Set `BROWSER_RESTART` (eg `04:00`) for a page that slows down over days.
+- Be reachable from the site's network as it is: a network that inspects TLS breaks HTTPS unless the board's host is
+  exempt, and explicit proxies and captive portals (eg guest Wi-Fi) are not supported ([operations](operations.md)).
+- Ask for nothing: notifications and the location are refused, and a cookie banner comes back at every start, so
+  prefer a page you control or the service's embed or kiosk view.
+
+Before leaving a unit, run `sudo tvlink reboot` and check the console's Status screenshot shows the board, not a login.
 
 ## Power modes
 

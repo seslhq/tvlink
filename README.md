@@ -82,11 +82,12 @@ behind them: [docs/design.md](docs/design.md).
 
 ## Quick start
 
-You need a Raspberry Pi 5 (1 GB is enough) with the official 27 W power supply and Active Cooler, a high-endurance
-microSD card, a micro-HDMI cable, and a TV with HDMI-CEC turned on (or an IR LED: [setup](docs/setup.md)).
+You need a Raspberry Pi 5 (2 GB for a heavy dashboard, 1 GB for light pages) with the official 27 W power supply and
+Active Cooler, a high-endurance microSD card, a micro-HDMI cable, and a TV with HDMI-CEC turned on (or an IR LED:
+[setup](docs/setup.md)).
 
-1. Write Raspberry Pi OS Lite (64-bit, Trixie) with Raspberry Pi Imager; set the hostname, a user, SSH with a key,
-   and Wi-Fi if there is no Ethernet.
+1. Write Raspberry Pi OS Lite (64-bit, Trixie) with Raspberry Pi Imager; set the hostname, a user, the site's time
+   zone, SSH with a key, and Wi-Fi if there is no Ethernet.
 2. On the Pi, install tvlink (the same line updates it):
 
    ```bash
@@ -94,9 +95,11 @@ microSD card, a micro-HDMI cable, and a TV with HDMI-CEC turned on (or an IR LED
    ```
 
 3. Within the hour, claim its console at `http://tv-lobby-01.local` with the code on the TV (later: reboot it, or
-   `sudo tvlink console claim`, for a new one), point it at a page in Settings, then reboot.
+   `sudo tvlink console claim`, for a new one), point it at a page in Settings (one that shows with no sign-in),
+   then reboot.
 
-The full guide, including installing from a clone, TV settings and the CEC test: [docs/setup.md](docs/setup.md).
+The full guide, including installing from a clone, TV settings, the CEC test and what a unit left alone needs (alerts,
+a heartbeat, an update day): [docs/setup.md](docs/setup.md).
 
 ## Try it in a VM
 

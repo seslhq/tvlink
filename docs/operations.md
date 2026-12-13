@@ -58,7 +58,8 @@ nothing from it.
 - SSH: public-key only. Once Connect works it can be turned off: `sudo systemctl disable --now ssh`.
 - Network needs: inbound HTTP (80) from the site network for the console, outbound HTTPS (443), HTTP (80) to
   deb.debian.org and archive.raspberrypi.com for updates, and NTP (UDP 123); with a tunnel, outbound 7844 (UDP, or
-  TCP) to Cloudflare; no captive portal; WPA2 Personal or WPA3 in transition mode. Updates and rollbacks of tvlink
+  TCP) to Cloudflare; no captive portal, explicit proxy or TLS inspection (or the board's host and the ones below
+  exempt from it); WPA2 Personal or WPA3 in transition mode. Updates and rollbacks of tvlink
   itself need github.com, codeload.github.com and api.github.com (443); cloudflared's need pkg.cloudflare.com. Where
   public NTP is blocked, set `NTP_SERVER` to the site's ([configuration](configuration.md)) and check that
   `timedatectl` says the clock is synchronized: a wrong clock breaks HTTPS and the tunnel. The Pi 5 keeps time across
