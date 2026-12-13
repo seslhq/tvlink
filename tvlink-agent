@@ -670,7 +670,14 @@ def run(argv, conf, splash, memo):
                 next_push, next_health, href, page_status, live_at = 0.0, now + HEALTH, want, 0, now
             except (queue.Empty, RuntimeError, KeyError, TypeError, ValueError) as e:
                 next_switch = time.monotonic() + 60  # then try again
-                if str(e) != switch_err:  # once, not every minute it retries
+                if str(e).startswith("not loaded in"):  # too heavy beside the old one (eg 1 GB): one tab, the splash's
+                    print(f"Page switch failed ({e}): the new page through the splash instead", flush=True)
+                    try:
+                        browser.send("Page.navigate", {"url": splash}, session)
+                    except (queue.Empty, RuntimeError):
+                        pass
+                    next_health, href, page_status = time.monotonic() + 5, "", 0
+                elif str(e) != switch_err:  # once, not every minute it retries
                     print(f"Page switch failed ({e}): keeping the old page", flush=True)
                 switch_err = str(e)
         if not crashed and now >= next_health:
@@ -877,6 +884,10 @@ def test_run():
         assert {(170, "Target.activateTarget", "t2", None), (170, "Target.closeTarget", "t1", None)} <= set(b.sent)
         health = [(t, s) for t, m, _, s in b.sent if m == "Runtime.evaluate"]
         assert all(s == ("s2" if t > 170 else "s1") for t, s in health) and health[-1][1] == "s2", health
+        # ... one too slow beside the old page: through the splash, which hands over to the new link
+        _, b, out, _, navs = drive(status=lambda now: other if now >= 50 else board, end=60,
+                                   load=lambda now: (_ for _ in ()).throw(RuntimeError("not loaded in 30 s")))
+        assert navs == [50] and "the new page through the splash instead" in out, (navs, out)
         # The splash holding back after a link kept failing: a new BOARD_URL ends the wait and the streak at once, and
         # a reload request tries the board now; the same link, or a plain reload of the board, leaves it alone
         wait, nav = held(SPLASH, backoff(7)), lambda t, url: (t, {"method": "Page.frameNavigated", "sessionId": "s1",
