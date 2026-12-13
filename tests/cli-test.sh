@@ -32,6 +32,7 @@ export PATH=$t/bin:$PATH TVLINK_CONF=$t/tvlink.conf TVLINK_BOOT=$t TVLINK_EDID=$
 export TL_FILE='' TL_FAIL='' TVLINK_TUNNEL=$t/none # no tunnel, whatever this host has
 export TVLINK_AUTOUPDATE=$t/autoupdate.conf # AUTO_UPDATE's timer, as tvlink updateday writes it
 export TVLINK_HOURS=$t/hours.json TVLINK_HOURS_LIVE=$t/hours-live.json TVLINK_DRM="$t/drm/card*-HDMI-A-*" # meters
+export TVLINK_HOURS_KEPT=$t/hours-kept.json
 # The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
 printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
 tl() { "$PWD/tvlink" "$@" 2>&1; }
