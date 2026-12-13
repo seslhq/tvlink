@@ -183,7 +183,14 @@ or after a change that touches them, check on the bench with a fresh card and re
 - The nightly reboot runs with the page up, folder-only and blank; it is skipped while a configured page is down with
   the network up, and runs with the Ethernet cable out and no Wi-Fi.
 - `wdctl` shows the watchdog.
-- A 72 h soak on 1 GB with a real page: lowest available memory, zram use, OOM kills, temperature,
+- Alerts reach the channel: `sudo tvlink alert test`; the kiosk killed 3 times in 5 min (`kiosk`); the board's
+  server stopped for 15 min (`board`, with what the TV shows); the TV unplugged at the wall in on-hours (`wake`, after
+  30 min); the network pulled for 20 min (the heartbeat check, or Cloudflare's tunnel mail, says the unit is down).
+- One night of OS upgrades with a kernel and a Chromium update: `tvlink logs update` shows the 02:30 run, then a clean
+  03:30 boot (`journalctl --list-boots`), `Updates: last run today` (or `yesterday`: the older of the upgrade and the
+  package list fetch, which runs at its own times), and the page and memory as before.
+- A 72 h soak on 1 GB with a real page, and two weeks on the 1 GB and 2 GB Pis a deployment will use (a heavy
+  dashboard on each): lowest available memory, zram use, OOM kills, temperature,
   `vcgencmd get_throttled`; `/home/kiosk` still empty and `du -sh /run/tvlink` small (the GPU's shader cache).
 - Read-only root on a Pi 5: `tvlink overlay on` from the console, reboot: `findmnt /` says overlay, `tvlink set` and
   the console's Settings still save to tvlink.conf, a file written to `/var/lib/tvlink` is gone after a reboot, the

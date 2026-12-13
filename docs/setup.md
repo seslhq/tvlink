@@ -2,17 +2,18 @@
 
 ## Hardware
 
-- Raspberry Pi 5, 1 GB.
+- Raspberry Pi 5: 2 GB for a heavy live dashboard (eg Grafana, Power BI), 1 GB for light pages and local content.
+  Check doctor's `Memory:` line after an hour on the real page: over 300 MB free.
 - Official 27 W USB-C power supply in a wall socket, never a TV's USB port (undervoltage is the most common cause of
   a flaky Pi).
 - Official Active Cooler: behind a TV the Pi throttles without it.
 - High-endurance A2 microSD card, 32 GB.
 - Micro-HDMI to HDMI cable, in HDMI0 (the port next to the USB-C power socket).
-- Optional: the official rechargeable RTC battery, for `schedule` and `motion` and for sites without reliable
-  internet (it keeps the clock across power cuts). Turn on charging for that rechargeable cell only:
-  `dtparam=rtc_bbat_vchg=3000000` in `/boot/firmware/config.txt`. A third-party battery box with a CR2032 (not
-  rechargeable) also works: leave that line out, as charging a CR2032 can damage it. Check after a power cut with
-  `sudo hwclock -r` before the network is back.
+- The official rechargeable RTC battery, on any unit left alone with `schedule` or `motion` (it keeps the clock across
+  power cuts: without it, a power cut while NTP can't be reached leaves the TV on day and night). Turn on charging
+  for that rechargeable cell only: `dtparam=rtc_bbat_vchg=3000000` in `/boot/firmware/config.txt`. A third-party
+  battery box with a CR2032 (not rechargeable) also works: leave that line out, as charging a CR2032 can damage it.
+  Check after a power cut with `sudo hwclock -r` before the network is back.
 - Optional: a motion sensor, an IR LED and receiver (below). PoE needs a third-party Pi 5 PoE+ HAT that clears the
   Active Cooler.
 - A spare set (Pi, card, power supply, cable) for every handful of units.
@@ -55,13 +56,18 @@ Image every unit fresh; never clone a configured card (clones share SSH host key
    ([console](console.md)). The code works
    for an hour after the unit starts; later, restart the unit or run `sudo tvlink console claim` for a new one.
 4. Set the page in the console's Settings, or `sudo tvlink set BOARD_URL=https://...`; leave it blank for local
-   content only ([configuration](configuration.md)).
-5. Test the TV: `sudo tvlink off`, wait 10 s, `sudo tvlink on`, then `tvlink status` should say `on`. If not, see
-   the CEC section below.
-6. Break-glass access: `rpi-connect on`, then `rpi-connect signin` with a shared fleet Raspberry Pi ID (2FA on),
+   content only ([configuration](configuration.md)). It must show with no sign-in and refresh its own data
+   ([the board link](configuration.md#the-board-link)).
+5. Set up the TV's menus ([below](#tv-settings-and-hdmi-cec)): HDMI-CEC on, Auto Power Off and eco standby off. Then
+   test it: `sudo tvlink off`, wait 10 s, `sudo tvlink on`, then `tvlink status` should say `on`. If not, see the CEC
+   section below. On a CEC TV someone may switch to another input, set `INPUT_RETURN` (eg 10 minutes).
+6. Alerts and updates, for a unit left alone ([configuration](configuration.md#alerts)): `ALERT_URL` on stdin, then
+   `sudo tvlink alert test`; `HEARTBEAT_URL` (or a tunnel with Cloudflare's Tunnel Health Alert); `UPDATE_DAY` a
+   weekday, and `AUTO_UPDATE` chosen on purpose: `1` with alerts on, or a written plan to update by hand.
+7. Break-glass access: `rpi-connect on`, then `rpi-connect signin` with a shared fleet Raspberry Pi ID (2FA on),
    never a personal one.
-7. `sudo reboot`. Check the page comes up and `rpi-connect status` shows signed in, then label the unit with its
-   hostname.
+8. `sudo reboot`. Check the page comes up and `rpi-connect status` shows signed in, then label the unit with its
+   hostname, and go through [before you leave](#before-you-leave).
 
 ### Set up on a bench
 
@@ -70,12 +76,28 @@ For a site whose network you can't reach (no SSH or console there), do it all be
 1. Steps 1 and 2 above. Put the site's Wi-Fi in on stdin (`printf 'WIFI1_SSID=...\nWIFI1_PSK=...\n' | sudo tvlink
    set --stdin`), and `HOTSPOT=1` if it may change.
 2. The tunnel, its hostname and Access in front of it ([Cloudflare](cloudflare.md)), then the token on stdin.
-   `tvlink doctor` says `Tunnel: connected`.
+   `tvlink doctor` says `Tunnel: connected`. In Cloudflare's Notifications, a Tunnel Health Alert for it.
 3. Claim the console at `https://HOST`, with the code from `sudo tvlink console claim`; never ship one unclaimed.
-4. The page, `NTP_SERVER` if the site blocks public time servers, the unit on the fleet, and Raspberry Pi Connect.
+4. The page, `NTP_SERVER` if the site blocks public time servers, step 6 above (alerts, heartbeat, updates), the
+   unit on the fleet, and Raspberry Pi Connect.
 5. The read-only root last, if wanted: it freezes the tunnel token and API tokens.
 6. Reboot, and check from another network (eg a phone off Wi-Fi): Access, the login, and Status saying the tunnel is
    connected. Ask the site for outbound UDP or TCP 7844 to Cloudflare, HTTPS to the page, and NTP.
+
+### Before you leave
+
+A unit that will be left alone, on site with `sudo tvlink doctor` and the console:
+
+- `Console:` not shown (claimed), and the console's Status screenshot shows the board, not a login, after a
+  `sudo tvlink reboot`.
+- `Clock synced: yes`, with the site's zone; the RTC battery fitted on `schedule` or `motion`.
+- `Alerts:` a host, and `sudo tvlink alert test` arrived; a heartbeat host, or `Tunnel: connected` with Cloudflare's
+  Tunnel Health Alert.
+- On Wi-Fi only: `HOTSPOT=1`, and `WIFI2_SSID` set to a second network if the site has one.
+- `Pi heat:` under 75 °C with `throttled=0x0`; `Memory:` over 300 MB free with the real page up an hour.
+- `Rollback to:` an earlier version (or none on a unit installed once), and `Updates:` not paused, on a weekday.
+- The TV's menus photographed (CEC on, Auto Power Off off), then the plug pulled once: the TV and the page come back
+  by themselves.
 
 ## Credentials
 
@@ -84,7 +106,7 @@ fleet. A unit on the local network without a fleet has only the first three.
 
 | Credential | Guards | Set | If lost or leaked |
 | --- | --- | --- | --- |
-| SSH key | SSH to the Pi | In Imager, once for every unit | Add a new key to `~/.ssh/authorized_keys` over Raspberry Pi Connect (step 6), or reflash |
+| SSH key | SSH to the Pi | In Imager, once for every unit | Add a new key to `~/.ssh/authorized_keys` over Raspberry Pi Connect (step 7), or reflash |
 | Linux password | `sudo`, and a keyboard on the Pi | In Imager, once for every unit | Leaked: `passwd` on the Pi. Lost: reflash (copy `tvlink.conf` off the card's boot partition first to keep its settings) |
 | Console password | The unit's console, which reaches root through a fixed list of commands | When claiming the console | `sudo tvlink console reset`, then claim it again; `--tokens` revokes its API tokens too |
 | Tunnel token | cloudflared connecting the unit to Cloudflare; not a login | Pasted once in Settings | Refresh it on the tunnel in Cloudflare, then paste the new one ([Cloudflare](cloudflare.md)) |
