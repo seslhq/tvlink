@@ -21,9 +21,10 @@ KEYS="BOARD_URL SOURCE SLIDE_SECONDS FIT POWER_MODE TV_ON TV_OFF IDLE_MIN MOTION
 KEYS+=" IR_TX_PIN"
 KEYS+=" IR_RX_PIN RESOLUTION HDMI_FORCE_HOTPLUG OVERLAY_CORNER SCREEN_SHIFT WIFI_COUNTRY WIFI1_SSID WIFI1_PSK"
 KEYS+=" WIFI2_SSID WIFI2_PSK HOTSPOT HOTSPOT_MIN TUNNEL_TOKEN USB_CONTENT CONTENT_URL CONTENT_SYNC_MIN LAST_GOOD"
-KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL UPDATE_DAY AUTO_UPDATE"
+KEYS+=" BROWSER_RESTART NTP_SERVER ALERT_URL HEARTBEAT_URL UPDATE_DAY AUTO_UPDATE"
 # shellcheck disable=SC2034
 WIFI_COUNTRY='' WIFI1_SSID='' WIFI1_PSK='' WIFI2_SSID='' WIFI2_PSK='' TUNNEL_TOKEN='' NTP_SERVER='' ALERT_URL=''
+HEARTBEAT_URL=''
 # The tunnel's token lives here, root only, never in the conf on the FAT card: it is a key to the unit's console.
 TUNNEL=${TVLINK_TUNNEL:-/etc/tvlink/tunnel-token} # (the CLI test widens it)
 TUNNEL_READY=http://127.0.0.1:20241/ready # cloudflared's metrics: 200 once it holds a connection to Cloudflare
@@ -32,7 +33,8 @@ WAIT=${TVLINK_WAIT:-120}
 GRACE=${TVLINK_GRACE:-5} # s: a console save that cuts the way in (Wi-Fi, tunnel) waits, as the console answers in 3
 MAIN_API=https://api.github.com/repos/seslhq/tvlink/commits/main # GitHub's API: where main is (tvlink update main)
 RELEASE=${TVLINK_RELEASE:-/var/lib/tvlink/release} # the installed release (install.sh); release.prev the one before
-PAUSED=/var/lib/tvlink/updates-paused # tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
+# tvlink updates pause: OS upgrades wait (install.sh's apt drop-ins check it)
+PAUSED=${TVLINK_PAUSED:-/var/lib/tvlink/updates-paused}
 KIOSK_REBOOT=/var/lib/tvlink/kiosk-reboot # when tvlink watch last rebooted for the kiosk
 NTP=${TVLINK_NTP:-/etc/systemd/timesyncd.conf.d/tvlink.conf} # NTP_SERVER, for timesyncd (the CLI test widens it)
 UPGRADES=${TVLINK_UPGRADES:-/etc/systemd/system/apt-daily-upgrade.timer.d/tvlink.conf} # UPDATE_DAY: when apt upgrades
@@ -45,6 +47,7 @@ APT_NEW=.dpkg-tvlink
 # 2025-10-30 ("CloudFlare Software Packaging 2025"); at the next roll, add the new one and update the units.
 CF_KEYS=${TVLINK_CF_KEYS:-CC94B39C77AE7342A68B89628A682D308D4E5E73}
 UPGRADED=${TVLINK_UPGRADED:-/var/lib/apt/periodic/upgrade-stamp} # apt.systemd.daily: unattended-upgrades last ran
+UPDATED=${TVLINK_UPDATED:-/var/lib/apt/periodic/update-stamp} # apt.systemd.daily: package lists last fetched
 IR=/var/lib/tvlink/ir # learned IR codes, on and off: root only
 SIGNAL=/run/tvlink-display # on or off: the HDMI signal root last asked for (POWER_METHOD=signal)
 DEV=${TVLINK_DEV:-/dev} # CEC adapters, cec* (the CLI test widens it)
@@ -62,8 +65,10 @@ LOCK=${TVLINK_LOCK:-/run/tvlink.lock} # one writer at a time: write_lock; instal
 LAST_INSTALL=${TVLINK_LAST_INSTALL:-/var/lib/tvlink/last-install} # install.sh's result: when, what, how it went
 THERMAL=${TVLINK_THERMAL:-/sys/class/thermal/thermal_zone0/temp} # the Pi's temperature, millidegrees C (none in a VM)
 STANDBY=${TVLINK_STANDBY:-/run/tvlink-power-standby} # since when tvlink-power's standby gets no answer: watch_alerts
+WAKE=${TVLINK_WAKE:-/run/tvlink-power-wake} # the same for its wake in on-time
+UPTIME=${TVLINK_UPTIME:-/proc/uptime} # s since boot: watch_alerts' clock
 HWMON=${TVLINK_HWMON:-/sys/class/hwmon} # the Active Cooler's fan (pwmfan) and the undervoltage alarm (rpi_volt)
-ALERT_RE=$'^https?://[^[:space:][:cntrl:]"\'\\\\]+$' # ALERT_URL: no space, quote or backslash (curl's config)
+ALERT_RE=$'^https?://[^[:space:][:cntrl:]"\'\\\\]+$' # ALERT_URL, HEARTBEAT_URL: no space, quote or backslash (curl)
 CONSOLE_STATE=${TVLINK_CONSOLE_STATE:-/var/lib/tvlink-console} # the console's password and API tokens
 MOUNTS=${TVLINK_MOUNTS:-/proc/mounts} # whether the read-only root is on: overlay_on
 # shellcheck disable=SC2034 # defaults; some are only read through ${!k} in show
@@ -123,6 +128,8 @@ network and no local content.
 BROWSER_RESTART|time|Browser Restart|Restart the browser daily at HH:MM, eg 04:00. Blank: never.
 NTP_SERVER|text|NTP Server|Time servers, eg ntp.example.com, where public ones are blocked. Blank: Debian defaults.
 ALERT_URL|secret|Alert URL|Webhook for alerts (Slack, Discord, ntfy, ...): JSON POST with text. Blank: none.
+HEARTBEAT_URL|secret|Heartbeat URL|Fetched every 5 min, eg a healthchecks.io check: it alerts when the pings stop, \
+so a unit that is off or offline is noticed. Blank: none.
 UPDATE_DAY|- Mon Tue Wed Thu Fri Sat Sun|Update Day|OS updates install at 02:30: blank every night (canary units), \
 else weekly on this day, days after the canaries.
 AUTO_UPDATE|0 1|Auto-Update|Install the main branch of tvlink at 02:00 on Update Day, once its checks on GitHub \
@@ -254,6 +261,8 @@ check_conf() {
     { echo "NTP_SERVER ignored: not names or addresses separated by spaces" >&2; NTP_SERVER=''; }
   [[ -z $ALERT_URL || $ALERT_URL =~ $ALERT_RE ]] ||
     { echo "ALERT_URL ignored: not an http(s) link without spaces, quotes or backslashes" >&2; ALERT_URL=''; }
+  [[ -z $HEARTBEAT_URL || $HEARTBEAT_URL =~ $ALERT_RE ]] ||
+    { echo "HEARTBEAT_URL ignored: not an http(s) link without spaces, quotes or backslashes" >&2; HEARTBEAT_URL=''; }
 }
 check_conf
 
@@ -262,7 +271,9 @@ show() {
   local k
   echo "VERSION=$VERSION"
   for k in $KEYS; do
-    if [[ $k =~ _PSK$|^ALERT_URL$ && -n ${!k} ]]; then echo "$k=(set)"; else printf '%s=%s\n' "$k" "${!k}"; fi
+    if [[ $k =~ _PSK$|^(ALERT|HEARTBEAT)_URL$ && -n ${!k} ]]; then echo "$k=(set)"
+    else printf '%s=%s\n' "$k" "${!k}"
+    fi
   done
 }
 
@@ -335,6 +346,7 @@ keys() {
 # to navigate to (the splash only ever shows the host), the claim code and the hotspot password: the kiosk and its
 # group (the console) only, from the status loop's umask and the folder's mode.
 STATUS=${TVLINK_STATUS:-/run/tvlink/status.js} # (the CLI test widens it)
+BADGE=${STATUS%/*}/badge.json # the agent's: the badge on the page every 15 s, {} while the splash shows
 CLAIM=/run/tvlink-console/claim # the console's claim code, there until a password is set
 stamp() { date "$@" '+%F %H:%M %Z'; } # [date options]: a time as people read it, with its zone, eg 14:17 AEDT
 put_status() { # state [http code] [files json] [source]
@@ -805,10 +817,12 @@ doctor() {
     "kiosk restarts this boot $(systemctl show -p NRestarts --value tvlink 2>/dev/null)," \
     "next reboot $(systemctl show -p NextElapseUSecRealtime --value tvlink-reboot.timer 2>/dev/null)"
   echo "Clock synced: $(timedatectl show -p NTPSynchronized --value 2>/dev/null)," \
+    "zone $(timedatectl show -p Timezone --value 2>/dev/null || echo unknown)," \
     "RTC $(stamp -d "@$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)" 2>/dev/null)"
   pi_heat
   echo "Pi heat: $heat_text; $(vcgencmd get_throttled 2>/dev/null || echo 'throttled unknown')"
-  echo "Alerts: $(if [ -n "$ALERT_URL" ]; then board_host "$ALERT_URL"; else echo none; fi)"
+  echo "Alerts: $(if [ -n "$ALERT_URL" ]; then board_host "$ALERT_URL"; else echo none; fi)," \
+    "heartbeat $(if [ -n "$HEARTBEAT_URL" ]; then board_host "$HEARTBEAT_URL"; else echo none; fi)"
   echo "Memory: $(free -m 2>/dev/null | awk '/^Mem:/ {print $7 " MB free of " $2}')," \
     "swap $(free -m 2>/dev/null | awk '/^Swap:/ {print $3 " MB used"}')"
   echo "Disk free: boot $(df -h --output=avail /boot/firmware 2>/dev/null | tail -1)," \
@@ -833,6 +847,8 @@ doctor() {
   [ "$HOTSPOT" = 0 ] ||
     echo "Setup hotspot: $([ -s "$HOTSPOT_STATE" ] && echo on || echo "off until $HOTSPOT_MIN min with no network")"
   echo "Tunnel: $(tunnel_state)"
+  [ ! -x "$CONSOLE_STATE" ] || [ -e "$CONSOLE_STATE/password" ] || # root and the console can look in
+    echo "Console: not claimed: anyone on the network who sees the TV's code can claim it, so claim it first"
   [ -z "$CONF_TOKEN" ] || echo "TUNNEL_TOKEN in tvlink.conf: ignored, and anyone with the card can read it: delete" \
     "the line and set it with: sudo tvlink set --stdin"
   echo "Watchdog: $(systemctl show -p RuntimeWatchdogUSec --value 2>/dev/null), read-only root $(overlay status \
@@ -975,11 +991,21 @@ cloudflared_install() {
 # When unattended-upgrades last ran. Past 14 days, security fixes are not reaching the unit: under the read-only root
 # none run. Then the packages held back by hand (apt-mark hold), so a hold can be checked once the read-only root is
 # off: one made while it was on went at the reboot.
+# Days since unattended-upgrades last ran on fresh package lists (the older of its stamp and apt-get update's, which
+# is only written when the fetch worked); blank when it never ran.
+update_days() {
+  local t u
+  [ -e "$UPGRADED" ] || return 0
+  t=$(date -r "$UPGRADED" +%s) && u=$(date -r "$UPDATED" +%s 2>/dev/null) && ((u < t)) && t=$u
+  echo $((($(date +%s) - t) / 86400))
+}
+
 updates() {
   local days held
-  if [ -e "$UPGRADED" ]; then
-    days=$((($(date +%s) - $(date -r "$UPGRADED" +%s)) / 86400))
-    printf 'Updates: last run %s' "$([ "$days" = 0 ] && echo today || echo "$days days ago")"
+  days=$(update_days)
+  if [ -n "$days" ]; then
+    printf 'Updates: last run %s' \
+      "$(case $days in 0) echo today ;; 1) echo yesterday ;; *) echo "$days days ago" ;; esac)"
   else
     printf 'Updates: none run yet'
     days=0
@@ -1305,11 +1331,11 @@ report() {
     v="${u%%://*}://$(board_host "$u")"
     [[ -z $u || $u == "$v" || $u == "$v/" ]] || out=${out//"$u"/$v/(hidden)}
   done
-  for v in "$WIFI1_PSK" "$WIFI2_PSK" "$ALERT_URL" "$(cat "$TUNNEL" 2>/dev/null)"; do
+  for v in "$WIFI1_PSK" "$WIFI2_PSK" "$ALERT_URL" "$HEARTBEAT_URL" "$(cat "$TUNNEL" 2>/dev/null)"; do
     [ -z "$v" ] || out=${out//"$v"/(hidden)}
   done
   sed -E "s#(://)[^/@[:space:]]+@#\1(hidden)@#g; s#(https?://[^?[:space:]]*)\?$q#\1?(hidden)#g
-    /^[A-Z0-9_]+=\(set\)$/!s#((WIFI[12]_PSK|TUNNEL_TOKEN|ALERT_URL)=)[^[:space:]]+#\1(hidden)#g" <<<"$out"
+    /^[A-Z0-9_]+=\(set\)$/!s#((WIFI[12]_PSK|TUNNEL_TOKEN|ALERT_URL|HEARTBEAT_URL)=)[^[:space:]]+#\1(hidden)#g" <<<"$out"
 }
 
 # The connections up now, eg Wired (eth0), Wi-Fi Office (wlan0)
@@ -1493,10 +1519,11 @@ alert() { # event rank text [key]
   fi
 }
 
-# tvlink watch's alerts: the Pi's heat and power, a kiosk in a restart loop, a tunnel down, a failed install.
+# tvlink watch's alerts: the Pi's heat and power, a kiosk in a restart loop, a tunnel down, a TV that won't go to
+# standby or turn on, the board off screen, the clock not synced, OS updates stalled, a failed install.
 watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), kiosk restarts since the last run
   local thr rank=0 words=(normal hot throttling critical) line day hm how a=${TVLINK_ALERTS:-/var/lib/tvlink/alerts}
-  local sb now
+  local sb now b f shown up days key why
   mkdir -p "$a" || return 1 # on the card, so a clear outlives a reboot (in RAM with the overlay on)
   pi_heat
   thr=$(timeout 5 vcgencmd get_throttled 2>/dev/null) && thr=${thr#*=} # eg throttled=0x50005; root only on a Pi 5
@@ -1516,11 +1543,54 @@ watch_alerts() { # tunnel (1: down two checks in a row, 0: up, -: neither yet), 
     1) alert tunnel 2 "the tunnel has not connected for two checks" ;;
     0) alert tunnel 0 "back to normal: the tunnel is $([ -s "$TUNNEL" ] && echo connected || echo off)" ;;
   esac
-  sb=$(head -c 20 "$STANDBY" 2>/dev/null) && now=$(date +%s) # tvlink-power's: when a standby first failed
+  now=$(date +%s) sb=$(head -c 20 "$STANDBY" 2>/dev/null) # tvlink-power's: when a standby first failed
   if [[ $sb =~ ^[0-9]+$ ]] && ((now - sb >= 1800)); then
     alert standby 2 "the TV did not go to standby: $POWER_METHOD got no answer for $(((now - sb) / 60)) min. Turn it\
  off by hand, check its HDMI-CEC setting, or try another POWER_METHOD"
   else alert standby 0 "back to normal: the TV answers power commands again"
+  fi
+  sb=$(head -c 20 "$WAKE" 2>/dev/null)
+  if [[ $sb =~ ^[0-9]+$ ]] && ((now - sb >= 1800)); then
+    alert wake 2 "the TV did not turn on: $POWER_METHOD got no answer for $(((now - sb) / 60)) min. Check it has\
+ power and its HDMI-CEC setting, or try another POWER_METHOD"
+  else alert wake 0 "back to normal: the TV turns on again"
+  fi
+  # the board on screen: the agent's badge live; off it from a first miss for 10 min, 3 checks, an alert. The miss in
+  # RAM, as s since boot: the clock may jump at NTP's first sync
+  read -r up _ 2>/dev/null <"$UPTIME" && up=${up%.*}
+  [[ $up =~ ^[0-9]+$ ]] || up=0
+  f=${TVLINK_WATCH:-/run/tvlink-watch}/board
+  if [ -n "$BOARD_URL" ] && [ "$SOURCE" != folder ]; then
+    b=$(find "$BADGE" -mmin -2 -exec head -c 1000 {} + 2>/dev/null) # newer than 2 min: the agent still writes it
+    if [[ $b =~ \"level\":\ *\"live\" ]]; then rm -f "$f"; alert board 0 "back to normal: the board is on screen"
+    else
+      if [[ $b =~ \"text\":\ *\"([^\"]*)\" ]]; then shown="\"${BASH_REMATCH[1]}\""
+      elif [ -n "$b" ]; then shown="the splash"
+      else shown="no badge: the browser is not running"
+      fi
+      sb=$(head -c 20 "$f" 2>/dev/null)
+      [[ $sb =~ ^[0-9]+$ && $sb -le $up ]] || { sb=$up && echo "$up" >"$f"; } # none, or a boot before
+      ((up - sb < 600)) ||
+        alert board 2 "the board has not been on screen for $(((up - sb) / 60)) min, the TV shows $shown:\
+ tvlink logs kiosk"
+    fi
+  else rm -f "$f"; alert board 0 "back to normal: no board set"
+  fi
+  # the clock: not synced an hour after boot (no RTC battery and NTP blocked), so on-hours may be wrong
+  case $(timedatectl show -p NTPSynchronized --value 2>/dev/null) in
+    no) ((up < 3600)) || alert clock 1 "the clock has not synced since boot: on-hours may be wrong. Set\
+ NTP_SERVER if the site blocks public time servers, or fit the RTC battery" ;;
+    yes) alert clock 0 "back to normal: the clock is synced" ;;
+  esac
+  # OS updates: none on fresh package lists for 14 days, or paused for 7
+  days=$(update_days) why='' key=''
+  [ -n "$days" ] || [ ! -e "$LAST_INSTALL" ] || days=$(((now - $(date -r "$LAST_INSTALL" +%s)) / 86400)) # never run
+  ((${days:-0} <= 14)) ||
+    why="no security updates for $days days$(! overlay_on || echo ' (the read-only root is on)')" key=stale
+  [ ! -e "$PAUSED" ] || ((now - $(date -r "$PAUSED" +%s) < 7 * 86400)) ||
+    why+="${why:+; }updates paused since $(stamp -r "$PAUSED")" key+=" paused"
+  if [ -n "$why" ]; then alert updates 1 "$why: tvlink doctor" "$key"
+  else alert updates 0 "back to normal: OS updates are installing"
   fi
   line=$(head -n 1 "$LAST_INSTALL" 2>/dev/null) && read -r day hm how <<<"$line"
   [[ $how =~ ^([A-Z+-][A-Za-z0-9+-]*)\ (.*) ]] && hm+=" ${BASH_REMATCH[1]}" how=${BASH_REMATCH[2]} # its zone, eg AEDT
@@ -1584,6 +1654,9 @@ watch() {
   echo "${n:-0}" >"$d/restarts"
   [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] && loop=$((n - prev))
   [ -z "$ALERT_URL" ] || (watch_alerts "$tunnel" "$loop")
+  # the heartbeat: fetched each run, so a service that alerts when the pings stop hears of a unit off or offline
+  [ -z "$HEARTBEAT_URL" ] || curl -sS -f -m 10 --proto =http,https -o /dev/null -A "$UA" -K - \
+    <<<"url = \"$HEARTBEAT_URL\""$'\n'globoff >/dev/null 2>&1 || echo "Heartbeat failed: $(board_host "$HEARTBEAT_URL")"
   [[ ${n:-0} =~ ^[0-9]+$ && ${prev:-x} =~ ^[0-9]+$ ]] || return 0
   missed kiosk test $((n - prev)) -lt 10 || return 0
   if [ -n "$(find "$KIOSK_REBOOT" -mmin -1200 2>/dev/null)" ] || installing; then
@@ -1730,8 +1803,8 @@ set_check() {
         die "UPDATE_DAY is Mon to Sun, or blank for every night" ;;
       NTP_SERVER) [[ $value =~ ^([A-Za-z0-9.:-]+( [A-Za-z0-9.:-]+)*)?$ ]] ||
         die "NTP_SERVER is time servers by name or address, separated by spaces, or blank for Debian's" ;;
-      ALERT_URL) [[ -z $value || $value =~ $ALERT_RE ]] ||
-        die "ALERT_URL is an http(s) link without spaces, quotes or backslashes, eg https://example.com/hook" ;;
+      ALERT_URL | HEARTBEAT_URL) [[ -z $value || $value =~ $ALERT_RE ]] ||
+        die "$key is an http(s) link without spaces, quotes or backslashes, eg https://example.com/hook" ;;
     esac
   done
   [ "$tx" != "$rx" ] || die "IR_TX_PIN and IR_RX_PIN can't be the same GPIO"
@@ -1770,7 +1843,7 @@ set_conf() {
   check_conf 2>/dev/null
   set_check "$@"
   for kv in "$@"; do # sudo logs its command line, and others can read it while this runs
-    [[ $via = stdin || ! ${kv%%=*} =~ ^(TUNNEL_TOKEN|WIFI[12]_PSK|ALERT_URL)$ || -z ${kv#*=} ]] ||
+    [[ $via = stdin || ! ${kv%%=*} =~ ^(TUNNEL_TOKEN|WIFI[12]_PSK|ALERT_URL|HEARTBEAT_URL)$ || -z ${kv#*=} ]] ||
       echo "${kv%%=*} was on the command line, which sudo logs: next time, put it on stdin (tvlink set --stdin)" >&2
   done
   touch "$CONF" || die "Can't write $CONF"
@@ -1781,7 +1854,7 @@ set_conf() {
     if [ "$key" = TUNNEL_TOKEN ]; then tunnel=$value && continue; fi # not in the conf: below
     [[ $key != WIFI* ]] || wifi+=("$key=${!key}")
     conf_put "$key" "$value"
-    if [[ $key =~ _PSK$|^ALERT_URL$ && -n $value ]]; then echo "$key=(set)"; else echo "$key=$value"; fi
+    if [[ $key =~ _PSK$|^(ALERT|HEARTBEAT)_URL$ && -n $value ]]; then echo "$key=(set)"; else echo "$key=$value"; fi
     case $key in
       # A new link alone, with the kiosk up: swapped in without a restart (board_switch)
       BOARD_URL) [ "$value" != "$BOARD_URL" ] || continue # unchanged: nothing to do
@@ -1798,7 +1871,7 @@ set_conf() {
       HOTSPOT*) hs=1 ;;
       NTP_SERVER) ntp=1 ;;
       UPDATE_DAY) upday=1 ;;
-      ALERT_URL | AUTO_UPDATE) ;; # tvlink watch and tvlink autoupdate read them each run
+      ALERT_URL | HEARTBEAT_URL | AUTO_UPDATE) ;; # tvlink watch and tvlink autoupdate read them each run
       *) power=1 ;;
     esac
   done

@@ -100,6 +100,10 @@ With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch ch
 | `update` | The last install failed: on each new failure, then daily while it is still the last install | `warning` |
 | `tv` | Another TV on HDMI (its model and serial differ from the last one seen): once, never cleared | `info` |
 | `standby` | The TV did not go to standby: a standby command has had no answer for 30 min or more (OLED panels need standby for their compensation) | `warning` |
+| `wake` | The TV did not turn on: a wake in on-time (or an `on` override) has had no answer for 30 min or more, eg unplugged at the wall | `warning` |
+| `board` | The board has not been on screen for 10 min (3 checks): the badge not live (Offline, Cached, Board Not Found, Clock Not Set), the splash, or no browser; the alert says what the TV shows | `warning` |
+| `clock` | The clock has not synced an hour after boot, so on-hours may be wrong (no RTC battery and NTP blocked) | `warning` |
+| `updates` | No OS security updates on fresh package lists for 14 days (or since the install), or updates paused for 7 | `warning` |
 
 - Each is sent when it starts, again when it gets worse (eg `hot` to `throttling`), once a day while it lasts, and
   once when it clears (`back to normal`, severity `info`). `sudo tvlink alert test` sends `test`.
@@ -110,8 +114,11 @@ With `ALERT_URL` set ([configuration](configuration.md#alerts)), tvlink-watch ch
 - The journal has a line for each alert sent or failed, never the URL: `journalctl -u tvlink-watch` (the console's
   Logs page, Recovery). The state is in `/var/lib/tvlink/alerts`, so a reboot neither repeats an alert nor loses
   its clear; any alert clears only after 3 good checks in a row (15 min), so a marginal power supply doesn't flap.
-- A unit that is off or offline can't say so: Cloudflare's tunnel health notifications cover that
-  ([Cloudflare](cloudflare.md)).
+- A unit that is off or offline can't say so: `HEARTBEAT_URL` (a check that alerts when its pings stop) or
+  Cloudflare's tunnel health notifications cover that ([configuration](configuration.md#alerts),
+  [Cloudflare](cloudflare.md)). `Heartbeat failed:` and the host in tvlink-watch's journal when a ping fails.
+- The board can be on screen and still wrong: a login page, or data that stopped refreshing, is a live page to
+  tvlink. Check the console's screenshot, or the fleet's ([configuration](configuration.md#the-board-link)).
 
 ## Hour meters and the TV
 

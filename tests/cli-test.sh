@@ -243,7 +243,8 @@ f=\$(cat "$t/sync.fail" 2>/dev/null) && case "\$*" in *"\$f"*) exit 1 ;; esac
 exit 0
 EOF
 chmod 755 "$t/abin/apt-get" "$t/abin/sync"
-apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_UPGRADED=$t/stamp "$PWD/tvlink" "$@" 2>&1; }
+apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_UPGRADED=$t/stamp TVLINK_UPDATED=$t/stamp "$PWD/tvlink" "$@" \
+  2>&1; }
 # install.sh writes apt's settings beside them, then renamed: never in place, where a power cut would leave them cut
 # short and stop every apt command (its own apt-get update too, before it could write them again)
 # shellcheck disable=SC2016 # the variable's name, as install.sh spells it
@@ -667,8 +668,9 @@ out=$(TL_FILE=$t/a.tar.gz get --force "$c1"); check "... a commit installs, with
 
 echo "== Heat and alerts"
 # Stand-ins: the Pi's sysfs files here; curl notes its arguments and stdin (its config) and fails with $TL_CURL set;
-# vcgencmd says $TL_THR; systemctl gives $TL_RESTARTS kiosk restarts and an active tunnel with $TL_TUN set.
-# Alert state in $t/al/alerts, tvlink-power's standby marker $t/al/standby.
+# vcgencmd says $TL_THR; systemctl gives $TL_RESTARTS kiosk restarts and an active tunnel with $TL_TUN set;
+# timedatectl says $TL_NTP. Alert state in $t/al/alerts, tvlink-power's standby and wake markers $t/al/standby and
+# $t/al/wake, the agent's badge $t/al/run/badge.json, apt's stamps $t/al/upgraded and $t/al/updated.
 mkdir -p "$t/al/bin" "$t/al/hwmon/hwmon0" "$t/al/hwmon/hwmon1" "$t/al/watch"
 echo pwmfan >"$t/al/hwmon/hwmon0/name" && echo 3200 >"$t/al/hwmon/hwmon0/fan1_input"
 echo rpi_volt >"$t/al/hwmon/hwmon1/name" && echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
@@ -683,11 +685,16 @@ printf '#!/bin/sh\n[ -n "$TL_THR" ] && echo "throttled=$TL_THR"\n' >"$t/al/bin/v
 printf '#!/bin/sh\ncase "$*" in *"is-active tvlink-tunnel") [ -n "$TL_TUN" ] ;; *is-active*) exit 3 ;;
   *NRestarts*) echo "$TL_RESTARTS" ;; esac\n' >"$t/al/bin/systemctl"
 printf '#!/bin/sh\necho unit-01\n' >"$t/al/bin/hostname"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\necho "$TL_NTP"\n' >"$t/al/bin/timedatectl"
 chmod 755 "$t"/al/bin/*
 url=https://hooks.example.com/services/T0/B0/s3cr3t
 printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf"
 export TVLINK_THERMAL=$t/al/temp TVLINK_HWMON=$t/al/hwmon TVLINK_LAST_INSTALL=$t/al/last-install TL_CURL='' TL_THR=''
-export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts TVLINK_STANDBY=$t/al/standby
+export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts TVLINK_STANDBY=$t/al/standby TVLINK_WAKE=$t/al/wake TL_NTP=''
+export TVLINK_STATUS=$t/al/run/status.js TVLINK_UPTIME=$t/al/uptime TVLINK_UPGRADED=$t/al/upgraded
+export TVLINK_UPDATED=$t/al/updated TVLINK_PAUSED=$t/al/paused
+mkdir -p "$t/al/run" && touch "$TVLINK_UPGRADED" "$TVLINK_UPDATED" && echo 60.5 >"$TVLINK_UPTIME"
 al() { PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" "$@" 2>&1; }
 sent() { cat "$t/al/curl.in" 2>/dev/null; : >"$t/al/curl.in"; } # what curl was given since the last look
 # The last JSON body curl was given: its fields, as Python reads them
@@ -696,10 +703,10 @@ body() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.
 temp() { echo "$1" >"$TVLINK_THERMAL"; }
 out=$(TVLINK_HWMON=$t/none tl doctor); check "doctor: no thermal zone or fan (a VM): heat unknown" \
   says '^Pi heat: Unknown; '
-check "... no ALERT_URL: none" says '^Alerts: none$'
+check "... no ALERT_URL: none" says '^Alerts: none, heartbeat none$'
 temp 79040
 out=$(al doctor); check "doctor: heat as the console words it" says '^Pi heat: 79.0 °C, hot, fan 3200 rpm; '
-check "... alerts to the host alone" says '^Alerts: hooks.example.com$'
+check "... alerts to the host alone" says '^Alerts: hooks.example.com, heartbeat none$'
 temp 50700 && echo 1 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
 out=$(al doctor); check "... undervoltage" says '^Pi heat: 50.7 °C, fan 3200 rpm, undervoltage; '
 echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
@@ -736,6 +743,13 @@ printf 'ALERT_URL="https://example.com/a b"\n' >>"$TVLINK_CONF"
 out=$(tl show); check "... a bad hand edit: blank" setting ALERT_URL=
 check "... with a note" says '^ALERT_URL ignored'
 tl set ALERT_URL= >/dev/null
+out=$(tl set "HEARTBEAT_URL=https://hc.example.com/ping/u-7f3a"); check "HEARTBEAT_URL: a secret too" \
+  says 'HEARTBEAT_URL was on the'
+check "... never echoed" no says u-7f3a
+check "... nor shown" setting 'HEARTBEAT_URL=(set)'
+out=$(printf 'HEARTBEAT_URL=ftp://example.com/x\n' | tl set --stdin); check "... a bad one refused" \
+  says '^HEARTBEAT_URL is an http(s) link'
+tl set HEARTBEAT_URL= >/dev/null
 # tvlink watch: each event on, not again, risen, cleared; a failed send tried again
 watch() { al watch >"$t/al/watch.out"; out=$(cat "$t/al/watch.out"); }
 temp 50000 && sent >/dev/null && watch
@@ -812,11 +826,62 @@ check "... as a warning" body 'assert (d["event"], d["severity"], d["state"]) ==
 watch; check "... once" no says Alert
 rm "$TVLINK_STANDBY" && watch && watch; check "... gone: no clear for 10 min" no says Alert
 watch; check "... 15 min: back to normal" says '^Alert sent: back to normal: the TV answers power commands again$'
+# wake: the same for a wake in on-time
+echo $(($(date +%s) - 2400)) >"$TVLINK_WAKE" && sent >/dev/null && watch
+check "wake: failing 40 min: sent" says '^Alert sent: the TV did not turn on: cec got no answer for 40 min. Check'
+rm "$TVLINK_WAKE" && watch && watch && watch
+check "... gone 15 min: back to normal" says '^Alert sent: back to normal: the TV turns on again$'
+# board: the agent's badge live, or 10 min (3 checks) off it from the first miss: an alert with what the TV shows
+printf 'BOARD_URL=https://board.example.com/\n' >>"$t/al/conf" && echo 1000.5 >"$TVLINK_UPTIME"
+badge() { printf '%s' "$1" >"$t/al/run/badge.json"; }
+badge '{"level": "live", "text": "Wired 14:02"}' && sent >/dev/null && watch
+check "board: live: nothing" test -z "$(sent)"
+badge '{"level": "bad", "text": "Offline, Showing 14:02"}' && watch && watch
+check "... off 5 min: nothing" no says board
+echo 290 >"$t/al/watch/board" && watch
+check "... 11 min: sent, with what the TV shows" says \
+  '^Alert sent: the board has not been on screen for 11 min, the TV shows "Offline, Showing 14:02": tvlink logs kiosk$'
+touch -t 202001010000 "$t/al/run/badge.json" && watch; check "... the badge stale (no browser): on, quiet" no says Alert
+badge '{}' && out=$(al watch); check "... the splash: on, quiet" no says Alert
+badge '{"level": "live", "text": "Wired 14:30"}' && watch && watch && watch
+check "... live 15 min: back to normal" says '^Alert sent: back to normal: the board is on screen$'
+check "... the first miss gone" test ! -e "$t/al/watch/board"
+printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf" && echo 60.5 >"$TVLINK_UPTIME"
+# clock: not synced an hour after boot
+TL_NTP=no watch; check "clock: not synced a minute after boot: nothing" no says clock
+echo 7200.5 >"$TVLINK_UPTIME" && TL_NTP=no watch
+check "... 2 h: sent" says '^Alert sent: the clock has not synced since boot: on-hours may be wrong'
+TL_NTP=yes watch && TL_NTP=yes watch && TL_NTP=yes watch; check "... synced: back to normal" says 'the clock is synced$'
+# OS updates: none on fresh package lists for 14 days, or paused for 7
+touch -d '20 days ago' "$TVLINK_UPGRADED" && watch
+check "updates: none for 20 days: sent" says '^Alert sent: no security updates for 20 days: tvlink doctor$'
+touch "$TVLINK_UPGRADED" && touch -d '20 days ago' "$TVLINK_UPDATED" && watch
+check "... run since, on lists 20 days old: still on, quiet" no says Alert
+out=$(al doctor); check "... doctor: the older stamp" says '^Updates: last run 20 days ago: security fixes are not'
+touch "$TVLINK_UPDATED" && watch && watch && watch; check "... fresh: back to normal" says 'OS updates are installing$'
+touch -d '8 days ago' "$TVLINK_PAUSED" && watch
+check "... paused 8 days: sent" says '^Alert sent: updates paused since'
+rm "$TVLINK_PAUSED" "$TVLINK_UPGRADED" && touch -d '30 days ago' "$TVLINK_LAST_INSTALL" && watch
+check "... none run since an install 30 days ago: sent" says '^Alert sent: no security updates for 30 days'
+touch "$TVLINK_UPGRADED" "$TVLINK_LAST_INSTALL" && watch && watch && watch && sent >/dev/null
+# heartbeat: fetched each run, with or without ALERT_URL; its URL a secret like ALERT_URL's
+hb=https://hc.example.com/ping/u-7f3a
+printf 'HEARTBEAT_URL=%s\n' "$hb" >>"$t/al/conf"
+watch; check "heartbeat: fetched" grep -qxF "url = \"$hb\"" <(sent)
+check "... never on curl's command line" no grep -q u-7f3a "$t/al/curl.args"
+TL_CURL=22 watch; check "... a failure logged, the host alone" says '^Heartbeat failed: hc.example.com$'
+check "... never the URL" no says u-7f3a
+out=$(al doctor); check "doctor: the heartbeat's host" says '^Alerts: hooks.example.com, heartbeat hc.example.com$'
+printf 'HEARTBEAT_URL=%s\n' "$hb" >"$t/al/hb.conf" && sent >/dev/null
+PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/hb.conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
+check "... without ALERT_URL: fetched" grep -qxF "url = \"$hb\"" <(sent)
+printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf"
 check "watch: the URL never in its log" no grep -rq s3cr3t "$t/al/watch.out" "$t/al/curl.args"
 sent >/dev/null && temp 90000
 PATH=$t/al/bin:$PATH TVLINK_CONF=$t/none TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
 check "... no ALERT_URL: nothing sent" test -z "$(sent)"
-unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS TVLINK_STANDBY
+unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS TVLINK_STANDBY TVLINK_WAKE TVLINK_STATUS TVLINK_UPTIME TVLINK_UPGRADED
+unset TVLINK_UPDATED TVLINK_PAUSED TL_NTP
 
 echo "== Units and sudoers"
 if command -v systemd-analyze >/dev/null && command -v visudo >/dev/null; then
