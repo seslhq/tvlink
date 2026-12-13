@@ -213,8 +213,10 @@ fi
 printf '[connection]\nwifi.powersave = 2\n' >/etc/NetworkManager/conf.d/default-wifi-powersave-off.conf
 # A keyboard plugged into the Pi can't open DevTools, browser pages or file dialogs, and pages can't download;
 # remote debugging (CDP) is unaffected.
+# A fresh profile each start: no page may ask for notifications or the location, as no one is there to answer.
 printf '{"URLBlocklist": ["devtools://*", "view-source:*", "chrome://*"], "AllowFileSelectionDialogs": false,
- "DownloadRestrictions": 3}\n' >/etc/chromium/policies/managed/tvlink.json
+ "DownloadRestrictions": 3, "DefaultNotificationsSetting": 2, "DefaultGeolocationSetting": 2}\n' \
+  >/etc/chromium/policies/managed/tvlink.json
 
 # No rainbow screen from the firmware.
 grep -q '^disable_splash=1' "$BOOT/config.txt" || printf '\n[all]\ndisable_splash=1\n' >>"$BOOT/config.txt"
