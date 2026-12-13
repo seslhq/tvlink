@@ -1252,7 +1252,8 @@ update() {
   if [ "$url" = main ]; then
     [ -z "${TVLINK_ARCHIVE:-}" ] || die "update main asks GitHub only: give a mirror's commit and its SHA256"
     [[ -z $sum || $sum =~ ^[0-9a-f]{7,40}$ ]] || die "$usage"
-    main=${checked:-$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API")} ||
+    main=${checked:-$(curl -fsSL -A "$UA" --proto =https --proto-redir =https -m 30 \
+      -H 'Accept: application/vnd.github.sha' "$MAIN_API")} ||
       die "Can't ask GitHub where main is"
     [[ $main =~ ^[0-9a-f]{40}$ ]] || die "GitHub did not say where main is"
     [[ -z $sum || $main == "$sum"* ]] || die "main has moved on to ${main:0:7} since the check: check again"
@@ -1446,7 +1447,8 @@ autoupdate() {
   [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink autoupdate"
   [ "$AUTO_UPDATE" = 1 ] || { echo "Auto-update is off (AUTO_UPDATE=0)"; return 0; }
   ! overlay_on || { echo "Auto-update skipped: the read-only root is on"; return 0; }
-  main=$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github.sha' "$MAIN_API") ||
+  main=$(curl -fsSL -A "$UA" --proto =https --proto-redir =https -m 30 -H 'Accept: application/vnd.github.sha' \
+    "$MAIN_API") ||
     autoupdate_fail "can't ask GitHub where main is"
   [[ $main =~ ^[0-9a-f]{40}$ ]] || autoupdate_fail "GitHub did not say where main is"
   [[ $main != "$VERSION"* ]] || { echo "Auto-update: up to date at ${main:0:7}"; return 0; }
@@ -1455,7 +1457,7 @@ autoupdate() {
     { echo "Auto-update: this unit went back from ${main:0:7}: waiting for main to move"; return 0; }
   [[ $(cat "$tried" 2>/dev/null) != "$main" ]] || ! grep -q ' failed' "$LAST_INSTALL" 2>/dev/null ||
     { echo "Auto-update: ${main:0:7} failed to install: waiting for main to move"; return 0; }
-  runs=$(curl -fsS -A "$UA" --proto =https -m 30 -H 'Accept: application/vnd.github+json' \
+  runs=$(curl -fsSL -A "$UA" --proto =https --proto-redir =https -m 30 -H 'Accept: application/vnd.github+json' \
     "${MAIN_API%/main}/$main/check-runs?per_page=100") || autoupdate_fail "can't ask GitHub for ${main:0:7}'s checks"
   # every check finished and passed (or skipped), and at least one ran: a commit CI has not seen yet waits
   ok=$(python3 -I -c 'import json, sys
