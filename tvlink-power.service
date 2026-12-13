@@ -11,11 +11,11 @@ ExecStopPost=-/bin/sh -c '[ "$SERVICE_RESULT" = success ] && exec /usr/local/bin
 # lgpio (motion sensor) writes notify files to the working directory: keep them in RAM, not on the SD card.
 WorkingDirectory=/run
 # Root, for CEC, IR and GPIO devices and runuser, in a sandbox: it writes only in /run (its state, the CEC lock, the
-# HDMI signal word, the hour meters) and on the boot partition (the planned reboot marker, the hour meters). No
-# PrivateDevices: it needs those devices.
+# HDMI signal word, the hour meters), /var/lib/tvlink (the hour meters) and on the boot partition (the planned reboot
+# marker, the hour meters). No PrivateDevices: it needs those devices.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/run -/boot/firmware
+ReadWritePaths=/run -/var/lib/tvlink -/boot/firmware
 ProtectHome=yes
 PrivateTmp=yes
 ProtectHostname=yes

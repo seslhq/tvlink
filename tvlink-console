@@ -55,7 +55,8 @@ STATUS = "/run/tvlink/status.js"
 HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
 PAUSED = "/var/lib/tvlink/updates-paused"  # tvlink updates pause: OS upgrades wait
 KEPT = "/var/lib/tvlink/release.prev/version"  # the release tvlink rollback puts back
-HOURS = ("/run/tvlink-hours.json", "/boot/firmware/tvlink-hours.json")  # tvlink-power meters' count: live, else card's
+# tvlink-power meters' count: live, else the root's (hourly), else the card's (daily)
+HOURS = ("/run/tvlink-hours.json", "/var/lib/tvlink/hours.json", "/boot/firmware/tvlink-hours.json")
 MAIN_API = "https://api.github.com/repos/seslhq/tvlink/commits/main"  # where main is: the Update page's check
 PORT = int(os.environ.get("TVLINK_CONSOLE_PORT", "8080" if FLEET else "80"))
 ADDR = os.environ.get("TVLINK_CONSOLE_ADDR", "127.0.0.1" if FLEET else "::")  # the fleet: only its tunnel reaches it

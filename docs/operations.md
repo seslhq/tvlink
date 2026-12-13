@@ -133,9 +133,11 @@ Hours** (the TV saying it is on), and keeps a record of each TV it has been plug
   say the model but not the serial (capturing or clearing one keeps the TV's hours, and alerts nothing).
 - Another TV is said in tvlink watch's journal and alerted (`tv`; a send that fails is tried again at the next
   run). Each TV keeps its own hours, and its first and last day once the clock is set.
-- The count is in `/run/tvlink-hours.json`, and on the boot partition (`tvlink-hours.json`, so the read-only root
-  keeps it) hourly, on a new TV and whenever tvlink-power stops (a reboot, a shutdown, a settings change): a power
-  cut loses an hour at most. Moving the SD card to a new Pi takes the hours with it; a new card starts again at 0.
+- The count is in `/run/tvlink-hours.json`, in `/var/lib/tvlink/hours.json` hourly, and on the boot partition
+  (`tvlink-hours.json`, so the read-only root keeps it) daily, on a new TV and whenever tvlink-power stops (a reboot,
+  a shutdown, a settings change): a power cut loses an hour at most (a day with the read-only root on), and the boot
+  partition, which has no journal, is written seldom. Moving the SD card to a new Pi takes the hours with it; a new
+  card starts again at 0.
 
 ## Updates
 
