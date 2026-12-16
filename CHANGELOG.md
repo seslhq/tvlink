@@ -22,7 +22,7 @@ WHAT EARNS A LINE
 
 ## Ready to Be Left Alone
 
-`71f969f`, 2026-12-13
+`4dc1106`, 2026-12-13
 
 A unit left on its own now says when the board is off screen, the TV won't turn on, or updates stall, and a
 heartbeat tells you when it is off altogether.
@@ -41,7 +41,7 @@ heartbeat tells you when it is off altogether.
 
 ## A Report for Bug Reports
 
-`2ea737e`, 2026-12-12
+`56e894c`, 2026-12-12
 
 One file with a unit's health, settings and logs, ready to send to whoever looks after tvlink, passwords and keys
 hidden.
@@ -51,7 +51,7 @@ hidden.
 
 ## Input Switches Left Alone
 
-`78c7cf8`, 2026-12-12
+`6b63e10`, 2026-12-12
 
 Switching the TV to another input no longer counts as the TV turning off.
 
@@ -60,7 +60,7 @@ Switching the TV to another input no longer counts as the TV turning off.
 
 ## A Remote on Actions
 
-`f1fbde4`, 2026-12-12
+`82349cb`, 2026-12-12
 
 The TV can be switched to the board, or worked like its own remote, from the console's Actions page.
 
@@ -70,7 +70,7 @@ The TV can be switched to the board, or worked like its own remote, from the con
 
 ## Hour Meters
 
-`fb6ea5a`, 2026-12-11
+`65fcde4`, 2026-12-11
 
 Each unit counts its hours like an engine's hour meter, and knows which TV it is plugged into.
 
@@ -81,7 +81,7 @@ Each unit counts its hours like an engine's hour meter, and knows which TV it is
 
 ## Back to the Board
 
-`42fb33e`, 2026-12-11
+`7a2ef5b`, 2026-12-11
 
 A TV left on another device's input in on-hours goes back to the board by itself after a while.
 
@@ -90,7 +90,7 @@ A TV left on another device's input in on-hours goes back to the board by itself
 
 ## Updates Itself Overnight
 
-`402ba12`, 2026-12-11
+`869b63d`, 2026-12-11
 
 A unit can install tvlink's newest version by itself, on its update day, once every check on it has passed.
 
@@ -99,7 +99,7 @@ A unit can install tvlink's newest version by itself, on its update day, once ev
 
 ## Managed From Anywhere
 
-`bec76b8`, 2026-12-11
+`d1e0377`, 2026-12-11
 
 Units behind a Cloudflare Tunnel can be set up, changed and kept safe from afar, with fewer ways to lose one.
 
@@ -118,7 +118,7 @@ Units behind a Cloudflare Tunnel can be set up, changed and kept safe from afar,
 
 ## Badges in Title Case
 
-`6b4ab01`, 2026-12-11
+`215e349`, 2026-12-11
 
 The badge on the TV reads like every other label.
 
@@ -127,7 +127,7 @@ The badge on the TV reads like every other label.
 
 ## Problems First in the Fleet
 
-`b6c93a3`, 2026-12-11
+`fe2a761`, 2026-12-11
 
 The fleet's Overview counts units by state, puts the ones needing a look first, and can stay open on a screen.
 
@@ -138,7 +138,7 @@ The fleet's Overview counts units by state, puts the ones needing a look first, 
 
 ## Tokens Out of the Way
 
-`81c6918`, 2026-12-11
+`1d94eae`, 2026-12-11
 
 API tokens move off the menu to the foot of Settings, and say which fleet uses each.
 
@@ -148,7 +148,7 @@ API tokens move off the menu to the foot of Settings, and say which fleet uses e
 
 ## Saved Networks at a Glance
 
-`cb006fd`, 2026-12-11
+`919af6d`, 2026-12-11
 
 The Network page lists the networks the unit joins, in order, with the one it is on marked, and removes one safely.
 
@@ -158,7 +158,7 @@ The Network page lists the networks the unit joins, in order, with the one it is
 
 ## A Clearer Settings Page
 
-`56e1482`, 2026-12-11
+`f1863a3`, 2026-12-11
 
 Settings says what the TV shows now and in what order it picks, and keeps rarely used and unused settings out of
 the way.
@@ -171,7 +171,7 @@ the way.
 
 ## Back On Within Seconds
 
-`ccf26b8`, 2026-12-11
+`14fd292`, 2026-12-11
 
 A TV that turns itself off during on-hours comes back within a minute instead of five.
 
@@ -180,7 +180,7 @@ A TV that turns itself off during on-hours comes back within a minute instead of
 
 ## Stronger Console Passwords
 
-`bae7e25`, 2026-12-11
+`ed60dd5`, 2026-12-11
 
 A new console password follows NIST's current advice: longer, any characters you like, and nothing easy to guess.
 
@@ -189,7 +189,7 @@ A new console password follows NIST's current advice: longer, any characters you
 
 ## Settings Save Themselves
 
-`4d7d1b2`, 2026-12-11
+`f0780eb`, 2026-12-11
 
 Each setting saves as it changes, so there is no Save button to press.
 
@@ -198,7 +198,7 @@ Each setting saves as it changes, so there is no Save button to press.
 
 ## A Tidier Settings Page
 
-`a041f5e`, 2026-12-11
+`64cebce`, 2026-12-11
 
 Settings come in sections, on and off settings are switches, and the day a unit takes OS updates can be set there.
 
@@ -210,7 +210,7 @@ Settings come in sections, on and off settings are switches, and the day a unit 
 
 ## Zone Codes and Fewer Tokens to Copy
 
-`234b3fe`, 2026-12-11
+`f874fc3`, 2026-12-11
 
 Every time says which zone it is in, and adding a unit to the fleet takes its console password instead of a token.
 
@@ -221,7 +221,7 @@ Every time says which zone it is in, and adding a unit to the fleet takes its co
 
 ## A Changelog Page
 
-`d99da9b`, 2026-12-11
+`0c748e1`, 2026-12-11
 
 The console says what changed in each update, and the Wi-Fi page is now called Network.
 
@@ -230,7 +230,7 @@ The console says what changed in each update, and the Wi-Fi page is now called N
 
 ## OLED Burn-In Care
 
-`4bd691b`, 2026-12-11
+`9741d82`, 2026-12-11
 
 For OLED TVs that show one page all day: the page drifts a few pixels, a steady badge dims, and an alert says when the
 TV stops going to standby.
@@ -244,7 +244,7 @@ TV stops going to standby.
 
 ## How Far Behind, and Logs That Outlast a Reboot
 
-`3da9268`, 2026-12-11
+`65e2860`, 2026-12-11
 
 See how far behind `main` a unit is before you update, and read last night's logs after the reboot.
 
@@ -257,7 +257,7 @@ See how far behind `main` a unit is before you update, and read last night's log
 
 ## Pi Heat and Alerts
 
-`183ca54`, 2026-12-11
+`bad8f2e`, 2026-12-11
 
 See how hot each Pi runs, and get a message in Slack, Discord or ntfy when a unit needs a look.
 
@@ -270,7 +270,7 @@ See how hot each Pi runs, and get a message in Slack, Discord or ntfy when a uni
 
 ## Setup Hints and a Cleaner Screen
 
-`3c58e89`, 2026-12-11
+`e737566`, 2026-12-11
 
 An SSH login points to the console, times can be typed the short way, the cursor is gone, and a TV that is off at start
 no longer upsets the browser.
@@ -285,7 +285,7 @@ no longer upsets the browser.
 
 ## Update and Roll Back From the Console
 
-`22cbaee`, 2026-12-10
+`87f8b9c`, 2026-12-10
 
 The *Update* page finds the latest tvlink and installs it, rolls back, and pauses or holds OS updates; risky buttons ask
 first in a dialog, and the *Logs* page covers much more.
@@ -305,7 +305,7 @@ first in a dialog, and the *Logs* page covers much more.
 
 ## Units That Mend Themselves
 
-`9597410`, 2026-12-10
+`0c8e94c`, 2026-12-10
 
 A unit that loses its tunnel, console or kiosk works its way back on its own, and a change that would cut it off is
 undone.
@@ -324,7 +324,7 @@ undone.
 
 ## Steadier Screenshots and Splash Footer
 
-`2c76d24`, 2026-12-10
+`c93cb01`, 2026-12-10
 
 Small fixes to screenshots, the splash and what installs and `tvlink doctor` print.
 
@@ -339,7 +339,7 @@ Small fixes to screenshots, the splash and what installs and `tvlink doctor` pri
 
 ## Local Pages and a Waiting Splash
 
-`30236ff`, 2026-12-09
+`a66c18c`, 2026-12-09
 
 Local pages play and recover as they should, and a splash waiting on a failing page moves on as soon as the link is
 fixed.
@@ -359,7 +359,7 @@ fixed.
 
 ## Retries for TV Power and Content Sync
 
-`684fbaa`, 2026-12-09
+`433d996`, 2026-12-09
 
 The TV's on and off keep trying until they land, content syncs survive a failed try, and the fleet and *Status* pages
 show the badge as the TV does.
@@ -378,7 +378,7 @@ show the badge as the TV does.
 
 ## A Page That Backs Off
 
-`21ed4fe`, 2026-12-08
+`beffcbd`, 2026-12-08
 
 The screen stops flipping between a broken page and the splash, a unit with no network of its own reboots at night, and
 settings and the setup hotspot are harder to get wrong.
@@ -396,7 +396,7 @@ settings and the setup hotspot are harder to get wrong.
 
 ## A Safer Console Sign-In
 
-`6455ca9`, 2026-12-08
+`d7b6607`, 2026-12-08
 
 Claiming and signing in to the console are harder to abuse and easier on the owner.
 
@@ -411,7 +411,7 @@ Claiming and signing in to the console are harder to abuse and easier on the own
 
 ## Installs That Put Themselves Back
 
-`aa7a9ee`, 2026-12-08
+`a4b1bd2`, 2026-12-08
 
 An install cut short or gone wrong leaves the unit on the version it had, and the *Status* page says how the last one
 went.
@@ -428,7 +428,7 @@ went.
 
 ## Commit-Stamped Versions
 
-`369f986`, 2026-12-04
+`8c93928`, 2026-12-04
 
 Each unit says which commit it runs, the console is quicker, and a first install copes with a busy package manager.
 
@@ -442,7 +442,7 @@ Each unit says which commit it runs, the console is quicker, and a first install
 
 ## Setup Hotspot and One-Line Install
 
-`66cd5b5`, 2026-11-09
+`7f2c9c4`, 2026-11-09
 
 A unit that loses its network can be put back on Wi-Fi from a phone on site, and one command installs or updates tvlink.
 
@@ -457,7 +457,7 @@ A unit that loses its network can be put back on Wi-Fi from a phone on site, and
 
 ## Overrides and a Read-Only Root
 
-`d64d640`, 2026-11-09
+`a2811f8`, 2026-11-09
 
 Force the TV on or off for an event or a closure, and protect cards at sites where power cuts keep corrupting them.
 
@@ -470,7 +470,7 @@ Force the TV on or off for an event or a closure, and protect cards at sites whe
 
 ## USB, Synced Content and the Last Good Screen
 
-`fe7281e`, 2026-11-09
+`24aa729`, 2026-11-09
 
 Local content can come from a USB stick or a web server, a unit with no network can show its last good screen, and a new
 page link swaps in without a blank.
@@ -488,7 +488,7 @@ page link swaps in without a blank.
 
 ## Infrared and HDMI Signal Power
 
-`a0885ab`, 2026-11-09
+`96d92a6`, 2026-11-09
 
 TVs with poor or no HDMI-CEC can be turned on and off by infrared or by the HDMI signal, and TVs that are off at boot
 still get the right picture.
@@ -502,7 +502,7 @@ still get the right picture.
 
 ## The Console, Tunnel and Fleet
 
-`702e9aa`, 2026-11-09
+`c065487`, 2026-11-09
 
 Every unit gets its own web console, from a phone on site or from anywhere through a tunnel, and a fleet console puts
 many units on one page.
@@ -520,7 +520,7 @@ many units on one page.
 
 ## TV Power, Wi-Fi and the Installer
 
-`3422afb`, 2026-11-07
+`0ef178a`, 2026-11-07
 
 The Pi turns the TV on and off to suit the room, joins the site's Wi-Fi from the settings file, and installs in one
 script.
@@ -538,7 +538,7 @@ script.
 
 ## The Kiosk
 
-`0e10f7a`, 2026-11-07
+`c3f77f2`, 2026-11-07
 
 A Raspberry Pi 5 shows one web page, or a folder of images and videos, full screen on a TV, and says plainly how fresh
 it is.
