@@ -20,6 +20,16 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## A Fresh Start Without the Imager
+
+`345bf05`, 2026-12-16
+
+A unit can go back to a fresh install's settings from the console, staying on its network and reachable.
+
+- New: **Factory Reset** on *Actions*, with the password again: every setting back to its default and the unit's
+  saved state cleared, keeping Wi-Fi, NTP, the tunnel and the console's password, unless ticked.
+- New: `sudo tvlink factory-reset`, with `--console` and `--network` to clear those too.
+
 ## An Update You Can Watch
 
 `b2b4446`, 2026-12-16
