@@ -1835,11 +1835,7 @@ JS = """"use strict";
   const look = async () => {
     try {
       const r = await fetch(location.href, {cache: "no-store"});
-      if (r.redirected && new URL(r.url).pathname === "/login") {
-        box.innerHTML = '<p><strong>Done</strong>: the console restarted, which logs everyone out. <a href="/login">' +
-          "Log in</a> again: the Status page says how the install went.</p>";
-        return;
-      }
+      if (r.redirected && new URL(r.url).pathname === "/login") return location.assign(r.url); // logged out: done
       if (r.ok && !(await r.text()).includes("data-wait")) return location.reload();
     } catch { /* the console restarting */ }
     if (Date.now() > until) {

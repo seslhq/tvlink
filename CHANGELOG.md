@@ -45,7 +45,7 @@ A unit can go back to a fresh install's settings from the console, staying on it
 Starting an update from the console now shows that it is installing, then how it went.
 
 - Improved: **Update** waits with *Installing* until the install is done, then shows *Last install* (installed, or
-  failed and put back); where the restart logged you out, it asks you to log in again.
+  failed and put back); where the restart logged you out, it goes to the login page.
 
 ## The Connection on Show
 
