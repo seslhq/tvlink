@@ -636,6 +636,7 @@ def status(brief=False):
             "tv": tv or "unknown", "method": power_method(sch), "tunnel": tunnel or "unknown", "uptime": uptime(),
             "content": content_label(s), "sync": sync or "unknown", "override": held or "unknown",
             "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(), "access": access(),
+            "network": connected(),
             "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None, **hour_meters()}
 
@@ -702,7 +703,22 @@ def wifi():
             ssid = nmcli("-g", "802-11-wireless.ssid", "connection", "show", "uuid", uuid).strip()
             if ssid := re.sub(r"\\(.)", r"\1", ssid):
                 saved.append(ssid)
-    return {"networks": sorted(best.values(), key=lambda n: -n["signal"]), "saved": saved}
+    return {"networks": sorted(best.values(), key=lambda n: -n["signal"]), "saved": saved,
+            "connected": connected()}
+
+
+def connected():
+    """The unit's connections now, as tvlink net says them: eg ["Wired (eth0)", "Wi-Fi Office (wlan0)"]."""
+    out, own = [], (hotspot() or {}).get("ssid")
+    for line in nmcli("-t", "-f", "TYPE,DEVICE,UUID", "connection", "show", "--active").splitlines():
+        kind, dev, uuid = (line.split(":", 2) + ["", ""])[:3]
+        if kind.endswith("ethernet"):
+            out.append(f"Wired ({dev})")
+        elif kind.endswith("wireless"):
+            ssid = re.sub(r"\\(.)", r"\1", nmcli("-g", "802-11-wireless.ssid", "connection", "show", "uuid",
+                                                   uuid).strip())
+            out.append(f"Setup Hotspot ({dev})" if ssid == own else f"Wi-Fi {ssid} ({dev})")
+    return out
 
 
 def logs(which=LOGS):
@@ -2332,7 +2348,9 @@ class Handler(BaseHTTPRequestHandler):
                 ("Setup Hotspot", e(f'On: {s["hotspot"]["ssid"]}' if isinstance(s.get("hotspot"), dict) else "Off")),
                 ("Local Content", e(s.get("content") or "None")), ("Content Sync", e(cap(s.get("sync", "")))),
                 ("Pi Heat", heat_html(s.get("heat"))),
-                ("Name", e(s["name"])), ("IP", e(s["ip"] or "None")),
+                ("Name", e(s["name"])),
+                ("Network", e(", ".join(s["network"]) or "None" if "network" in s else "Unknown")),
+                ("IP", e(s["ip"] or "None")),
                 ("Commit", e(s["version"] or "")), ("Uptime", duration(s["uptime"])),
                 ("Run Hours", f'{s.get("run_hours", 0):,} h' + e(f' since {s["hours_since"]}' if s.get("hours_since")
                                                                   else "")),
@@ -2412,8 +2430,10 @@ class Handler(BaseHTTPRequestHandler):
                      "<th>Password</th><th></th></tr></thead><tbody>"
                      + (saved or '<tr><td colspan="4">None: add one below, or use Ethernet</td></tr>')
                      + "</tbody></table></section>")
-            intro = ("<p>The unit joins the first of these in range. Changes apply at once; a unit on Wi-Fi may drop "
-                     "off for a moment.</p>")
+            now = w.get("connected")  # None from a unit too old to say
+            intro = "" if now is None else f'<p>Connected now: <strong>{e(", ".join(now) or "None")}</strong></p>'
+            intro += ("<p>The unit joins the first of these in range. Changes apply at once; a unit on Wi-Fi may drop "
+                      "off for a moment.</p>")
             hs = self.unit.status(brief=True).get("hotspot")
             if isinstance(hs, dict):
                 intro += (f'<section><p>The setup hotspot is on: network <strong>{e(hs.get("ssid", ""))}</strong>, '
@@ -2987,8 +3007,14 @@ def main():
 
 def test():
     import tempfile
-    global STATE, RUN, SUDO, THERMAL, HWMON, github, schema, overlay_on
+    global STATE, RUN, SUDO, THERMAL, HWMON, github, schema, overlay_on, nmcli
     host_ro, overlay_on = overlay_on, lambda: False  # the host's root may be overlayfs (CI's container is)
+    real_nmcli, said = nmcli, {"--active": "802-3-ethernet:eth0:u1\n802-11-wireless:wlan0:u2\n", "u2": "Caf\\:e\n"}
+    nmcli = lambda *a: said.get(a[-1], "")  # the connections now: wired, and Wi-Fi with an escaped colon
+    assert connected() == ["Wired (eth0)", "Wi-Fi Caf:e (wlan0)"], connected()
+    said = {}
+    assert connected() == [], "none: nmcli says nothing"
+    nmcli = real_nmcli
     assert re.fullmatch(r"tvlink/\S+ \(\+https://github\.com/seslhq/tvlink\)", UA) and "unknown" not in UA, UA
     main, calls, real = "5b5154c" + "0" * 33, [], (github, schema)  # the Update page's check, GitHub stubbed
     github = lambda url: calls.append(url) or ({"ahead_by": 4} if "/compare/" in url else {"sha": main, "commit": {

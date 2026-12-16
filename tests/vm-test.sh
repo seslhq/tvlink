@@ -374,6 +374,8 @@ nmcli connection add save no type wifi con-name preconfigured ifname wlan0 ssid 
 check "the console sees the network it is on" grep -qF '{"ssid": "tvlink-open", "signal": ' <(cw)
 check "... marked as joined" grep -qE '"tvlink-open", [^}]*"active": true' <(cw)
 check "... and Imager's network, by name, not one never joined by itself" grep -qF '"saved": ["tvlink:imager"]' <(cw)
+# eth0 is systemd-networkd's here, not NetworkManager's as on a Pi: the self-test covers the wired line
+check "... and the connection now" grep -qF '"connected": ["Wi-Fi tvlink-open (wlan0)"]' <(cw)
 nmcli connection delete preconfigured preconfigured >/dev/null
 uuid=$(nmcli -g connection.uuid connection show tvlink-wifi1)
 systemctl restart tvlink-net
