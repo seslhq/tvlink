@@ -20,6 +20,8 @@ browser crashes, and is managed from a console on the unit itself, with no site 
   `Board Not Found`.
 - A splash that says what it is waiting for, with the unit's name and IP for whoever is fixing it.
 - A new page link loads in the background and swaps in once loaded; optional daily browser restart.
+- OLED burn-in care: the page drifts a few pixels every few minutes, a steady badge dims, and an alert says when the
+  TV stops going to standby (where OLED panels run their compensation).
 
 ![The badge: live, cached after a server error, offline](docs/images/badges.png)
 
@@ -31,6 +33,8 @@ browser crashes, and is managed from a console on the unit itself, with no site 
 - Always on, on-hours, a motion sensor, the TV remote, or the remote plus motion wake; overrides (on for 4 h, off until
   07:00) that end by themselves.
 - Optional forced HDMI hotplug and a captured EDID, for TVs that are off or on another input at boot.
+- Input return: a TV left on another input goes back to the board by itself (CEC); Show This Unit and an IR remote
+  from the console.
 
 **Content**
 - Images, videos or an `index.html` on the SD card, played with no network, as a fallback or on their own.
@@ -44,14 +48,23 @@ browser crashes, and is managed from a console on the unit itself, with no site 
   server with every unit on one page.
 - One text file on the SD card holds the settings, editable on any PC, in the console or with `tvlink set`.
 - Optionally a setup hotspot: a unit with no network opens its own Wi-Fi, so a phone can set the site's.
+- Update, roll back or factory reset from the console, or let units update themselves on their update day.
 
 ![The console's Status page: the screen, TV power, health](docs/images/console-status.png)
 
 ![The fleet overview: each unit's screen, badge, TV state, last seen and version](docs/images/fleet-overview.png)
 
+**Monitoring**
+- Alerts to Slack, Discord or ntfy: board off screen, TV not turning on or off, heat, undervoltage, a tunnel down, a
+  failed install. A heartbeat for an uptime check, so a unit that is off altogether is noticed too.
+- Pi heat, run hours and TV on hours like an engine's hour meter, the TV's model, and the connection in use.
+- One-click report (health, settings, logs, secrets hidden) for a bug report.
+
 **Reliability**
 - Nightly reboot (skipped while the page is down with the network up, or an install runs), hardware watchdog, staged
   updates (canary units nightly, the rest weekly, with a bad package held by hand).
+- Self-repair: a stuck console, tunnel or kiosk is restarted; a failed install, or a Wi-Fi or tunnel change that cuts
+  the unit off, puts the old one back by itself.
 - A boxed-in kiosk user, no browser writes to the card, and optionally a read-only root.
 
 ## How it works
@@ -130,8 +143,9 @@ For people working on tvlink ([CONTRIBUTING](CONTRIBUTING.md) has the repo's lay
 
 ## Status
 
-Tested in CI and in the VM. Not yet proven on a Pi with real TVs: the hardware checklist in
-[docs/internal/testing.md](docs/internal/testing.md#on-a-pi) is next, and reports from your own hardware are welcome.
+Tested in CI, in the VM and on a Pi 5 with a real TV. The rest of the hardware checklist in
+[docs/internal/testing.md](docs/internal/testing.md#on-a-pi) is under way, and reports from your own hardware are
+welcome.
 
 ## Contributing and licence
 
