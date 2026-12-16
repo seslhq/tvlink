@@ -20,6 +20,14 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## The Mark in the Tab
+
+`b55fe9f`, 2026-12-16
+
+Console tabs now carry tvlink's mark, so they are easy to find among others.
+
+- Improved: the browser tab shows the header's screen mark, dark or light to match the browser.
+
 ## A Fresh Start Without the Imager
 
 `345bf05`, 2026-12-16
