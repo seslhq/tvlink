@@ -78,7 +78,7 @@ TV  <── HDMI + CEC ──  Raspberry Pi 5, Raspberry Pi OS Lite (Trixie)
 Bash, Python 3 and systemd: no build step, no containers, nothing beyond Raspberry Pi OS packages (plus cloudflared
 for a tunnel). The console is the only port tvlink opens to the network (and the setup hotspot's DHCP and DNS while
 it is up); the kiosk's content server and cloudflared's metrics listen on loopback only. The parts and the reasons
-behind them: [docs/design.md](docs/design.md).
+behind them: [docs/internal/design.md](docs/internal/design.md).
 
 ## Quick start
 
@@ -105,7 +105,7 @@ a heartbeat, an update day): [docs/setup.md](docs/setup.md).
 
 On an Apple silicon Mac, `tests/vm.sh` installs tvlink in a Debian VM with stand-ins for the TV (CEC and IR), Wi-Fi,
 the motion sensor and a USB stick, and runs its checks against the real services; the VM's window shows the TV
-([docs/testing.md](docs/testing.md#the-vm)).
+([docs/internal/testing.md](docs/internal/testing.md#the-vm)).
 
 ## Documentation
 
@@ -117,15 +117,21 @@ the motion sensor and a USB stick, and runs its checks against the real services
 | [Cloudflare](docs/cloudflare.md) | A tunnel per unit, Access in front, a service token for the fleet console |
 | [Fleet](docs/fleet.md) | The fleet console: installing it on a server, adding units, security |
 | [Operations](docs/operations.md) | Commands, updates, troubleshooting, on-site notes, replacing a unit, the read-only root |
-| [Design](docs/design.md) | The parts, the decisions behind them, platform facts |
 | [Security](docs/security.md) | The threat model: assets, trust boundaries, attackers, what stops them, accepted risks |
-| [Testing](docs/testing.md) | Checks, the VM and its stand-ins, the checklist for real hardware |
 | [Brand](docs/brand.md) | Logo, colours and the trademark policy |
+
+For people working on tvlink ([CONTRIBUTING](CONTRIBUTING.md) has the repo's layout):
+
+| Guide | Covers |
+| --- | --- |
+| [Design](docs/internal/design.md) | The parts, the decisions behind them, platform facts |
+| [Testing](docs/internal/testing.md) | Checks, the VM and its stand-ins, the checklist for real hardware |
+| [Audits](docs/internal/audits) | Past audit runs and how each finding was resolved |
 
 ## Status
 
 Tested in CI and in the VM. Not yet proven on a Pi with real TVs: the hardware checklist in
-[docs/testing.md](docs/testing.md#on-a-pi) is next, and reports from your own hardware are welcome.
+[docs/internal/testing.md](docs/internal/testing.md#on-a-pi) is next, and reports from your own hardware are welcome.
 
 ## Contributing and licence
 

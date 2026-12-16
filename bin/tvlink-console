@@ -892,7 +892,7 @@ CHANGES = ("New", "Improved", "Fixed")  # a changelog line's kinds, in the order
 
 def changelog(path=None):
     """CHANGELOG.md as [{title, commit, date, summary, changes: [(kind, text)]}], newest first; [] if missing."""
-    here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "CHANGELOG.md")
+    here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "CHANGELOG.md")
     try:
         with open(path or (CHANGELOG if os.path.exists(CHANGELOG) else here), encoding="utf-8") as f:
             text = f.read()
@@ -3001,7 +3001,7 @@ def test():
         assert re.fullmatch(r"2026-12-1[01] \d\d:\d\d \S+", r["date"]), r  # local time, to the minute
     assert calls == [MAIN_API]
     github, schema = real
-    log = changelog(os.path.join(os.path.dirname(os.path.realpath(__file__)), "CHANGELOG.md"))  # the repo's
+    log = changelog(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "CHANGELOG.md"))  # the repo's
     assert log and [c["date"] for c in log] == sorted((c["date"] for c in log), reverse=True), "newest first"
     assert len({c["commit"] for c in log}) == len(log), "one entry a commit"
     for c in log:  # kinds known (index raises otherwise) and in order; short enough to read on a phone
@@ -3504,7 +3504,7 @@ def test_server(tmp):
 def test_api():
     """The API: a token or a logged-in session, with the session's CSRF header for changes, never an anonymous one;
     the body checks; claim gating and its limit; the forms' CSRF token; and every call made as root on the sudoers
-    list (tvlink-console.sudoers, beside this file)."""
+    list (config/tvlink-console.sudoers in the repo)."""
     import tempfile
     global STATE, RUN, SUDO, CLI, overlay_on, status
     was = STATE, RUN, SUDO, CLI, overlay_on, CLAIM["until"]
@@ -3793,8 +3793,8 @@ def test_api():
         cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink")
         if os.path.exists(cli):  # the remote's keys are tvlink's
             assert sorted(re.search(r'^IR_KEYS="([^"]*)"', read_file(cli), re.M)[1].split()) == sorted(KEYS)
-        sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink-console.sudoers")
-        if os.path.exists(sudoers):  # beside us in the repo, not once installed
+        sudoers = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../config/tvlink-console.sudoers")
+        if os.path.exists(sudoers):  # in the repo, not once installed
             alias = re.search(r"^Cmnd_Alias TVLINK_CONSOLE = (.*)$", read_file(sudoers).replace("\\\n", " "), re.M)
             allowed = [" ".join(a.split()).replace(was[3] + " ", "tvlink ", 1) for a in alias[1].split(",")]
             for cmd in made:

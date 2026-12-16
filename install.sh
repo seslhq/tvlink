@@ -26,18 +26,19 @@ export TVLINK_LOCKED=1
 
 # Each file goes in beside its target (a name sudo, systemd and udev skip), is flushed, then renamed over it: a power
 # cut leaves the old file or the new one, never an empty one. Mode, file here, target; three at a time.
-put=(440 tvlink-console.sudoers /etc/sudoers.d/tvlink-console
-  644 90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules 644 splash.html /usr/share/tvlink/splash.html
+put=(440 config/tvlink-console.sudoers /etc/sudoers.d/tvlink-console
+  644 config/90-tvlink-usb.rules /etc/udev/rules.d/90-tvlink-usb.rules
+  644 share/splash.html /usr/share/tvlink/splash.html
   644 CHANGELOG.md /usr/share/tvlink/CHANGELOG.md
-  755 tvlink-motd /etc/update-motd.d/50-tvlink)
+  755 bin/tvlink-motd /etc/update-motd.d/50-tvlink)
 for f in tvlink tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot; do
-  put+=(755 "$f" "/usr/local/bin/$f")
+  put+=(755 "bin/$f" "/usr/local/bin/$f")
 done
 for f in tvlink.service tvlink-power.service tvlink-net.service tvlink-reboot.service tvlink-reboot.timer \
   tvlink-console.service tvlink-tunnel.service tvlink-content.service tvlink-usb@.service tvlink-lastgood.service \
   tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.service tvlink-watch.timer \
   tvlink-autoupdate.service tvlink-autoupdate.timer; do
-  put+=(644 "$f" "/etc/systemd/system/$f")
+  put+=(644 "systemd/$f" "/etc/systemd/system/$f")
 done
 targets=() added=() placed=0
 for ((i = 2; i < ${#put[@]}; i += 3)); do targets+=("${put[i]}"); done
@@ -108,7 +109,7 @@ rm -rf "$src"
 apt-get install -o DPkg::Lock::Timeout=300 -y --no-upgrade cage wlr-randr chromium v4l-utils unattended-upgrades \
   curl python3-gpiozero python3-lgpio sudo dnsmasq-base iw network-manager wireless-regdb systemd-timesyncd 9>&-
 # Units with a tunnel: Cloudflare's key (if it is still the one this tvlink pins), source and pin, written again.
-[ ! -s /etc/tvlink/tunnel-token ] || ./tvlink tunnel repo 9>&- ||
+[ ! -s /etc/tvlink/tunnel-token ] || bin/tvlink tunnel repo 9>&- ||
   echo "Warning: Cloudflare's apt source not refreshed: cloudflared keeps the version it has" >&2
 
 # Under the read-only root (tvlink overlay) downloads and upgrades would land in RAM and be gone at the next boot: none.
@@ -163,7 +164,7 @@ grep -qx kiosk /etc/cron.deny 2>/dev/null || echo kiosk >>/etc/cron.deny
 
 # The unit console runs as its own user, with root only for the tvlink commands in its sudoers file.
 id tvlink-console >/dev/null 2>&1 || useradd --system -M -d /nonexistent -s /usr/sbin/nologin tvlink-console
-visudo -cqf tvlink-console.sudoers || { echo "tvlink-console.sudoers does not parse" >&2; exit 1; }
+visudo -cqf config/tvlink-console.sudoers || { echo "tvlink-console.sudoers does not parse" >&2; exit 1; }
 
 # The installed version first, whole, so a failure below can put it back (none on a first install).
 rm -rf "$PREV.new"
@@ -193,10 +194,10 @@ for f in "${targets[@]}"; do
 done
 sync
 udevadm control --reload
-[ -e "$CONF" ] || install -m 644 tvlink.conf.example "$CONF"
+[ -e "$CONF" ] || install -m 644 config/tvlink.conf.example "$CONF"
 install -d "$BOOT/tvlink" # local content, see SOURCE
 
-TVLINK_CONF="$CONF" ./tvlink updateday >/dev/null # UPDATE_DAY: when OS upgrades install
+TVLINK_CONF="$CONF" bin/tvlink updateday >/dev/null # UPDATE_DAY: when OS upgrades install
 mkdir -p /etc/systemd/system.conf.d /etc/NetworkManager/conf.d /etc/chromium/policies/managed \
   /etc/systemd/journald.conf.d
 # A hung kernel reboots the Pi (15 s is the most every Pi watchdog driver accepts). Applies from the next boot.
@@ -221,9 +222,9 @@ printf '{"URLBlocklist": ["devtools://*", "view-source:*", "chrome://*"], "Allow
 # No rainbow screen from the firmware.
 grep -q '^disable_splash=1' "$BOOT/config.txt" || printf '\n[all]\ndisable_splash=1\n' >>"$BOOT/config.txt"
 # cmdline.txt (HDMI mode, hotplug, EDID, a quiet boot) and config.txt (IR overlays) from the settings: tvlink boot.
-TVLINK_CONF="$CONF" ./tvlink boot
+TVLINK_CONF="$CONF" bin/tvlink boot
 # NTP_SERVER, for timesyncd (also at each boot, by tvlink-boot, after a hand edit)
-TVLINK_CONF="$CONF" ./tvlink ntp
+TVLINK_CONF="$CONF" bin/tvlink ntp
 # Captured EDIDs (tvlink edid capture) go into the initramfs too, for a display driver loaded from it.
 mkdir -p /etc/initramfs-tools/hooks
 cat >/etc/initramfs-tools/hooks/tvlink-edid <<'EOF'
@@ -268,7 +269,7 @@ systemctl enable tvlink.service tvlink-power.service tvlink-net.service tvlink-r
   tvlink-content.service tvlink-lastgood.timer tvlink-hotspot.service tvlink-boot.service tvlink-watch.timer \
   tvlink-autoupdate.timer
 # What ran before, so the checks below ask the new version only for that (a first install starts the kiosk at boot)
-kiosk_was=$(systemctl is-active tvlink.service || true) tunnel_was=$(./tvlink tunnel)
+kiosk_was=$(systemctl is-active tvlink.service || true) tunnel_was=$(bin/tvlink tunnel)
 restart
 systemctl start tvlink-watch.timer tvlink-autoupdate.timer
 # The console is the way back in, and the kiosk the point: each must come up and stay up (the same process 17 s on;
@@ -287,10 +288,10 @@ if [ "$kiosk_was" = active ] && { [ "${kiosk:-0}" = 0 ] || [ "$(pid tvlink.servi
   exit 1
 fi
 for ((i = 0; i < 30; i++)); do
-  if [ "$tunnel_was" != connected ] || [ "$(./tvlink tunnel)" = connected ]; then break; fi
+  if [ "$tunnel_was" != connected ] || [ "$(bin/tvlink tunnel)" = connected ]; then break; fi
   sleep 2
 done
-if [ "$tunnel_was" = connected ] && [ "$(./tvlink tunnel)" != connected ]; then
+if [ "$tunnel_was" = connected ] && [ "$(bin/tvlink tunnel)" != connected ]; then
   echo "The tunnel does not connect again: journalctl -u tvlink-tunnel" >&2
   exit 1
 fi
@@ -303,7 +304,8 @@ same=0
 srcs=()
 for ((i = 1; i < ${#put[@]}; i += 3)); do srcs+=("${put[i]}"); done
 {
-  rm -rf "$REL.new" && mkdir -p "$REL.new" && cp -p "${srcs[@]}" install.sh tvlink.conf.example "$REL.new/" &&
+  rm -rf "$REL.new" && mkdir -p "$REL.new" &&
+    cp -p --parents "${srcs[@]}" install.sh config/tvlink.conf.example "$REL.new/" &&
     version >"$REL.new/version" &&
     echo "${TVLINK_COMMIT:-}" >"$REL.new/commit" && sync &&
     if ((same)); then rm -rf "$REL"; else rm -rf "$REL.prev" && { [ ! -d "$REL" ] || mv "$REL" "$REL.prev"; }; fi &&

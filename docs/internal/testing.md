@@ -11,13 +11,13 @@ Markdown tables aside; no em dashes; shellcheck; pyflakes), Self-Tests (one job 
 ruleset requires, green only when every layer is. Dependabot proposes updates to the pinned GitHub Actions weekly.
 
 ```bash
-shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
+shellcheck bin/tvlink bin/tvlink-motd install.sh get.sh tests/*.sh
 tests/cli-test.sh
-python3 tvlink-power test
-python3 tvlink-agent test
-python3 tvlink-console test
-python3 tvlink-content test
-python3 tvlink-hotspot test
+python3 bin/tvlink-power test
+python3 bin/tvlink-agent test
+python3 bin/tvlink-console test
+python3 bin/tvlink-content test
+python3 bin/tvlink-hotspot test
 ```
 
 `tests/cli-test.sh` runs the `tvlink` CLI, install.sh and get.sh against temp files, with stand-ins for `id`,
@@ -165,11 +165,11 @@ or after a change that touches them, check on the bench with a fresh card and re
 - Console from a phone on the site Wi-Fi: `http://<name>.local` resolves (else the IP), the claim code on the TV
   works once, every page reads well on a phone, the Status screenshot matches the TV, Reboot comes back on its own,
   an update from the Update page restarts the console, and a login takes under 2 s (PBKDF2 on the Pi).
-- Tunnel, with a real Cloudflare account ([Cloudflare](cloudflare.md)): the dashboard's token from the console's
+- Tunnel, with a real Cloudflare account ([Cloudflare](../cloudflare.md)): the dashboard's token from the console's
   Settings installs cloudflared and says `Tunnel: connected` within a minute; the hostname opens the console over
   HTTPS behind Access, and logging in works (the cookie is `Secure`); it reconnects after a reboot and after the
   network drops; a revoked token says `not connected`; clearing the token stops it.
-- Fleet console on a Debian or Ubuntu server behind its own tunnel and Access ([fleet](fleet.md)): units added with a
+- Fleet console on a Debian or Ubuntu server behind its own tunnel and Access ([fleet](../fleet.md)): units added with a
   service token show Live; a unit unplugged shows Unreachable at the next look without slowing the page; a wrong
   service token says to check it; Settings and Actions through the fleet reach the unit; a unit added with its
   console password gets a `fleet ...` token on its API Tokens page, and a wrong password says so.

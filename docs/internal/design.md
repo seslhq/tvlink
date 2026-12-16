@@ -26,9 +26,9 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink-agent` (in `tvlink.service`) | kiosk | Runs Chromium over a DevTools pipe: draws the badge (and saves it for the console and fleet), recovers crashed, frozen or error pages, switches page links, takes requests (screenshot, identify, reload, HDMI signal), serves a local `index.html` on loopback |
 | `tvlink-power` (`tvlink-power.service`) | root | The only process that turns the TV on and off by itself (CEC, IR or the HDMI signal), and the only user of the motion sensor: power modes, overrides, clock trust, power-cut handling |
 | `tvlink net` (`tvlink-net.service`) | root | Turns the Wi-Fi keys into NetworkManager profiles held in RAM, before `network-online.target`, and waits up to 15 s for a connection after loading one |
-| `tvlink-console` (`tvlink-console.service`) | tvlink-console | The console: web pages and JSON API on port 80 ([console](console.md)); root only through sudo for a fixed list of `tvlink` commands |
+| `tvlink-console` (`tvlink-console.service`) | tvlink-console | The console: web pages and JSON API on port 80 ([console](../console.md)); root only through sudo for a fixed list of `tvlink` commands |
 | `tvlink-hotspot` (`tvlink-hotspot.service`) | root | Optional: a NetworkManager hotspot on `wlan0` after `HOTSPOT_MIN` minutes with no network |
-| `tvlink-tunnel.service` | a throwaway user | Optional: cloudflared, a Cloudflare Tunnel to the console ([Cloudflare](cloudflare.md)) |
+| `tvlink-tunnel.service` | a throwaway user | Optional: cloudflared, a Cloudflare Tunnel to the console ([Cloudflare](../cloudflare.md)) |
 | `tvlink-content` (`tvlink-content.service`) | root, no capabilities | Optional: syncs the files `CONTENT_URL`'s manifest lists to `/var/lib/tvlink/content` |
 | `tvlink usb` (`tvlink-usb@.service`, from a udev rule) | root | Optional: mounts a USB stick with a `tvlink` folder read-only at `/run/tvlink-usb` |
 | `tvlink lastgood` (`tvlink-lastgood.timer`) | root | Optional: copies the kiosk's last live screenshot to the card, hourly |
@@ -37,7 +37,7 @@ infrared discrete codes nor the HDMI signal.
 | `tvlink watch` (`tvlink-watch.timer`) | root | Every 5 min: restarts a console or tunnel that has stopped answering; counts the hour meters (`tvlink-power meters`); reboots for a kiosk that keeps failing to start; then, with `ALERT_URL`, posts alerts |
 | `tvlink boot` (`tvlink-boot.service`, at each start) | root | Writes `cmdline.txt` and `config.txt` from the settings; run at each start, by install.sh, `tvlink set` and `tvlink edid` |
 | `tvlink update` (`tvlink-update`, a transient unit) | root | Downloads a commit's archive from this repo's GitHub URL, checks its SHA-256 and commit, unpacks it whole and runs its install.sh |
-| `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](fleet.md)) |
+| `tvlink-console --fleet` (`tvlink-fleet.service`) | a throwaway user, on a server | Optional: the fleet console, every unit's pages through its API ([fleet](../fleet.md)) |
 | `install.sh` | root | Installs or updates everything, under the shared lock; whole files only, and the previous version back if it fails; safe to rerun |
 | `get.sh` | root | The one-line installer: downloads an archive of the repo over HTTPS, unpacks it whole, runs its install.sh |
 
@@ -49,7 +49,7 @@ of the kiosk's group, and no other local account can.
 
 ## Decisions
 
-The threat model these serve, with the accepted risks in one place, is in [security](security.md).
+The threat model these serve, with the accepted risks in one place, is in [security](../security.md).
 
 - **cage and Chromium, Raspberry Pi OS Lite Trixie only.** cage shows one app full screen and hides the cursor
   without a mouse. It ignores `video=`, so the kiosk sets `RESOLUTION` with `wlr-randr` and repeats it every 30 s for
@@ -206,9 +206,10 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   root-only temporary folder before anything is installed, and install.sh is safe to rerun. HTTPS from GitHub is the
   trust, as for `git clone`; `tvlink update` takes a SHA-256 where every unit must get the same bytes. Nothing signs
   the code: a signing key and a release process to guard it are more than a project with no releases runs, so a
-  compromised repository or maintainer account reaches every unit updated after it ([operations](operations.md#updates)
-  says what to check). The VM test points it at its own https server through `TVLINK_ARCHIVE`, which takes https links
-  only; for `tvlink update` it can only be set from a root shell, never by the console. Fixing the URL does not fix
+  compromised repository or maintainer account reaches every unit updated after it
+  ([operations](../operations.md#updates) says what to check). The VM test points it at its own https server through
+  `TVLINK_ARCHIVE`, which takes https links only; for `tvlink update` it can only be set from a root shell, never by
+  the console. Fixing the URL does not fix
   the code: GitHub serves a commit pushed to any fork through the repo's own archive URL, and telling a commit of the
   repo's branches from a fork's needs GitHub's API (60 requests an hour per address, too few for a fleet behind one
   NAT), so `tvlink update` runs whatever commit it is given.
@@ -253,7 +254,7 @@ The threat model these serve, with the accepted risks in one place, is in [secur
   anyone who sees the TV can join, and the console is plain HTTP on it, so a station that saw the admin's phone join
   can read the password typed (WPA2; WPA3 and HTTPS would need hardware support and certificates the unit lacks); the
   docs say to sign in over it only with nobody else near the screen. Timing and logs:
-  [setup hotspot](configuration.md#setup-hotspot).
+  [setup hotspot](../configuration.md#setup-hotspot).
 - **Burn-in protection by moving the page, not by changing it.** `SCREEN_SHIFT=1` steps the top document through
   an 8-point ring up to 3 px out, every 3 min, with the CSS `translate` property (it composes with a page's own
   `transform`), and dims a steady `Live` badge; the board's pixels, colours and layout stay its own. Overlays that

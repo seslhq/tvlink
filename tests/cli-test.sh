@@ -35,7 +35,7 @@ export TVLINK_HOURS=$t/hours.json TVLINK_HOURS_LIVE=$t/hours-live.json TVLINK_DR
 export TVLINK_HOURS_KEPT=$t/hours-kept.json
 # The root as on a Pi: CI's container root is overlayfs, which tvlink would take for the read-only root
 printf '/dev/mmcblk0p2 / ext4 rw,noatime 0 1\n' >"$t/ext4" && export TVLINK_MOUNTS=$t/ext4
-tl() { "$PWD/tvlink" "$@" 2>&1; }
+tl() { "$PWD/bin/tvlink" "$@" 2>&1; }
 setting() { grep -qxF "$1" <<<"$(tl show)"; }
 
 echo "== Settings"
@@ -74,7 +74,7 @@ check "... as tvlink and its version" grep -qx "tvlink/[^ ]* (+https://github.co
 out=$(tl set BOARD_URL=http://e.example/); check "... plain http: a note" says '^Note: BOARD_URL is plain http'
 tl set BOARD_URL= >/dev/null
 out=$(TL_FAIL=1 tl set IDLE_MIN=5); check "a part that can't restart: says so" says "can't restart tvlink-power"
-check "... and fails" no env TL_FAIL=1 "$PWD/tvlink" set IDLE_MIN=5 >/dev/null 2>&1
+check "... and fails" no env TL_FAIL=1 "$PWD/bin/tvlink" set IDLE_MIN=5 >/dev/null 2>&1
 check "... saved all the same" setting IDLE_MIN=5
 out=$(tl set MOTION_PIN=1); check "MOTION_PIN not a header GPIO: refused" says 'MOTION_PIN is a GPIO from 2 to 27'
 out=$(tl set POWER_METHOD=ir POWER_MODE=motion MOTION_PIN=18)
@@ -149,7 +149,7 @@ pkill -P $$
 chmod 755 "$t/kbin/cage"
 shift_js() { # conf line: the status.js the kiosk writes with it
   printf '%s\n' "$1" >"$t/shift.conf" && rm -f "$t/status.js"
-  PATH=$t/kbin:$PATH TVLINK_CONF=$t/shift.conf TVLINK_STATUS=$t/status.js "$PWD/tvlink" kiosk >/dev/null 2>&1
+  PATH=$t/kbin:$PATH TVLINK_CONF=$t/shift.conf TVLINK_STATUS=$t/status.js "$PWD/bin/tvlink" kiosk >/dev/null 2>&1
   cat "$t/status.js" 2>/dev/null
 }
 check "status.js: shift true by default" grep -q '"shift":true,' <(shift_js '')
@@ -177,7 +177,7 @@ tl set POWER_METHOD=cec >/dev/null
 check "... cec restores config.txt byte for byte" cmp -s "$t/config.txt" "$t/config.before"
 
 echo "== keys --json"
-out=$("$PWD/tvlink" keys --json 2>/dev/null) # stdout only, as the console reads it
+out=$("$PWD/bin/tvlink" keys --json 2>/dev/null) # stdout only, as the console reads it
 # shellcheck disable=SC2016 # Python's own text
 json() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.argv[2])' "$out" "$1"; }
 check "parses" json 'assert d["version"] and d["keys"]'
@@ -212,7 +212,7 @@ mkdir -p "$t/ubin" "$t/usb/tvlink"
   printf '#!/bin/sh\nexit 1\n' >"$t/ubin/raspi-config"; }
 chmod 755 "$t"/ubin/*
 printf 'USB_CONTENT=1\n' >"$t/usb.conf"
-usb() { TL_MNT=$t/mnt PATH=$t/ubin:$PATH TVLINK_USB=$t/usb TVLINK_CONF=$t/usb.conf "$PWD/tvlink" usb "$@" 2>&1; }
+usb() { TL_MNT=$t/mnt PATH=$t/ubin:$PATH TVLINK_USB=$t/usb TVLINK_CONF=$t/usb.conf "$PWD/bin/tvlink" usb "$@" 2>&1; }
 usb mount sda1 >"$t/usb1.out" & usb mount sdb1 >"$t/usb2.out" & wait
 check "USB: two sticks at once, one mounted" test "$(grep -c . "$t/mnt")" = 1
 check "... the other is told one is in use" grep -q 'another stick is in use' "$t/usb1.out" "$t/usb2.out"
@@ -226,7 +226,7 @@ out=$(usb unmount sdc1); check "... one never mounted: nothing done" test -z "$o
 printf 'overlayroot / overlay rw,lowerdir=/media/root-ro 0 0\n' >"$t/mounts"
 out=$(TVLINK_MOUNTS=$t/mounts tl edid clear); check "edid under the read-only root: refused" \
   says 'read-only root is on, so the EDID'
-ro() { TVLINK_CONSOLE_STATE=$t/console PATH=$t/ubin:$PATH "$PWD/tvlink" overlay on 2>&1; }
+ro() { TVLINK_CONSOLE_STATE=$t/console PATH=$t/ubin:$PATH "$PWD/bin/tvlink" overlay on 2>&1; }
 out=$(ro); check "overlay on: refused while the console has no password" says 'claim it first'
 mkdir "$t/console" && touch "$t/console/password"
 out=$(ro); check "... claimed: goes on to raspi-config" says "raspi-config can't turn it on"
@@ -244,7 +244,7 @@ f=\$(cat "$t/sync.fail" 2>/dev/null) && case "\$*" in *"\$f"*) exit 1 ;; esac
 exit 0
 EOF
 chmod 755 "$t/abin/apt-get" "$t/abin/sync"
-apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_UPGRADED=$t/stamp TVLINK_UPDATED=$t/stamp "$PWD/tvlink" "$@" \
+apt() { PATH=$t/abin:$PATH TVLINK_APT=$t/apt TVLINK_UPGRADED=$t/stamp TVLINK_UPDATED=$t/stamp "$PWD/bin/tvlink" "$@" \
   2>&1; }
 # install.sh writes apt's settings beside them, then renamed: never in place, where a power cut would leave them cut
 # short and stop every apt command (its own apt-get update too, before it could write them again)
@@ -261,7 +261,7 @@ check "... removed when the install fails" \
   grep -qE '^  rm -f .*"\$apt_new".*"\$\{drop_ins\[@\]/%/\.tvlink-new\}"' install.sh
 # tvlink (Cloudflare's source and pin) the same, checked as it writes them below
 check "tvlink: apt's new files named as install.sh names them" \
-  test "$(sed -n 's/^APT_NEW=//p' tvlink)" = "$apt_new"
+  test "$(sed -n 's/^APT_NEW=//p' bin/tvlink)" = "$apt_new"
 # What install.sh writes: upgrades held back by nothing but the bootloader (no hold list, as tvlink stage once kept),
 # and apt's units with nothing but the read-only root's condition. Read from install.sh, as apt reads them.
 # shellcheck disable=SC2016 # install.sh's own text
@@ -439,7 +439,7 @@ check "... noninteractive" grep -qx DEBIAN_FRONTEND=noninteractive "$t/run.args"
 [ -z "$inst" ] || command rm -rf "${inst%/src/install.sh}"
 out=$(TL_ACTIVE=active tl update "$c1" "$sum"); check "... not while tvlink-update runs" says 'install or settings'
 printf '7200 0\n' >"$t/uptime"
-gate() { TL_ACTIVE=${1:-} TVLINK_UPTIME=$t/uptime "$PWD/tvlink" check >/dev/null 2>&1; } # [is-active says]
+gate() { TL_ACTIVE=${1:-} TVLINK_UPTIME=$t/uptime "$PWD/bin/tvlink" check >/dev/null 2>&1; } # [is-active says]
 check "nightly reboot: due" gate
 check "... not while tvlink-update runs" no gate activating
 mv "$TVLINK_LOCK" "$t/lock.was" && gate ''
@@ -467,7 +467,7 @@ printf '#!/bin/sh\n[ -z "$TL_ROUTE" ] || echo "default via 192.0.2.1 dev eth0"\n
 chmod 755 "$t"/probe/*
 printf 'BOARD_URL=https://e.example/\n' >>"$TVLINK_CONF"
 board() { # head [get [route]]
-  PATH=$t/probe:$PATH TL_HEAD=$1 TL_GET=${2:-000} TL_ROUTE=${3-1} TVLINK_UPTIME=$t/uptime "$PWD/tvlink" check \
+  PATH=$t/probe:$PATH TL_HEAD=$1 TL_GET=${2:-000} TL_ROUTE=${3-1} TVLINK_UPTIME=$t/uptime "$PWD/bin/tvlink" check \
     >/dev/null 2>&1
 }
 check "nightly reboot: due while the board answers" board 200
@@ -498,7 +498,7 @@ printf "%%s\\n" "$@" >"%s/crun.args"\nexec sleep "$TL_SLEEP"\n' "$t" >"$t/cbin/s
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nprintf "%%s\\n" "$@" >"%s/stop.args"\n' "$t" >"$t/cbin/systemctl"
 chmod 755 "$t"/cbin/*
-TL_SYSTEMD=257 TL_SLEEP=3 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" status >/dev/null 2>&1 &
+TL_SYSTEMD=257 TL_SLEEP=3 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/bin/tvlink" status >/dev/null 2>&1 &
 pid=$!
 sleep 1
 kill -TERM "$pid"
@@ -510,7 +510,7 @@ check "... stopped when the console gives up" \
   test "$rc $(tr '\n' ' ' <"$t/stop.args")" = "143 stop tvlink-console-$pid "
 check "... arguments as given: systemd expands no \$" grep -qx -- --expand-environment=no "$t/crun.args"
 # shellcheck disable=SC2016 # literally
-TL_SYSTEMD=252 TL_SLEEP=0 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/tvlink" update 'https://x/$$x${X}' \
+TL_SYSTEMD=252 TL_SLEEP=0 SUDO_USER=tvlink-console PATH=$t/cbin:$PATH "$PWD/bin/tvlink" update 'https://x/$$x${X}' \
   >/dev/null 2>&1
 # shellcheck disable=SC2016 # literally
 check "... before 254, which has no switch for it, each \$ goes as \$\$" \
@@ -526,7 +526,7 @@ printf 'POWER_METHOD=cec\n' >"$t/cec.conf"
 # The lock as given, $t/cec.lock by default; one in a folder that isn't there fails, as /run does for a user
 cec() {
   PATH=$t/cbin:$PATH TVLINK_CONF=$t/cec.conf TVLINK_DEV=$t/dev TVLINK_CEC_LOCK=${lock:-$t/cec.lock} \
-    "$PWD/tvlink" "$@" 2>&1
+    "$PWD/bin/tvlink" "$@" 2>&1
 }
 out=$(cec status); check "tvlink status over CEC as root: the TV's answer" says '^on$'
 check "... under a lock only root can open" test "$(stat -c %a "$t/cec.lock")" = 600
@@ -552,7 +552,7 @@ for c in nmcli nm-online iw; do
 done
 chmod 755 "$t"/nbin/*
 printf 'WIFI1_SSID=Cafe\nWIFI1_PSK=a secret\n' >"$t/net.conf"
-net() { PATH=$t/nbin:$PATH TVLINK_RUN=$t/run TVLINK_CONF=$t/net.conf "$PWD/tvlink" net 2>&1; }
+net() { PATH=$t/nbin:$PATH TVLINK_RUN=$t/run TVLINK_CONF=$t/net.conf "$PWD/bin/tvlink" net 2>&1; }
 out=$(net); check "net: a conf network loaded" says '^Wi-Fi 1: Cafe$'
 check "... from a profile with the password" grep -qx 'psk=a\\ssecret' \
   "$t/run/NetworkManager/system-connections/tvlink-wifi1.nmconnection"
@@ -580,7 +580,8 @@ case "$*" in *20241/ready*) ;; *) exit 22 ;; esac
 ' "$t" "$t" >"$t/flap/curl"
 : >"$t/flap/cloudflared"
 chmod 755 "$t"/flap/*
-flap() { PATH=$t/flap:$PATH TVLINK_WAIT=${TVLINK_WAIT:-2} TVLINK_GRACE=0 TVLINK_APT=$t/apt "$PWD/tvlink" "$@" 2>&1; }
+flap() { PATH=$t/flap:$PATH TVLINK_WAIT=${TVLINK_WAIT:-2} TVLINK_GRACE=0 TVLINK_APT=$t/apt "$PWD/bin/tvlink" "$@" \
+  2>&1; }
 tl set WIFI1_SSID=Office >/dev/null
 touch "$t/up"
 out=$(flap set WIFI1_SSID=Typo); check "Wi-Fi changed, the unit unreachable after: the old network back" \
@@ -597,7 +598,7 @@ check "... and the setup hotspot let go of the radio" \
   test "$(grep -E 'tvlink-(net|hotspot)' "$t/sys.log" | tail -n 2 | paste -sd' ' -)" = \
   "restart tvlink-net try-restart tvlink-hotspot"
 touch "$t/up"
-PATH=$t/flap:$PATH TVLINK_WAIT=4 "$PWD/tvlink" set WIFI1_SSID=Cut >/dev/null 2>&1 &
+PATH=$t/flap:$PATH TVLINK_WAIT=4 "$PWD/bin/tvlink" set WIFI1_SSID=Cut >/dev/null 2>&1 &
 sleep 1 && kill -HUP $! && wait $!
 check "... the shell that set it cut off (a hangup): the old network back still" setting WIFI1_SSID=Other
 token=$(printf '{"a":"%032d","t":"00000000-0000-4000-8000-000000000000","s":"%s"}' 0 "$(printf '%032d' 0)" |
@@ -696,7 +697,7 @@ export TL_RESTARTS=0 TL_TUN='' TVLINK_ALERTS=$t/al/alerts TVLINK_STANDBY=$t/al/s
 export TVLINK_STATUS=$t/al/run/status.js TVLINK_UPTIME=$t/al/uptime TVLINK_UPGRADED=$t/al/upgraded
 export TVLINK_UPDATED=$t/al/updated TVLINK_PAUSED=$t/al/paused
 mkdir -p "$t/al/run" && touch "$TVLINK_UPGRADED" "$TVLINK_UPDATED" && echo 60.5 >"$TVLINK_UPTIME"
-al() { PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" "$@" 2>&1; }
+al() { PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/conf TVLINK_WATCH=$t/al/watch "$PWD/bin/tvlink" "$@" 2>&1; }
 sent() { cat "$t/al/curl.in" 2>/dev/null; : >"$t/al/curl.in"; } # what curl was given since the last look
 # The last JSON body curl was given: its fields, as Python reads them
 body() { python3 -I -c 'import json, sys; d = json.loads(sys.argv[1]); exec(sys.argv[2])' "$(grep -A1 -x -- \
@@ -712,7 +713,7 @@ temp 50700 && echo 1 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
 out=$(al doctor); check "... undervoltage" says '^Pi heat: 50.7 °C, fan 3200 rpm, undervoltage; '
 echo 0 >"$t/al/hwmon/hwmon1/in0_lcrit_alarm"
 out=$(TVLINK_CONF=$t/none tl alert test); check "alert test: no ALERT_URL" says '^No ALERT_URL set$'
-check "... fails" no env TVLINK_CONF="$t/none" "$PWD/tvlink" alert test 2>/dev/null
+check "... fails" no env TVLINK_CONF="$t/none" "$PWD/bin/tvlink" alert test 2>/dev/null
 out=$(al alert test); check "alert test: sent" says '^Alert sent$'
 check "... the URL never on curl's command line" no grep -q s3cr3t "$t/al/curl.args"
 check "... in its config on stdin" grep -qxF "url = \"$url\"" <(sent)
@@ -726,14 +727,14 @@ check "... http(s) only" grep -qx -- =http,https "$t/al/curl.args"
 ua="tvlink/$(tl show | sed -n 's/^VERSION=//p') (+https://github.com/seslhq/tvlink)"
 check "... as tvlink and its version" grep -qxF "$ua" "$t/al/curl.args"
 out=$(TL_CURL=22 al alert test); check "... a failed send says why" says '^Alert failed: (22) error: 500$'
-check "... and fails" no env TL_CURL=22 PATH="$t/al/bin:$PATH" TVLINK_CONF="$t/al/conf" "$PWD/tvlink" alert test \
+check "... and fails" no env TL_CURL=22 PATH="$t/al/bin:$PATH" TVLINK_CONF="$t/al/conf" "$PWD/bin/tvlink" alert test \
   2>/dev/null
 # ALERT_URL: a secret like the Wi-Fi passwords, on stdin only
 out=$(tl set "ALERT_URL=$url"); check "ALERT_URL as an argument: warned (sudo logs it)" says 'ALERT_URL was on the'
 check "... never echoed" no says s3cr3t
 check "... nor shown" setting 'ALERT_URL=(set)'
 out=$(printf 'ALERT_URL=%s\n' "$url" | tl set --stdin); check "... on stdin: no warning" no says 'sudo logs'
-out=$("$PWD/tvlink" keys --json 2>/dev/null)
+out=$("$PWD/bin/tvlink" keys --json 2>/dev/null)
 check "... keys --json: a secret, set, no value" json "assert [(k['type'], k['value'], k['set']) for k in d['keys'] \
 if k['key'] == 'ALERT_URL'] == [('secret', '', True)]"
 for v in ftp://example.com/x 'https://example.com/a b' 'https://example.com/"' "https://example.com/'" \
@@ -874,25 +875,26 @@ TL_CURL=22 watch; check "... a failure logged, the host alone" says '^Heartbeat 
 check "... never the URL" no says u-7f3a
 out=$(al doctor); check "doctor: the heartbeat's host" says '^Alerts: hooks.example.com, heartbeat hc.example.com$'
 printf 'HEARTBEAT_URL=%s\n' "$hb" >"$t/al/hb.conf" && sent >/dev/null
-PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/hb.conf TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
+PATH=$t/al/bin:$PATH TVLINK_CONF=$t/al/hb.conf TVLINK_WATCH=$t/al/watch "$PWD/bin/tvlink" watch >/dev/null
 check "... without ALERT_URL: fetched" grep -qxF "url = \"$hb\"" <(sent)
 printf 'ALERT_URL=%s\n' "$url" >"$t/al/conf"
 check "watch: the URL never in its log" no grep -rq s3cr3t "$t/al/watch.out" "$t/al/curl.args"
 sent >/dev/null && temp 90000
-PATH=$t/al/bin:$PATH TVLINK_CONF=$t/none TVLINK_WATCH=$t/al/watch "$PWD/tvlink" watch >/dev/null
+PATH=$t/al/bin:$PATH TVLINK_CONF=$t/none TVLINK_WATCH=$t/al/watch "$PWD/bin/tvlink" watch >/dev/null
 check "... no ALERT_URL: nothing sent" test -z "$(sent)"
 unset TVLINK_THERMAL TVLINK_HWMON TVLINK_ALERTS TVLINK_STANDBY TVLINK_WAKE TVLINK_STATUS TVLINK_UPTIME TVLINK_UPGRADED
 unset TVLINK_UPDATED TVLINK_PAUSED TL_NTP
 
 echo "== Units and sudoers"
 if command -v systemd-analyze >/dev/null && command -v visudo >/dev/null; then
-  check "the sudoers file parses" visudo -cqf tvlink-console.sudoers
+  check "the sudoers file parses" visudo -cqf config/tvlink-console.sudoers
   # The units as installed, their programs here (cloudflared stood in): any warning fails, as a unit would on a Pi
   mkdir -p "$t/units/bin"
-  cp tvlink tvlink-console tvlink-content tvlink-hotspot tvlink-power "$t/units/bin/"
+  cp bin/tvlink bin/tvlink-console bin/tvlink-content bin/tvlink-hotspot bin/tvlink-power "$t/units/bin/"
   ln -s /bin/true "$t/units/bin/cloudflared"
-  for u in *.service *.timer; do
-    sed "s#/usr/local/bin/#$t/units/bin/#g; s#/usr/bin/cloudflared#$t/units/bin/cloudflared#g" "$u" >"$t/units/$u"
+  for u in systemd/*; do
+    sed "s#/usr/local/bin/#$t/units/bin/#g; s#/usr/bin/cloudflared#$t/units/bin/cloudflared#g" "$u" \
+      >"$t/units/${u#systemd/}"
   done
   out=$(systemd-analyze verify --man=no "$t"/units/*.service "$t"/units/*.timer 2>&1)
   check "the units verify with no warnings" test -z "$out"
