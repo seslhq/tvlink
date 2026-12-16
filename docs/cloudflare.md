@@ -116,7 +116,7 @@ The fleet console runs on a server of your own on `127.0.0.1:8080` ([fleet](flee
 
    ```bash
    read -rs t && echo "$t" | sudo install -D -m 600 /dev/stdin /etc/tvlink/tunnel-token # paste the token, Enter
-   sudo install -m 644 tvlink-tunnel.service /etc/systemd/system/
+   sudo install -m 644 systemd/tvlink-tunnel.service /etc/systemd/system/
    sudo systemctl daemon-reload && sudo systemctl enable --now tvlink-tunnel
    ```
 
