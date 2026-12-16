@@ -313,9 +313,9 @@ root partition (the live set stays until the new one is complete, so a full set 
 - `sha256` and `size` (bytes): a file is used only if both match.
 
 Make one for a folder and serve both side by side on any https host: `tvlink content manifest DIR >DIR/manifest.json` on
-a unit, or `./tvlink-content manifest DIR` from a checkout on any machine with Python 3 (the folder's playable files, by
-name). `sudo tvlink content sync` syncs now and prints the result, `tvlink content status` the last one; the console's
-Status page shows it too. Clearing `CONTENT_URL` removes the synced files.
+a unit, or `bin/tvlink-content manifest DIR` from a checkout on any machine with Python 3 (the folder's playable files,
+by name). `sudo tvlink content sync` syncs now and prints the result, `tvlink content status` the last one; the
+console's Status page shows it too. Clearing `CONTENT_URL` removes the synced files.
 
 ## The screen
 

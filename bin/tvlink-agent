@@ -5,7 +5,7 @@
 
 Started by `tvlink browser` inside cage, as the kiosk user: runs Chromium over a DevTools pipe, draws the badge,
 recovers crashed, frozen or error pages, swaps in a new BOARD_URL and takes tvlink's requests. No CEC, no root.
-How and why: docs/design.md (Parts, and Decisions: recovery, badge order, last good screen, browser restart).
+How and why: docs/internal/design.md (Parts, and Decisions: recovery, badge order, last good screen, browser restart).
 """
 import base64
 import fcntl

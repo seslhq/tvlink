@@ -382,7 +382,7 @@ check "power save off" grep -q off <(iw dev wlan0 get power_save)
 nic=$(ip -4 route show default | awk '$5 !~ /^wl/ {print $5; exit}')
 ip route del default dev "$nic" # Ethernet out (not carrier off: the route stays)
 check "Ethernet out: badge network is Wi-Fi" test "$(python3 -c 'import runpy, sys
-print(runpy.run_path(sys.argv[1])["network"]())' tvlink-agent)" = Wi-Fi
+print(runpy.run_path(sys.argv[1])["network"]())' bin/tvlink-agent)" = Wi-Fi
 networkctl reconfigure "$nic"
 kill "$(cat /run/ap1.pid)"
 check "WIFI1 gone: falls back to WIFI2 (hidden, WPA)" within 90 on_wifi tvlink-wifi2
@@ -746,7 +746,7 @@ echo "== Fleet console (port 8081, pointed at this unit's console)"
 logs=(-u tvlink-fleet)
 board_up
 session
-install -m 644 tvlink-fleet.service /etc/systemd/system/
+install -m 644 systemd/tvlink-fleet.service /etc/systemd/system/
 mkdir -p /etc/systemd/system/tvlink-fleet.service.d
 printf '[Service]\nEnvironment=TVLINK_CONSOLE_PORT=8081\n' >/etc/systemd/system/tvlink-fleet.service.d/vm.conf
 systemctl daemon-reload
@@ -1099,7 +1099,7 @@ python3 -I -c 'import sys, tarfile; t = tarfile.open(sys.argv[1], "w:gz", format
   "$a/abc1234.tar.gz" "$a/stage/${PWD##*/}"
 echo '# not tvlink' >"$a/bare/tvlink-bare/README.md" && tar -C "$a/bare" -czf "$a/bare.tar.gz" tvlink-bare
 cp get.sh "$a/"
-version=$(sed -n 's/^VERSION=//p' tvlink)
+version=$(sed -n 's/^VERSION=//p' bin/tvlink)
 get() { # args...: curl ... | bash -s -- args, as root, against the stand-in; output and errors
   curl -fsS --cacert "$d/ca.pem" https://127.0.0.1:8443/archive/get.sh |
     TVLINK_ARCHIVE=${archive:-https://127.0.0.1:8443/archive} CURL_CA_BUNDLE="$d/ca.pem" bash -s -- "$@" 2>&1

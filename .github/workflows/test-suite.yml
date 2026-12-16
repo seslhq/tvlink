@@ -1,13 +1,13 @@
 name: Test Suite
-# Five layers, each a job of its own so a red run says which broke (full guide: docs/testing.md#checks):
+# Five layers, each a job of its own so a red run says which broke (full guide: docs/internal/testing.md#checks):
 #   Lint          120 columns, no em dashes, shellcheck, pyflakes        · the whole tree      · seconds
-#   Self-Tests    python3 tvlink-<program> test, one job per program     · pure logic, stubs   · seconds each
+#   Self-Tests    python3 bin/tvlink-<program> test, one job per program · pure logic, stubs   · seconds each
 #   CLI Tests     tests/cli-test.sh                                      · tvlink, install.sh and get.sh against
 #                 temp files and stand-ins; visudo and systemd-analyze verify on the sudoers file and every unit
 #   Consistency   CHANGELOG.md commits and days, read_conf and stamp the same in every program
 #   checks        the gate: green only when every layer above is (the branch ruleset requires this name)
 # Not here: tests/vm.sh (Lima, vivid's CEC, hwsim Wi-Fi, a real kiosk), Apple silicon only: run it locally for the
-# changes docs/testing.md lists.
+# changes docs/internal/testing.md lists.
 #
 # WHAT RUNS WHEN: every push to main, every pull request, and by hand (gh workflow run test-suite.yml). The repo is
 # public, so minutes are free: the layers run in parallel, not merged to save billing.
@@ -47,15 +47,16 @@ jobs:
           persist-credentials: false
       - name: 120 columns (Markdown tables aside)
         run: |
-          grep -nE '.{121}' tvlink tvlink-* tvlink.* install.sh get.sh splash.html *.rules tests/* .github/*/* \
+          grep -nE '.{121}' bin/* systemd/* config/* install.sh get.sh share/* tests/* .github/*/* \
             .github/*.yml && exit 1 || test $? = 1
-          grep -nE '.{121}' *.md docs/*.md .github/*/*.md | grep -vE '^[^:]+:[0-9]+:\|' && exit 1 || test $? = 1
+          grep -nE '.{121}' *.md docs/*.md docs/internal/*.md .github/*/*.md | grep -vE '^[^:]+:[0-9]+:\|' &&
+            exit 1 || test $? = 1
       - name: No em dashes
         run: "grep -rnIP --exclude-dir=.git '\\x{2014}' . && exit 1 || test $? = 1"
       - name: shellcheck
-        run: shellcheck tvlink tvlink-motd install.sh get.sh tests/*.sh
+        run: shellcheck bin/tvlink bin/tvlink-motd install.sh get.sh tests/*.sh
       - name: pyflakes (unused names, undefined names)
-        run: pyflakes3 tvlink-power tvlink-agent tvlink-console tvlink-content tvlink-hotspot
+        run: pyflakes3 bin/tvlink-power bin/tvlink-agent bin/tvlink-console bin/tvlink-content bin/tvlink-hotspot
 
   self-tests:
     name: Self-Tests (${{ matrix.program }})
@@ -74,7 +75,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
-      - run: python3 ${{ matrix.program }} test
+      - run: python3 bin/${{ matrix.program }} test
 
   cli:
     name: CLI Tests
@@ -113,13 +114,13 @@ jobs:
           done
       - name: read_conf the same in every program (tvlink-power's self-test covers it)
         run: |
-          for f in tvlink-agent tvlink-content tvlink-hotspot; do
-            diff <(sed -n '/^def read_conf/,/^$/p' tvlink-power) <(sed -n '/^def read_conf/,/^$/p' "$f") || exit 1
+          for f in bin/tvlink-agent bin/tvlink-content bin/tvlink-hotspot; do
+            diff <(sed -n '/^def read_conf/,/^$/p' bin/tvlink-power) <(sed -n '/^def read_conf/,/^$/p' "$f") || exit 1
           done
       - name: stamp the same in every program that shows a time
         run: |
-          for f in tvlink-agent tvlink-console tvlink-content; do
-            diff <(sed -n '/^def stamp/,/^$/p' tvlink-power) <(sed -n '/^def stamp/,/^$/p' "$f") || exit 1
+          for f in bin/tvlink-agent bin/tvlink-console bin/tvlink-content; do
+            diff <(sed -n '/^def stamp/,/^$/p' bin/tvlink-power) <(sed -n '/^def stamp/,/^$/p' "$f") || exit 1
           done
 
   # THE GATE. The main branch ruleset requires a check named `checks`: this job keeps that name, so the layers above can

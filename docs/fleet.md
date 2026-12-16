@@ -25,8 +25,8 @@ On Debian or Ubuntu (any systemd Linux with Python 3.9 or later):
 
 ```bash
 git clone https://github.com/seslhq/tvlink && cd tvlink
-sudo install -m 755 tvlink-console /usr/local/bin/
-sudo install -m 644 tvlink-fleet.service /etc/systemd/system/
+sudo install -m 755 bin/tvlink-console /usr/local/bin/
+sudo install -m 644 systemd/tvlink-fleet.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now tvlink-fleet
 sudo cat /run/tvlink-fleet/claim # the claim code
 ```
@@ -39,7 +39,7 @@ To listen elsewhere, add a drop-in (`sudo systemctl edit tvlink-fleet`) with eg
 `Environment=TVLINK_CONSOLE_PORT=8090` or `Environment=TVLINK_CONSOLE_ADDR=::` (all addresses: only on a trusted
 network, as it is plain HTTP).
 
-Update: copy the new `tvlink-console` over the old one and `sudo systemctl restart tvlink-fleet`.
+Update: copy the new `bin/tvlink-console` over the old one and `sudo systemctl restart tvlink-fleet`.
 
 ## Claim it and add units
 

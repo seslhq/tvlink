@@ -2,7 +2,7 @@
 
 What a tvlink unit protects, from whom, what stops each attacker and what is accepted. It sets what is in scope for
 a report ([SECURITY.md](../SECURITY.md)): a way past a mitigation below is a vulnerability; an accepted risk is not,
-unless you show a cheap way to close it. The reasons behind each choice are in [design](design.md#decisions).
+unless you show a cheap way to close it. The reasons behind each choice are in [design](internal/design.md#decisions).
 
 ## Assets
 
