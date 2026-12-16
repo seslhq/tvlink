@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## An Update You Can Watch
+
+`b2b4446`, 2026-12-16
+
+Starting an update from the console now shows that it is installing, then how it went.
+
+- Improved: **Update** waits with *Installing* until the install is done, then shows *Last install* (installed, or
+  failed and put back); where the restart logged you out, it asks you to log in again.
+
 ## The Connection on Show
 
 `6b63356`, 2026-12-16
