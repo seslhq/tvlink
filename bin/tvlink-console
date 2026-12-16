@@ -1519,6 +1519,9 @@ def claim(code, password, repeat):
 e = html.escape
 MARK = ('<svg viewBox="0 0 174 110" aria-hidden="true"><rect x="7" y="10" width="160" height="90" rx="16" fill="none" '
         'stroke="currentColor" stroke-width="14"/><circle cx="141" cy="74" r="12" fill="#2FD07A"/></svg>')
+# The tab's icon: the mark, dark on a light tab bar and light on a dark one
+ICON = MARK.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" ').replace(' aria-hidden="true">', '><style>'
+                    'svg{color:#0E1116}@media(prefers-color-scheme:dark){svg{color:#F4F6F8}}</style>')
 NAV = (("/", "Status"), ("/settings", "Settings"), ("/actions", "Actions"), ("/logs", "Logs"), ("/wifi", "Network"),
        ("/update", "Update"), ("/changelog", "Changelog"))  # API Tokens: from Settings, as few need them
 FLEET_NAV = (("/", "Overview"), ("/units", "Units"))
@@ -2102,6 +2105,7 @@ class Handler(BaseHTTPRequestHandler):
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 + (f'<meta http-equiv="refresh" content="{refresh}">' if refresh else "") +
                 f'<title>{e(title)} · {e(self.name)}</title><link rel="stylesheet" href="/console.css">'
+                f'<link rel="icon" href="/icon.svg" type="image/svg+xml">'
                 f'<script src="/console.js" defer></script></head><body>'
                 f'<header><span class="unit">{MARK}{label}</span>{nav}</header>'
                 f'<main><h1>{e(title)}</h1>{flash}{body}</main></body></html>')
@@ -2207,6 +2211,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, CSS, "text/css; charset=utf-8")
             if path == "/console.js":
                 return self.reply(200, JS, "text/javascript; charset=utf-8")
+            if path == "/icon.svg":
+                return self.reply(200, ICON, "image/svg+xml")
             if path.startswith("/api/") and not FLEET:
                 return self.api(method, path, query)
             return self.pages(method, path)
@@ -3737,6 +3743,8 @@ def test_api():
             code, page, h = call("GET", "/console.js")
             assert code == 200 and "data-autosave" in page and h["Content-Type"].startswith("text/javascript")
             assert "script-src 'self'; connect-src 'self'" in h["Content-Security-Policy"]
+            code, page, h = call("GET", "/icon.svg")
+            assert code == 200 and page.startswith('<svg xmlns=') and h["Content-Type"] == "image/svg+xml", page
             code, page, _ = call("GET", "/settings", Cookie=session)
             assert 'data-autosave>' in page and '<script src="/console.js" defer>' in page, page
             assert "data-autosave" not in call("GET", "/wifi", Cookie=session)[1]
