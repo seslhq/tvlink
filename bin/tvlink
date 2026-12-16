@@ -6,6 +6,7 @@
 #        tvlink key KEY (IR: volume-up volume-down mute input home menu up down left right ok back), tvlink input
 #        tvlink content sync|status|manifest DIR, tvlink override [on|off [DURATION|until HH:MM]|clear]
 #        tvlink overlay on|off|status, tvlink alert test, tvlink report (a file to send with a bug report)
+#        tvlink factory-reset [--console] [--network] (settings and state back to a fresh install's)
 #        (services and the console use check, kiosk, browser, net, mode, keys --json, logs, tunnel, usb, lastgood,
 #        set --stdin, wake, watch, rollback show; install.sh and tvlink-boot boot, ntp and tunnel repo)
 # SPDX-License-Identifier: Apache-2.0
@@ -1906,6 +1907,56 @@ restart() { # [try] unit
   systemctl "$how" "$1" || { echo "Saved, but can't restart $1: it is not using the new settings" >&2; return 1; }
 }
 
+# Settings and state back to a fresh install's, keeping the way in: the Pi's user and name, the installed release, the
+# hour meters, Wi-Fi (WIFI_*, HOTSPOT*), NTP_SERVER, the tunnel and the console's password and API tokens.
+# --console: the password and tokens go too (claim mode, the code on the TV). --network: Wi-Fi, NTP and the tunnel go
+# too, so only someone at the unit can reach it after (the console's sudoers does not allow it).
+factory_reset() {
+  local a k keep=() ex=$RELEASE/config/tvlink.conf.example console=0 network=0 rc=0
+  [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink factory-reset [--console] [--network]"
+  for a; do
+    case $a in --console) console=1 ;; --network) network=1 ;; *) die "Usage: sudo tvlink factory-reset" \
+      "[--console] [--network]" ;; esac
+  done
+  ! overlay_on || die "The read-only root is on, so the reset would be undone at the next reboot: turn it off" \
+    "(sudo tvlink overlay off), reboot, then reset"
+  [ -r "$ex" ] || die "No $ex: reinstall tvlink first (get.sh)"
+  write_lock
+  trap '' HUP # a remote shell cut by the reset (--network) must not stop it halfway
+  [ "$network" = 1 ] ||
+    for k in WIFI_COUNTRY WIFI1_SSID WIFI1_PSK WIFI2_SSID WIFI2_PSK HOTSPOT HOTSPOT_MIN NTP_SERVER; do
+      keep+=("$k=${!k}")
+    done
+  # Built beside, then over the conf at once: a power cut leaves the old settings or the new, never no Wi-Fi
+  local live=$CONF
+  cp "$ex" "$live.reset" || die "Can't write $live.reset"
+  CONF=$live.reset
+  for a in "${keep[@]}"; do conf_put "${a%%=*}" "${a#*=}"; done
+  CONF=$live
+  settle "$CONF" "$CONF.reset" || die "Can't write $CONF"
+  echo "Settings: back to the defaults${keep[0]:+, Wi-Fi and NTP kept}"
+  rm -rf "$IR" /var/lib/tvlink/override "$SYNC" "$LAST" "${TVLINK_ALERTS:-/var/lib/tvlink/alerts}" "$PAUSED" \
+    "$KIOSK_REBOOT" "$CONTENT" || rc=1
+  echo "Cleared: learned IR codes, override, synced and local content, last good screen, alerts, paused updates"
+  ! compgen -G "$EDID/tvlink-*.bin" >/dev/null || "$0" edid clear || rc=1
+  "$0" boot || rc=1
+  "$0" updateday || rc=1
+  usb_apply 0
+  for k in tvlink-power tvlink tvlink-content; do restart "$k" || rc=1; done
+  if [ "$network" = 1 ]; then
+    "$0" ntp || rc=1
+    if tunnel_set ""; then echo "Cleared: Wi-Fi, NTP_SERVER and the tunnel"; else rc=1; fi
+    { restart tvlink-net && restart try tvlink-hotspot; } || rc=1
+  fi
+  if [ "$console" = 1 ]; then # restarted in 3 s, so the console can answer first
+    if rm -f "$CONSOLE_STATE/password" "$CONSOLE_STATE/tokens.json" &&
+      systemd-run --quiet --collect --on-active=3 /bin/systemctl restart tvlink-console; then
+      echo "Cleared: the console's password and API tokens; the TV shows the claim code"
+    else rc=1; fi
+  fi
+  return "$rc"
+}
+
 case $1 in
   check) # nightly reboot gate: see tvlink-reboot.service
     read -r up _ <"${TVLINK_UPTIME:-/proc/uptime}"
@@ -1948,6 +1999,7 @@ case $1 in
     alert_send test info test "test alert from tvlink" || die "Alert failed: $alert_err"
     echo "Alert sent" ;;
   console) console "${2:-}" "${3:-}" ;;
+  factory-reset) shift; factory_reset "$@" ;;
   tunnel) # tunnel repo: install.sh refreshes Cloudflare's source on a unit with a tunnel
     if [ "${2:-}" = repo ]; then
       [ "$(id -u)" = 0 ] || die "Run as root: sudo tvlink tunnel repo"
@@ -1973,5 +2025,5 @@ case $1 in
       "(journalctl -u tvlink-update -f)"
     touch "$BOOT/.tvlink-planned-reboot"
     systemd-run --quiet --collect --on-active=3 /bin/systemctl reboot && echo "Rebooting in 3 s" ;;
-  *) sed -n '3,7s/^# //p' "$0" >&2; exit 1 ;; # the usage at the top
+  *) sed -n '3,8s/^# //p' "$0" >&2; exit 1 ;; # the usage at the top
 esac

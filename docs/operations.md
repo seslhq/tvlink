@@ -37,6 +37,7 @@ nothing from it.
 | `sudo tvlink hold\|unhold PACKAGE...` | Hold a package at its version, or let it update again (below) |
 | `sudo tvlink reboot` | Reboots in 3 s, as a planned reboot (`manual` mode does not wake the TV after it, unlike `sudo reboot`); refused while an install runs |
 | `sudo tvlink console claim`, `sudo tvlink console reset [--tokens]` | The console's claim code (a new one once it has expired, after an hour); back to claim mode after a lost password (`--tokens`: revoke every API token too) |
+| `sudo tvlink factory-reset [--console] [--network]` | Every setting back to its default; learned IR codes, the override, content, captured EDIDs, alerts and paused updates cleared. Kept: Wi-Fi, hotspot, NTP, the tunnel, the console's password and API tokens, the installed version, hour meters, the Pi's user and name. `--console`: the console's password and tokens too (claim mode, the code on the TV); `--network`: Wi-Fi, NTP and the tunnel too (someone at the unit then sets it up again). Refused under the read-only root |
 | `sudo tvlink overlay on\|off`, `tvlink overlay status` | The read-only root, from the next boot (below) |
 | `tvlink tunnel` | The tunnel: `off`, `connected` or `not connected` |
 | `sudo tvlink content sync`, `tvlink content status` | Sync `CONTENT_URL` now and print how it went; the last sync's result |

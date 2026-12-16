@@ -196,7 +196,7 @@ s.serve_forever()' "$d"
   systemctl daemon-reload
 }
 
-all="cec motion override ir wifi kiosk console tunnel fleet signal hdmi content get ro hotspot" # in order
+all="cec motion override ir wifi kiosk console tunnel fleet signal hdmi content get ro hotspot reset" # in order
 for s in "$@"; do [[ " $all " == *" $s "* ]] || { echo "No section $s. Sections: $all" >&2; exit 2; }; done
 echo "== Install"
 command rm -f /etc/systemd/system/tvlink.service.d/test-uptime.conf # left by an earlier run
@@ -1293,6 +1293,39 @@ command rm -f /run/tvlink-test-phone.conf
 web -H "X-CSRF-Token: $t" -X DELETE /api/tokens/vm-hotspot >/dev/null
 tvlink set HOTSPOT=0 HOTSPOT_MIN=5 WIFI2_SSID=tvlink-hidden WIFI2_PSK=correct-horse-2 >/dev/null
 networkctl reconfigure "$nic"
+}
+
+t_reset() {
+echo "== Factory reset"
+logs=(-u tvlink-console)
+session
+net=$(tvlink show | grep -E '^(WIFI|HOTSPOT|NTP_SERVER)')
+printf "SLIDE_SECONDS=20\nALERT_URL=https://example.com/hook\n" | hush tvlink set --stdin
+mkdir -p /var/lib/tvlink/ir && touch /var/lib/tvlink/ir/on
+tvlink override on 1h >/dev/null
+tvlink updates pause >/dev/null
+printf '/dev/root / overlay rw 0 0\n' >"$c/mounts"
+out=$(TVLINK_MOUNTS=$c/mounts tvlink factory-reset 2>&1)
+check "refused under the read-only root" says 'read-only root is on'
+check "... nothing changed" grep -qx SLIDE_SECONDS=20 <(tvlink show)
+web /actions >/dev/null && t=$(csrf)
+check "Actions: refused without the password again" test "$(web -d "csrf=$t" -d reset=1 -d password=x /actions)" = 303
+check "... nothing changed" grep -qx SLIDE_SECONDS=20 <(tvlink show)
+check "Actions: reset with the password again" test "$(web -d "csrf=$t" -d reset=1 -d password="$PASSWORD" \
+  /actions)" = 303
+check "... settings back to the defaults" grep -qx SLIDE_SECONDS=10 <(tvlink show)
+check "... ALERT_URL cleared" grep -qx ALERT_URL= <(tvlink show)
+check "... Wi-Fi, hotspot and NTP kept" test "$(tvlink show | grep -E '^(WIFI|HOTSPOT|NTP_SERVER)')" = "$net"
+check "... learned IR codes, override and paused updates gone" no test -e /var/lib/tvlink/ir -o \
+  -e /var/lib/tvlink/override -o -e /var/lib/tvlink/updates-paused
+check "... the console password kept" test -e /var/lib/tvlink-console/password
+check "... the session still works" test "$(web /actions)" = 200
+out=$(tvlink factory-reset --console)
+check "--console: the password goes" no test -e /var/lib/tvlink-console/password
+check "... the claim code on the splash" within 70 grep -q '"claim":"[A-Z0-9]' "$STATUS"
+login
+check "... claimed again: logs in" test "$(web /actions)" = 200
+board_up
 }
 
 [ $# -gt 0 ] || { read -ra sections <<<"$all" && set -- "${sections[@]}"; }

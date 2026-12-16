@@ -841,6 +841,12 @@ def rollback():
     return run("rollback", timeout=60)
 
 
+def factory_reset(console=False):
+    """(ok, message) of tvlink factory-reset: settings and state back to a fresh install's, keeping Wi-Fi, NTP and
+    the tunnel; console: the console's password and API tokens too (claim mode)."""
+    return run("factory-reset", *(["--console"] if console else []), timeout=300)
+
+
 def updates(what, package=""):
     """(ok, message): OS updates paused or resumed, or a package held at its version or released."""
     if what in ("pause", "resume"):
@@ -883,7 +889,8 @@ LOCAL = types.SimpleNamespace(status=status, on_screen=on_screen, schema=schema,
                               screen=screen, logs=logs, report=report,
                               wifi=wifi, update=early(update), override=override,
                               overlay=early(overlay), rollback=rollback, updates=updates, check=check_main,
-                              update_main=early(update_main), alert_test=alert_test)
+                              update_main=early(update_main), alert_test=alert_test,
+                              factory_reset=early(factory_reset))
 
 
 # Fleet mode: units reached through their API
@@ -1269,6 +1276,9 @@ class Remote:
 
     def rollback(self):
         return self.done(*self.json("POST", "/api/rollback", {}, timeout=90))
+
+    def factory_reset(self, console=False):
+        return self.done(*self.json("POST", "/api/reset", {"console": console}, timeout=EARLY + 10))
 
     def check(self):
         code, r = self.json("GET", "/api/update", timeout=40)
@@ -2493,6 +2503,11 @@ class Handler(BaseHTTPRequestHandler):
         self.settings_page(method, form, wifi=True)
 
     def actions_page(self, method, form):
+        if method == "POST" and "reset" in form:
+            if err := self.again(form):
+                return self.flash_back(self.base + "/actions", err, True)
+            ok, msg = self.unit.factory_reset(form.get("console") == "1")
+            return self.flash_back(self.base + "/actions", msg, not ok)
         if method == "POST" and "overlay" in form:
             ok, msg = self.unit.overlay(form["overlay"])
             return self.flash_back(self.base + "/actions", msg, not ok)
@@ -2532,6 +2547,7 @@ class Handler(BaseHTTPRequestHandler):
             body += self.remote_form(setting(sch, "IR_CODES") or "learned")
         s = self.unit.status(brief=True)
         body += self.override_form(sch, s.get("override", "unknown")) + self.overlay_form(s.get("overlay", "unknown"))
+        body += self.reset_form()
         self.reply(200, self.page("Actions", body, "/actions", flash, bad))
 
     def remote_form(self, codes):
@@ -2568,6 +2584,18 @@ class Handler(BaseHTTPRequestHandler):
                 f'</p>' + self.confirm(f"Turn {to.capitalize()}", f"Turn the read-only root {to} from the next boot?",
                                        f"{self.base}/actions", "overlay", to, cls="danger" if to == "on" else "")
                 + '</div>')
+
+    def reset_form(self):
+        """The Factory Reset section: settings and state back to a fresh install's, confirmed with the password."""
+        extra = (self.password_field("reset-password") + '<label class="check"><input type="checkbox" name="console" '
+                 'value="1"> Also the console\'s password and API tokens: back to claim mode, with the code on the '
+                 'TV only. A fleet loses the unit.</label>')
+        return ('<h2>Factory Reset</h2><div class="card"><p>Every setting back to its default, and learned IR codes, '
+                'the override, content, captured EDIDs, alerts and paused updates cleared. Kept: Wi-Fi, NTP, the '
+                'tunnel, the installed version, the hour meters, and the Pi\'s own user and name. To clear Wi-Fi and '
+                'the tunnel too: <code>sudo tvlink factory-reset --network</code> at the unit.</p>'
+                + self.confirm("Factory Reset", "Reset this unit's settings? This can't be undone.",
+                               f"{self.base}/actions", "reset", "1", "Reset", extra=extra) + '</div>')
 
     def override_form(self, sch, held):
         """The Override section: what is in force, and on or off for a while (a length, or until a time)."""
@@ -2908,7 +2936,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(400, {"error": "Body is a JSON object"})
         route = (method, path)
         if who == "session" and route in (("POST", "/api/update"), ("POST", "/api/rollback"),
-                                          ("POST", "/api/tokens")) and (
+                                          ("POST", "/api/tokens"), ("POST", "/api/reset")) and (
                 err := self.again({"password": str(data.get("password", ""))})):  # a cookie alone is not enough
             return self.json(403, {"error": err})
         if route == ("GET", "/api/status"):
@@ -2960,6 +2988,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
         if route == ("POST", "/api/rollback"):
             ok, msg = rollback()
+            return self.json(200 if ok else 400, {"ok": ok, "message": msg})
+        if route == ("POST", "/api/reset"):
+            ok, msg = LOCAL.factory_reset(data.get("console") is True)
             return self.json(200 if ok else 400, {"ok": ok, "message": msg})
         if route == ("POST", "/api/updates"):
             ok, msg = updates(str(data.get("updates", "")), str(data.get("package", "")))
@@ -3759,6 +3790,10 @@ def test_api():
             body = json.dumps({"url": f" {gh} ", "sha256": " " + "AB" * 32})
             code, _, _ = call("POST", "/api/update", body, **bearer)
             assert code == 200 and calls() == [f"tvlink update {gh} {'ab' * 32}"]
+            # A factory reset: the console's password and tokens only when asked with true itself
+            for console, args in ((True, " --console"), ("yes", ""), (None, "")):
+                code, _, _ = call("POST", "/api/reset", json.dumps({"console": console}), **bearer)
+                assert code == 200 and calls() == [f"tvlink factory-reset{args}"], (console, code)
             # A failed update or screenshot: the answers docs/console.md gives (the update's has no error key)
             write_file(SUDO, '#!/bin/sh\ncat >/dev/null\necho "Not a commit" >&2\nexit 1\n', 0o755)
             code, page, _ = call("POST", "/api/update", json.dumps({"url": gh, "sha256": "ab" * 32}), **bearer)
@@ -3790,6 +3825,13 @@ def test_api():
             assert calls() == []
             code, _, h = call("POST", "/actions", f"csrf={hx}&action=identify", Cookie=session, Content_Type=form)
             assert code == 303 and calls() == ["tvlink identify"]
+            # Factory Reset: the password again, else nothing run; the console's own only when ticked
+            code, _, h = call("POST", "/actions", f"csrf={hx}&reset=1&password=x", Cookie=session, Content_Type=form)
+            assert code == 303 and calls() == [], code
+            code, _, h = call("POST", "/actions", f"csrf={hx}&reset=1&console=1&password=four+word+phrase",
+                              Cookie=session, Content_Type=form)
+            assert code == 303 and calls() == ["tvlink factory-reset --console"], code
+            assert "<h2>Factory Reset</h2>" in call("GET", "/actions", Cookie=session)[1]
             # Show This Unit with CEC (the default); the Remote with ir instead
             page = call("GET", "/actions", Cookie=session)[1]
             assert 'value="input">Show This Unit</button>' in page and "<h2>Remote</h2>" not in page
@@ -3856,6 +3898,8 @@ def test_api():
         overlay("off")
         update(gh, "ab" * 32)
         rollback()
+        factory_reset()
+        factory_reset(True)
         alert_test()
         update_main("ab" * 20)
         assert update_main("main") == (False, "main is the commit a check found: 40 hex digits")
@@ -3864,7 +3908,7 @@ def test_api():
         assert updates("hold", "-x") == updates("stop") == (
             False, "updates is pause or resume, or hold or unhold with a package name")
         made = calls()
-        assert len(made) == 3 + len(LOGS) + 1 + 1 + len(ACTIONS) + 1 + 4 + 2 + 1 + 1 + 1 + 1 + 4, made
+        assert len(made) == 3 + len(LOGS) + 1 + 1 + len(ACTIONS) + 1 + 4 + 2 + 1 + 1 + 2 + 1 + 1 + 4, made
         cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvlink")
         if os.path.exists(cli):  # the remote's keys are tvlink's
             assert sorted(re.search(r'^IR_KEYS="([^"]*)"', read_file(cli), re.M)[1].split()) == sorted(KEYS)
