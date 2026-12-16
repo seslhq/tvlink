@@ -55,6 +55,7 @@ STATUS = "/run/tvlink/status.js"
 HOTSPOT = "/run/tvlink-hotspot/state"  # name, password, address; while up
 PAUSED = "/var/lib/tvlink/updates-paused"  # tvlink updates pause: OS upgrades wait
 KEPT = "/var/lib/tvlink/release.prev/version"  # the release tvlink rollback puts back
+LAST_INSTALL = "/var/lib/tvlink/last-install"  # install.sh's result: when, and installed, put back or failed
 # tvlink-power meters' count: live, else the root's (hourly), else the card's (daily)
 HOURS = ("/run/tvlink-hours.json", "/var/lib/tvlink/hours.json", "/boot/firmware/tvlink-hours.json")
 MAIN_API = "https://api.github.com/repos/seslhq/tvlink/commits/main"  # where main is: the Update page's check
@@ -638,6 +639,7 @@ def status(brief=False):
             "overlay": ro or "unknown", "hotspot": hotspot(), "heat": heat(), "access": access(),
             "network": connected(),
             "updates": "paused" if os.path.exists(PAUSED) else "on", "rollback": (read_file(KEPT) or "").strip(),
+            "last_install": (read_file(LAST_INSTALL) or "").strip(),
             "health": (doctor or err).splitlines(), "screenshot": int(shot) if shot else None, **hour_meters()}
 
 
@@ -790,6 +792,11 @@ def alert_test():
 def update(url, sha256):
     """(ok, message) of tvlink update. The checksum in any case, as tools print it (tvlink takes lower case)."""
     return run("update", url.strip(), sha256.strip().lower(), timeout=330)
+
+
+def tag(text):
+    """A short fingerprint of text, eg the install result an update started from."""
+    return hashlib.sha256(str(text).encode()).hexdigest()[:12]
 
 
 def github(url):
@@ -1806,6 +1813,30 @@ JS = """"use strict";
     chain = chain.then(() => send(body));
   });
 })();
+// An install running (the Update page's data-wait): this page asked for again every 3 s until it says how it went.
+// While the console restarts nothing answers; once back, a unit's own console has logged everyone out.
+(() => {
+  const box = document.querySelector("[data-wait]");
+  if (!box) return;
+  const until = Date.now() + 15 * 60000;
+  const look = async () => {
+    try {
+      const r = await fetch(location.href, {cache: "no-store"});
+      if (r.redirected && new URL(r.url).pathname === "/login") {
+        box.innerHTML = '<p><strong>Done</strong>: the console restarted, which logs everyone out. <a href="/login">' +
+          "Log in</a> again: the Status page says how the install went.</p>";
+        return;
+      }
+      if (r.ok && !(await r.text()).includes("data-wait")) return location.reload();
+    } catch { /* the console restarting */ }
+    if (Date.now() > until) {
+      box.innerHTML = '<p class="error">No answer after 15 min: check the unit (tvlink doctor, Logs: Update).</p>';
+      return;
+    }
+    setTimeout(look, 3000);
+  };
+  setTimeout(look, 3000);
+})();
 """
 
 
@@ -2609,10 +2640,20 @@ class Handler(BaseHTTPRequestHandler):
                 ok, msg = self.unit.update_main(form["main"])
             else:
                 ok, msg = self.unit.update(form.get("url", ""), form.get("sha256", ""))
-            return self.flash_back(self.base + "/update", msg, not ok)
+            was = self.unit.status(brief=True).get("last_install") if ok else None  # None: a unit too old to say
+            return self.flash_back(self.base + "/update" + (f"?installing={tag(was)}" if was is not None else ""), msg,
+                                   not ok)
         flash, bad = self.take_flash()
         csrf, here = csrf_input(self.sess), self.base + "/update"
         s = self.unit.status(brief=True)
+        wait, done = parse_qs(urlsplit(self.path).query).get("installing", [""])[0], s.get("last_install")
+        if wait and done is not None and tag(done) == wait:  # still the result from before: waits, console.js polls
+            return self.reply(200, self.page("Update", '<div class="card" data-wait role="status"><p><strong>'
+                                             'Installing</strong>: the console restarts when it is done, and this '
+                                             'page then says how it went. It can take a few minutes.</p></div>',
+                                             "/update", flash, bad))
+        if wait and done:  # a new result
+            flash, bad = f"Last install: {done}", " installed " not in f" {done} "
         kept, paused = s.get("rollback") or "", s.get("updates") == "paused"
         body = (f'<p>Installed: tvlink {e(self.unit.schema().get("version") or "")}. An update runs as root; the '
                 f'console restarts once it is installed, and the Status page then shows how it went. If it fails, '
@@ -3700,6 +3741,14 @@ def test_api():
                 LOCAL.schema, LOCAL.wifi = unit
             code, page, _ = call("GET", "/", Cookie=session)
             assert code == 200 and "<dt>Pi Heat</dt>" in page, page
+            # After Update: a waiting page while the install result is the one from before, then the new result
+            real_status, line = LOCAL.status, "2026-12-16 16:03 AEDT failed, put back abc1234"
+            LOCAL.status = lambda brief=False: {**real_status(brief), "last_install": line}
+            page = call("GET", f"/update?installing={tag(line)}", Cookie=session)[1]
+            assert "data-wait" in page and "<strong>Installing</strong>" in page, page
+            page = call("GET", f"/update?installing={tag('older')}", Cookie=session)[1]
+            assert "data-wait" not in page and f"Last install: {line}" in page and 'class="flash bad' in page, page
+            LOCAL.status = real_status
             calls()
             for body in ("[]", '"x"', "{", "\xff", "[" * 30000 + "]" * 30000):
                 assert call("POST", "/api/action", body, **bearer)[0] == 400, body[:9]
