@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## The Connection on Show
+
+`6b63356`, 2026-12-16
+
+The console now says whether a unit is on Ethernet or Wi-Fi, and which network.
+
+- New: **Network** on *Status*, and *Connected now* on the *Network* page: eg `Wired (eth0)` or `Wi-Fi Office
+  (wlan0)`, from the unit itself and through the fleet console.
+
 ## Ready to Be Left Alone
 
 `4dc1106`, 2026-12-13
