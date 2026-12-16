@@ -169,6 +169,12 @@ or after a change that touches them, check on the bench with a fresh card and re
   Settings installs cloudflared and says `Tunnel: connected` within a minute; the hostname opens the console over
   HTTPS behind Access, and logging in works (the cookie is `Secure`); it reconnects after a reboot and after the
   network drops; a revoked token says `not connected`; clearing the token stops it.
+- As deployed, on an isolated network: the unit on Wi-Fi only (Ethernet out) on a guest or IoT network with client
+  isolation, nothing inbound, and the laptop on another network or a phone hotspot. Status says `Wi-Fi <ssid>
+  (wlan0)` and `Tunnel: connected`; `http://<name>.local` and the IP do not answer from the laptop; the tunnel's
+  hostname does, behind Access: claim (Access first), every page, Take Screenshot, Settings, TV Off and On, the
+  Update page, and a Reboot it comes back from. Then the router restarted and the Wi-Fi dropped for 10 min: the
+  tunnel reconnects by itself, and the heartbeat and Cloudflare's tunnel mail say down, then up.
 - Fleet console on a Debian or Ubuntu server behind its own tunnel and Access ([fleet](../fleet.md)): units added with a
   service token show Live; a unit unplugged shows Unreachable at the next look without slowing the page; a wrong
   service token says to check it; Settings and Actions through the fleet reach the unit; a unit added with its
