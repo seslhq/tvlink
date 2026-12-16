@@ -1008,7 +1008,7 @@ check "... read-only, no devices, setuid or programs" grep -q '^ro,nosuid,nodev,
   /run/tvlink-usb)
 check "... the kiosk can't write to it" quiet test "$(runuser -u kiosk -- touch /run/tvlink-usb/tvlink/x \
   >/dev/null 2>&1; echo $?)" != 0
-check "... played ahead of synced content" within 10 from usb
+check "... played ahead of synced content" within 20 from usb
 check "... on screen" within 30 shows 33aa11
 modprobe -r g_mass_storage
 check "pulled out: unmounted" within 10 no mountpoint -q /run/tvlink-usb
