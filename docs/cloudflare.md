@@ -82,9 +82,10 @@ unless Cloudflare has already checked who they are. Under Zero Trust, Access, Ap
 
 1. Add a self-hosted application named eg `tvlink units` with the wildcard `*.example.com` as its hostname, so a new
    unit is behind Access from the moment its route exists, whether or not the rest of its setup was done (it fails
-   closed). A wildcard covers every other host of the zone too (not the bare `example.com`): use a zone for the units
-   alone, or give those hosts a more specific application, which wins. Listing each unit's hostname instead works,
-   but a unit whose hostname was left out is open to the internet, its console password the only lock.
+   closed). A wildcard covers every other host of the zone too (not the bare `example.com`), so give the units a
+   domain of their own (a few dollars a year): no prefixes, nothing else behind the wildcard, the main domain left
+   for mail and sites. Listing each unit's hostname instead works, but a unit whose hostname was left out is open
+   to the internet, its console password the only lock.
 2. Login methods: only the identity provider people use (eg Google, added under Integrations, Identity providers),
    with Instant Auth on, so the page goes straight to it.
 3. An Allow policy for people, named for who it lets in: eg `Owner email only (owner@example.com)`, emails ending in
