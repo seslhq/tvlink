@@ -561,9 +561,10 @@ class Power:
             self.send(action, now)
         elif self.retry and now >= self.retry[1]:
             self.send(self.retry[0], now)
-        # INPUT_RETURN: on-hours alone (no motion wake), no override, the clock set; else the wait starts over
-        back = self.ret and want and not self.held and self.trusted and want_on(self.mode, self.wall(), self.on,
-                                                                                  self.off, None, 0)
+        # INPUT_RETURN: on-hours alone (no motion wake), no override; before the clock is set (TV kept on) no override
+        # on file; else the wait starts over
+        back = self.ret and want and not self.held and (
+            want_on(self.mode, self.wall(), self.on, self.off, None, 0) if self.trusted else not self.override())
         if not back:
             self.away, self.missed = None, 0
         elif not action and not self.retry and now >= self.next_src:
@@ -780,6 +781,12 @@ def test():
     assert got[:1] == [40], got
     got = [(t // 60 % 60, a) for t, a in sim("always", hours=3, ret=600, source=away, fails=(1,))[0] if "input" in a]
     assert got[:2] == [(10, "input!"), (11, "input")], got
+    # the clock not set (03:00 reads off-hours): switched back all the same, unless an override is on file
+    got = [t // 60 % 60 for t, a in sim("schedule", hours=3, ret=600, source=away, clock=lambda t: False)[0]
+           if a == "input"]
+    assert got[:1] == [10], got
+    assert not [a for t, a in sim("schedule", hours=3, ret=600, source=away, clock=lambda t: False,
+                                  override=lambda t: ("off", 2e9))[0] if a == "input"]
     here = type("Pir", (), {"motion_detected": True})()
     assert not [a for t, a in sim("motion", hours=3, ret=600, source=away, pir=here)[0] if a == "input"]
     # Each method through a day from a power cut at 03:00, the TV back on by itself after the cut, and turned off at
