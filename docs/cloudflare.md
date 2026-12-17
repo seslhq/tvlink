@@ -19,7 +19,7 @@ In the Cloudflare dashboard, under Zero Trust, Networks, Tunnels:
 2. Of the install commands it shows, copy only the token: the long string starting `eyJ`. Don't run the commands;
    tvlink installs and runs cloudflared itself.
 3. Add a public hostname (a published application route): subdomain `tv-lobby-01`, domain `example.com`, service
-   `HTTP` and `localhost:80`.
+   `HTTP` and `localhost:80`; under Additional application settings, Access, Protect with Access (below).
 
 Use a first-level hostname, `tv-lobby-01.example.com`, not `tv-lobby-01.tv.example.com`: Cloudflare's free
 certificate covers one level of subdomain only.
@@ -80,13 +80,20 @@ it lets in see the claim page; never leave a unit with a tunnel unclaimed.
 Without Access, anyone who finds the hostname gets the console's login page. With it, they never reach the unit
 unless Cloudflare has already checked who they are. Under Zero Trust, Access, Applications:
 
-1. Add a self-hosted application named eg `tvlink units`, with each unit's hostname (one application can list many;
-   add each new unit's), or one wildcard, eg `*.example.com`, so a new unit is covered from the start. A wildcard
-   covers every other host of the zone too: use a zone for the units alone, or a more specific application wins for
-   those.
-2. An Allow policy for people: eg emails ending in `@example.com`, or an identity provider group. They log in to
-   Access, then to the console with its own password.
-3. If a fleet console manages the units: a Service Auth policy that includes its service token (below).
+1. Add a self-hosted application named eg `tvlink units` with the wildcard `*.example.com` as its hostname, so a new
+   unit is behind Access from the moment its route exists, whether or not the rest of its setup was done (it fails
+   closed). A wildcard covers every other host of the zone too (not the bare `example.com`): use a zone for the units
+   alone, or give those hosts a more specific application, which wins. Listing each unit's hostname instead works,
+   but a unit whose hostname was left out is open to the internet, its console password the only lock.
+2. Login methods: only the identity provider people use (eg Google, added under Integrations, Identity providers),
+   with Instant Auth on, so the page goes straight to it.
+3. An Allow policy for people, named for who it lets in: eg `Owner email only (owner@example.com)`, emails ending in
+   `@example.com`, or an identity provider group. They log in to Access, then to the console with its own password.
+4. If a fleet console manages the units: a Service Auth policy that includes its service token (below).
+
+Then lock each unit's route to the application: in the tunnel, Routes, the route's `...` menu, Edit, Additional
+application settings, Access: turn on Protect with Access and pick `tvlink units`. The tunnel then refuses any
+request without that application's Access token, so even a hostname Access does not cover never reaches the unit.
 
 The console trusts no header that Access or a proxy sets: every request still needs its session or an API token
 ([console](console.md#security)). It only notes whether Access's `Cf-Access-Jwt-Assertion` came with requests through
