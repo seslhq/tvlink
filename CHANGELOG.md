@@ -20,6 +20,15 @@ WHAT EARNS A LINE
    label; `code` a setting, command or value. No links.
 -->
 
+## Back to the Board After a Power Cut
+
+`39eb44e`, 2026-12-17
+
+A TV left on another input is switched back even when the unit restarts without network time.
+
+- Fixed: **Input return** no longer waits for the clock to be set after a power cut; it works all day
+  until then, unless an override is on file.
+
 ## The Mark in the Tab
 
 `b55fe9f`, 2026-12-16
